@@ -56,7 +56,7 @@ jobs:
 
       - name: Upload APK artifact
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: myflop-debug-apk
           path: app/build/outputs/apk/debug/*.apk
@@ -64,7 +64,7 @@ jobs:
 
       - name: Upload test reports saat gagal
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: myflop-test-reports-failed
           path: app/build/reports/tests/**
