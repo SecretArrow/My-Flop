@@ -1,0 +1,71 @@
+# CI: My Flop — unit test + build debug (cepat, hemat waktu)
+# Catatan: repo tidak menyertakan gradle wrapper → Gradle 8.9 diinstal
+# oleh setup-gradle; semua job memakai CLI `gradle`.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Unit Test & Build Debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GRADLE_OPTS: >-
+        -Dorg.gradle.daemon=false
+        -Dorg.gradle.jvmargs=-Xmx3g
+        -Dorg.gradle.workers.max=2
+        -Dorg.gradle.java.home=$JAVA_HOME
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-enabled: true
+          # PR baca cache dari main; push ke main boleh menulis cache
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Point sdk.dir ke Android SDK CI
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Unit Test (40+ test)
+        run: gradle testDebugUnitTest --console=plain --stacktrace
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --console=plain
+
+      - name: Upload APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: myflop-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+
+      - name: Upload test reports saat gagal
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: myflop-test-reports-failed
+          path: app/build/reports/tests/**
+          retention-days: 7

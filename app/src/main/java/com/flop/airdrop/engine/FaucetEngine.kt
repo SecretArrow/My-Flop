@@ -1,0 +1,564 @@
+package com.flop.airdrop.engine
+
+import com.flop.airdrop.data.AccountMode
+import com.flop.airdrop.data.AppSettings
+import com.flop.airdrop.data.JsonStore
+import com.flop.airdrop.data.RunState
+import com.flop.airdrop.data.Wallet
+import com.flop.airdrop.data.WalletClaimState
+import com.flop.airdrop.network.FaucetClient
+import com.flop.airdrop.network.FlopNetwork
+import com.flop.airdrop.network.ProxyParser
+import com.flop.airdrop.network.ProxySpec
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Faucet worker engine — port faucetWorker/runBatch/processWallet (spec 02 §7–8).
+ *
+ * Batch windowing BATCH_SIZE + CONCURRENCY worker paralel, checkpoint run_state.json
+ * per wallet, pause/resume/stop interruptible, nonce kanonik epoch-ms, retry backoff
+ * dengan rotasi proxy, loop opsional. Scope di-inject (service memiliki lifecycle).
+ */
+class FaucetEngine(
+    private val app: android.content.Context,
+    private val settings: AppSettings,
+    private val store: JsonStore,
+    private val walletManager: WalletManager,
+    private val network: FlopNetwork,
+    private val faucetClient: FaucetClient,
+    private val scope: CoroutineScope,
+) {
+    enum class Status { IDLE, RUNNING, PAUSED, STOPPING, STOPPED }
+
+    data class BatchSummary(
+        val batch: Int,
+        val ok: Int, val busy: Int, val cooldown: Int, val pending: Int,
+        val net: Int, val fail: Int, val sign: Int,
+        val seconds: Double,
+        val wallets: Int,
+    )
+
+    /** Event untuk notifikasi (service mengubah menjadi system notification). */
+    sealed class Event {
+        data class WalletDone(val walletId: Int, val address: String, val outcome: String, val txHash: String?) : Event()
+        data class BatchDone(val summary: BatchSummary) : Event()
+        data class StatusChanged(val status: Status) : Event()
+        data class Progress(val processed: Int, val total: Int, val cursor: Int, val cycle: Int) : Event()
+        data class Critical(val message: String) : Event()
+    }
+
+    data class Progress(val processed: Int, val total: Int, val cursor: Int, val cycle: Int)
+
+    private val _status = MutableStateFlow(Status.IDLE)
+    val status: StateFlow<Status> = _status.asStateFlow()
+
+    private val _progress = MutableStateFlow<Progress?>(null)
+    val progress: StateFlow<Progress?> = _progress.asStateFlow()
+
+    private val eventsChannel = Channel<Event>(Channel.BUFFERED)
+    val events: Channel<Event> get() = eventsChannel
+
+    @Volatile private var pauseRequested = false
+    @Volatile private var stopRequested = false
+    @Volatile private var workerJob: Job? = null
+
+    private val claimMutex = Mutex()
+    private val lastClaimMs = AtomicLong(0)
+
+    /** Proxy pool round-robin + blacklist. */
+    inner class ProxyPool(lines: List<String>) {
+        private val proxies = ProxyParser.parseFile(lines)
+        private val bad = java.util.Collections.synchronizedSet(HashSet<String>())
+        private val idx = AtomicInteger(0)
+
+        val size: Int get() = proxies.count { it.raw !in bad }
+        val isEmpty: Boolean get() = proxies.isEmpty()
+
+        fun next(): ProxySpec? {
+            if (proxies.isEmpty()) return null
+            var tries = 0
+            while (tries < proxies.size) {
+                val p = proxies[Math.floorMod(idx.getAndIncrement(), proxies.size)]
+                if (p.raw !in bad) return p
+                tries++
+            }
+            return null
+        }
+
+        fun markBad(p: ProxySpec?) {
+            if (p != null) bad.add(p.raw)
+        }
+    }
+
+    @Volatile private var proxyPool: ProxyPool? = null
+
+    fun reloadProxies() {
+        proxyPool = ProxyPool(store.loadProxyLines())
+        LogHub.info("proxy dimuat: ${proxyPool?.size ?: 0} hidup")
+    }
+
+    val activeProxyCount: Int get() = proxyPool?.size ?: 0
+
+    // ================= Control =================
+
+    fun start() {
+        if (_status.value == Status.RUNNING || _status.value == Status.PAUSED) return
+        if (workerJob?.isActive == true) return
+        scope.launch { startSuspend() }
+    }
+
+    private suspend fun startSuspend() {
+        val cfg = settings.snapshot()
+        val rs = store.loadRunState()
+        val wallets = AccountMode.select(cfg, store)
+        if (wallets.isEmpty()) {
+            LogHub.fail("tidak ada wallet untuk mode ${cfg.accountMode} — buat wallet atau pilih akun di Home")
+            eventsChannel.trySend(Event.Critical("Tidak ada wallet. Buat wallet dulu di tab Wallets."))
+            return
+        }
+        if (rs.status == "completed") {
+            rs.status = "stopped"; rs.cursor = 0; rs.processed = 0
+        }
+        if (rs.cursor >= wallets.size) rs.cursor = 0
+        rs.total = wallets.size
+        rs.startedAt = Instant.now().toString()
+        rs.status = "running"
+        rs.interrupted = false
+        persist(rs)
+
+        reloadProxies()
+        pauseRequested = false
+        stopRequested = false
+        _status.value = Status.RUNNING
+        eventsChannel.trySend(Event.StatusChanged(Status.RUNNING))
+        LogHub.info("worker START: cursor=${rs.cursor} total=${wallets.size} concurrency=${cfg.concurrency} proxy=${proxyPool?.size ?: 0}")
+
+        workerJob = scope.launch { runLoop(cfg, rs, wallets) }
+    }
+
+    fun pause() {
+        if (_status.value != Status.RUNNING) return
+        pauseRequested = true
+        LogHub.info("pause diminta (efektif setelah wallet saat ini selesai)")
+    }
+
+    fun resume() {
+        if (_status.value != Status.PAUSED) return
+        start()
+    }
+
+    fun stop() {
+        if (_status.value != Status.RUNNING && _status.value != Status.PAUSED) return
+        stopRequested = true
+        _status.value = Status.STOPPING
+        workerJob?.cancel()
+        LogHub.info("stop diminta — checkpoint tersimpan")
+    }
+
+    fun resetState() {
+        val rs = RunState()
+        kotlinx.coroutines.runBlocking { store.saveRunState(rs) }
+        _progress.value = null
+        LogHub.info("run_state di-reset ke cursor 0")
+    }
+
+    private fun persist(rs: RunState) {
+        rs.updatedAt = Instant.now().toString()
+        kotlinx.coroutines.runBlocking { store.saveRunState(rs) }
+    }
+
+    // ================= Worker =================
+
+    private suspend fun runLoop(cfg: AppSettings.Snapshot, rsInitial: RunState, wallets: List<Wallet>) {
+        val rs = rsInitial
+        try {
+            do {
+                runSweep(cfg, rs, wallets)
+                if (stopRequested || pauseRequested) break
+                if (!cfg.loop) break
+                LogHub.info("loop: tunggu ${cfg.loopIntervalSec}s sebelum putaran berikutnya")
+                waitWithControl(cfg.loopIntervalSec * 1000L)
+            } while (!stopRequested && !pauseRequested)
+        } catch (e: CancellationException) {
+            LogHub.warn("worker dibatalkan (checkpoint aman)")
+        } catch (e: Exception) {
+            LogHub.fail("worker crash: ${e.message}")
+            eventsChannel.trySend(Event.Critical("Worker crash: ${e.message}"))
+        } finally {
+            withContext(NonCancellable) {
+                val finalStatus = when {
+                    stopRequested -> "stopped"
+                    pauseRequested -> "paused"
+                    else -> "completed"
+                }
+                rs.status = finalStatus
+                persist(rs)
+                _status.value = Status.STOPPED
+                eventsChannel.trySend(Event.StatusChanged(Status.STOPPED))
+                LogHub.summary("worker selesai: status=$finalStatus processed=${rs.processed}/${rs.total}")
+            }
+        }
+    }
+
+    private suspend fun runSweep(cfg: AppSettings.Snapshot, rs: RunState, wallets: List<Wallet>) {
+        val states = store.loadClaimStates()
+        var processedSinceSave = 0
+        val round = AtomicInteger(0)
+
+        while (rs.cursor < wallets.size && !stopRequested && !pauseRequested) {
+            val from = rs.cursor
+            val to = minOf(from + cfg.batchSize, wallets.size)
+            val window = wallets.subList(from, to)
+            val batchNo = round.incrementAndGet()
+            val t0 = System.nanoTime()
+            val counters = BatchCounters()
+
+            val queue = Channel<Int>(Channel.UNLIMITED)
+            window.forEachIndexed { i, _ -> queue.trySend(i) }
+            queue.close()
+
+            coroutineScope {
+                val workers = List(cfg.concurrency) {
+                    launch {
+                        for (i in queue) {
+                            if (stopRequested || pauseRequested) break
+                            val w = window[i]
+                            try {
+                                processWallet(w, cfg, states, counters)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                counters.net.incrementAndGet()
+                                LogHub.fail("#${w.id} ${short(w.address)} error=${e.message}")
+                            }
+                            rs.cursor = rs.cursor + 1
+                            rs.processed = rs.processed + 1
+                            rs.lastAddress = w.address
+                            persist(rs)
+                            _progress.value = Progress(rs.processed, rs.total, rs.cursor, rs.cycle)
+                            eventsChannel.trySend(Event.Progress(rs.processed, rs.total, rs.cursor, rs.cycle))
+                            processedSinceSave++
+                            if (cfg.walletSaveEvery > 0 && processedSinceSave >= cfg.walletSaveEvery) {
+                                processedSinceSave = 0
+                                store.saveWallets(wallets)
+                            }
+                        }
+                    }
+                }
+                workers.forEach { it.join() }
+            }
+
+            val secs = (System.nanoTime() - t0) / 1e9
+            val summary = BatchSummary(
+                batchNo, counters.ok.get(), counters.busy.get(), counters.cooldown.get(),
+                counters.pending.get(), counters.net.get(), counters.fail.get(), counters.sign.get(),
+                secs, window.size,
+            )
+            LogHub.summary(
+                "batch $batchNo: ok=${summary.ok} pending=${summary.pending} busy=${summary.busy} " +
+                    "cooldown=${summary.cooldown} net=${summary.net} fail=${summary.fail} sign=${summary.sign} " +
+                    "(%.1fs, ${summary.wallets} wallet)".format(secs)
+            )
+            eventsChannel.trySend(Event.BatchDone(summary))
+            store.saveWallets(wallets)
+            store.saveClaimStates(states)
+            rs.batch = batchNo
+            persist(rs)
+        }
+
+        if (rs.cursor >= wallets.size && !stopRequested && !pauseRequested) {
+            rs.cycle += 1
+            rs.cursor = 0
+            rs.status = if (!cfg.loop) "completed" else "running"
+            persist(rs)
+            LogHub.info("cycle ${rs.cycle - 1} selesai, cursor reset")
+        }
+    }
+
+    private class BatchCounters {
+        val ok = AtomicInteger(); val busy = AtomicInteger(); val cooldown = AtomicInteger()
+        val pending = AtomicInteger(); val net = AtomicInteger(); val fail = AtomicInteger()
+        val sign = AtomicInteger()
+    }
+
+    /** Satu wallet: rounds klaim + attempt retry (port processWallet). */
+    private suspend fun processWallet(
+        w: Wallet,
+        cfg: AppSettings.Snapshot,
+        states: MutableMap<String, WalletClaimState>,
+        counters: BatchCounters,
+    ) {
+        val st = states.getOrPut(w.address) { WalletClaimState() }
+        var proxy = if (cfg.useProxy) proxyPool?.next() else null
+        var rounds = 0
+        var attemptsTotal = 0
+        val maxRounds = if (cfg.faucetMaxRounds <= 0) 1 else cfg.faucetMaxRounds
+        val maxAttempts = if (cfg.maxRetryAttempts <= 0) 10 else cfg.maxRetryAttempts
+
+        while (rounds < maxRounds) {
+            if (stopRequested || pauseRequested) break
+            rounds++
+            st.requests = rounds
+            var attempt = 0
+
+            while (true) {
+                attempt++
+                attemptsTotal++
+                if (cfg.requestDelaySec > 0) {
+                    claimMutex.withLock {
+                        val since = System.currentTimeMillis() - lastClaimMs.get()
+                        val minMs = (cfg.requestDelaySec * 1000).toLong()
+                        if (since < minMs) delay(minMs - since)
+                        lastClaimMs.set(System.currentTimeMillis())
+                    }
+                }
+
+                val nonce = faucetClient.canonicalNonce(System.currentTimeMillis())
+                val genesis = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong())
+                    ?.get("genesisHash")?.toString()?.trim('"') ?: cfg.genesisHash
+                val sig = try {
+                    faucetClient.signClaimPayload(walletManager.pairOf(w), genesis, w.address, nonce)
+                } catch (e: Exception) {
+                    LogHub.fail("#${w.id} ${short(w.address)} sign error=${e.message}")
+                    counters.sign.incrementAndGet()
+                    return
+                }
+
+                val result = faucetClient.claim(w.address, nonce, sig, w.userAgent, proxy, cfg.requestTimeoutSec.toLong())
+                val outcome = faucetClient.classifyOutcome(result)
+                logAttempt(w, result, outcome, attempt)
+
+                when (outcome) {
+                    "OK" -> {
+                        counters.ok.incrementAndGet()
+                        st.success = true; st.failed = false; st.pending = false
+                        st.txHash = result.txHash; st.http = 200; st.reason = null
+                        st.attempts = attemptsTotal; st.lastAt = Instant.now().toString()
+                        w.faucetStatus = "success"; w.faucetTxHash = result.txHash
+                        w.faucetHttp = 200; w.faucetReason = null
+                        w.faucetAttempts = attemptsTotal; w.faucetRequests = rounds
+                        w.faucetLastAt = st.lastAt
+                        eventsChannel.trySend(Event.WalletDone(w.id, w.address, "OK", result.txHash))
+                        return
+                    }
+                    "BUSY", "COOLDOWN", "PENDING", "RETRY", "NET" -> {
+                        when (outcome) {
+                            "BUSY" -> counters.busy.incrementAndGet()
+                            "COOLDOWN" -> counters.cooldown.incrementAndGet()
+                            "PENDING" -> counters.pending.incrementAndGet()
+                            else -> counters.net.incrementAndGet()
+                        }
+                        if (outcome == "NET") proxyPool?.markBad(proxy)
+                        proxy = if (cfg.useProxy) proxyPool?.next() else null
+                        val retrySec = result.retryAfterSec?.coerceAtMost(90L)
+                            ?: when (outcome) {
+                                "BUSY" -> 5L; "COOLDOWN" -> 60L; "PENDING" -> 60L; else -> cfg.retryBackoffSec.toLong()
+                            }
+                        if (!cfg.autoRetryUntilSuccess || attempt >= maxAttempts) {
+                            st.pending = true; st.http = result.httpCode; st.reason = result.refusal
+                            st.attempts = attemptsTotal; st.lastAt = Instant.now().toString()
+                            w.faucetStatus = "pending"; w.faucetHttp = result.httpCode
+                            w.faucetReason = result.refusal; w.faucetAttempts = attemptsTotal
+                            w.faucetRequests = rounds
+                            return
+                        }
+                        waitWithControl(retrySec * 1000)
+                    }
+                    "SIGN" -> {
+                        counters.sign.incrementAndGet()
+                        network.faucetChain(cfg.faucetUrl, 0, force = true)
+                        st.lastSignatureError = result.body.take(500)
+                        if (attempt >= maxAttempts) {
+                            st.failed = true; st.http = 401; st.reason = "signature_invalid"
+                            st.attempts = attemptsTotal
+                            w.faucetStatus = "failed"; w.faucetHttp = 401
+                            w.faucetReason = "signature_invalid"; w.faucetAttempts = attemptsTotal
+                            return
+                        }
+                        waitWithControl(2000)
+                    }
+                    "DAILY_CAP" -> {
+                        st.http = 402; st.reason = "agent_daily_cap"
+                        st.lastAt = Instant.now().toString()
+                        w.faucetStatus = "daily_cap"; w.faucetHttp = 402
+                        w.faucetReason = "agent_daily_cap"
+                        LogHub.busy("#${w.id} ${short(w.address)} daily_cap")
+                        return
+                    }
+                    else -> {
+                        counters.fail.incrementAndGet()
+                        st.failed = true; st.http = result.httpCode; st.reason = result.refusal ?: "fail"
+                        st.attempts = attemptsTotal; st.lastAt = Instant.now().toString()
+                        w.faucetStatus = "failed"; w.faucetHttp = result.httpCode
+                        w.faucetReason = result.refusal; w.faucetAttempts = attemptsTotal
+                        w.faucetRequests = rounds
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    private fun logAttempt(w: Wallet, r: FaucetClient.ClaimResult, outcome: String, attempt: Int) {
+        val msg = buildString {
+            append("#${w.id} ${short(w.address)} status=${r.httpCode}")
+            r.refusal?.let { append(" refusal=$it") }
+            r.reason?.let { append(" reason=${it.take(80)}") }
+            r.retryAfterSec?.let { append(" retry=${it}s") }
+            r.txHash?.let { append(" tx=${short(it)}") }
+            append(" attempt=$attempt outcome=$outcome")
+        }
+        when (outcome) {
+            "OK" -> LogHub.ok(msg)
+            "FAIL", "SIGN" -> LogHub.fail(msg)
+            "NET" -> LogHub.net(msg)
+            "BUSY", "RETRY", "COOLDOWN", "PENDING" -> LogHub.busy(msg)
+            else -> LogHub.info(msg)
+        }
+    }
+
+    /** Sleep interruptible (port waitWithControl). */
+    private suspend fun waitWithControl(ms: Long) {
+        var remaining = ms
+        while (remaining > 0 && !stopRequested) {
+            val step = minOf(200L, remaining)
+            delay(step)
+            remaining -= step
+        }
+    }
+
+    fun short(a: String): String = if (a.length > 12) "${a.take(6)}…${a.takeLast(4)}" else a
+
+    /**
+     * Satu klaim faucet langsung untuk satu wallet (refill / starter) —
+     * port claimAgentFaucet: attempt + retry transient singkat.
+     */
+    suspend fun singleClaim(w: Wallet, maxAttempts: Int = 3): Boolean {
+        val cfg = settings.snapshot()
+        var proxy = if (cfg.useProxy) proxyPool?.next() else null
+        var attempt = 0
+        while (attempt < maxAttempts) {
+            attempt++
+            val nonce = faucetClient.canonicalNonce(System.currentTimeMillis())
+            val genesis = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong())
+                ?.get("genesisHash")?.toString()?.trim('"') ?: cfg.genesisHash
+            val sig = try {
+                faucetClient.signClaimPayload(walletManager.pairOf(w), genesis, w.address, nonce)
+            } catch (e: Exception) {
+                LogHub.fail("#${w.id} ${short(w.address)} sign error=${e.message}")
+                return false
+            }
+            val result = faucetClient.claim(w.address, nonce, sig, w.userAgent, proxy, cfg.requestTimeoutSec.toLong())
+            val outcome = faucetClient.classifyOutcome(result)
+            when {
+                outcome == "OK" -> {
+                    LogHub.ok("#${w.id} ${short(w.address)} refill ok tx=${result.txHash?.let { short(it) }}")
+                    w.faucetStatus = "success"; w.faucetTxHash = result.txHash
+                    return true
+                }
+                outcome == "NET" -> {
+                    proxyPool?.markBad(proxy)
+                    proxy = if (cfg.useProxy) proxyPool?.next() else null
+                    delay(1000)
+                }
+                outcome in setOf("BUSY", "COOLDOWN", "PENDING", "RETRY") -> {
+                    val waitSec = result.retryAfterSec?.coerceAtMost(60L) ?: 5L
+                    LogHub.busy("#${w.id} ${short(w.address)} refusal=${result.refusal} retry ${waitSec}s")
+                    delay(waitSec * 1000)
+                }
+                else -> {
+                    LogHub.fail("#${w.id} ${short(w.address)} $outcome ${result.refusal ?: ""}")
+                    return false
+                }
+            }
+        }
+        return false
+    }
+
+    // ================= Cek saldo & voucher =================
+
+    suspend fun checkAllBalances(onProgress: suspend (Int, Int) -> Unit): Map<String, com.flop.airdrop.data.BalanceEntry> {
+        val cfg = settings.snapshot()
+        val wallets = AccountMode.select(cfg, store)
+        val out = HashMap<String, com.flop.airdrop.data.BalanceEntry>()
+        val mutex = Mutex()
+        var done = 0
+        for (batch in wallets.chunked(cfg.balanceBatchSize)) {
+            coroutineScope {
+                val sem = Semaphore(cfg.balanceConcurrency.coerceAtMost(8))
+                val jobs = batch.map { w ->
+                    launch {
+                        sem.withPermit {
+                            var attempt = 0
+                            var entry = com.flop.airdrop.data.BalanceEntry(w.address)
+                            while (attempt <= cfg.balanceRetryAttempts) {
+                                val res = network.freeBalance(w.address)
+                                if (res.result != null) {
+                                    val raw = network.decodeFreeBalance(res.result)
+                                    entry = com.flop.airdrop.data.BalanceEntry(
+                                        w.address, res.result,
+                                        raw?.let { network.formatUnits(it) }
+                                    )
+                                    break
+                                } else {
+                                    entry = com.flop.airdrop.data.BalanceEntry(w.address, null, null, res.error)
+                                    attempt++
+                                    if (attempt <= cfg.balanceRetryAttempts) delay(500L * attempt)
+                                }
+                            }
+                            mutex.withLock { out[w.address] = entry }
+                        }
+                    }
+                }
+                jobs.forEach { it.join() }
+            }
+            done += batch.size
+            onProgress(done, wallets.size)
+        }
+        store.saveBalances(out)
+        val total = out.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum()
+        LogHub.summary("saldo: ${out.size} wallet, total %.4f FLOP".format(total))
+        return out
+    }
+
+    suspend fun checkAllVouchers(onProgress: suspend (Int, Int) -> Unit): Map<String, Double> {
+        val cfg = settings.snapshot()
+        val wallets = AccountMode.select(cfg, store)
+        val results = LinkedHashMap<String, Double>()
+        for ((i, w) in wallets.withIndex()) {
+            val res = network.fetchVoucherSummary(w.address)
+            if (res.code == 200 && res.body.isNotEmpty()) {
+                try {
+                    val obj = kotlinx.serialization.json.Json.parseToJsonElement(res.body)
+                        as? kotlinx.serialization.json.JsonObject
+                    val summary = obj?.get("summary") as? kotlinx.serialization.json.JsonObject
+                    val v = summary?.get("agentVouchers")?.toString()?.trim('"')?.toDoubleOrNull()
+                    if (v != null) results[w.address] = v
+                } catch (e: Exception) { }
+            }
+            onProgress(i + 1, wallets.size)
+            delay((cfg.voucherMinIntervalSec * 1000).toLong())
+        }
+        val total = results.values.sum()
+        LogHub.summary("voucher: ${results.size} wallet, total %.4f FLOP".format(total))
+        return results
+    }
+}

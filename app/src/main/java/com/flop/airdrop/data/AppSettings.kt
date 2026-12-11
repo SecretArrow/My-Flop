@@ -1,0 +1,279 @@
+package com.flop.airdrop.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "flop_settings")
+
+/**
+ * Pengaturan app (padanan .env main.js). Disimpan di DataStore;
+ * nilai default mengikuti .env asli.
+ */
+class AppSettings(private val context: Context) {
+
+    private object Keys {
+        val walletCount = intPreferencesKey("wallet_count")
+        val batchSize = intPreferencesKey("batch_size")
+        val concurrency = intPreferencesKey("concurrency")
+        val requestDelaySec = doublePreferencesKey("request_delay_sec")
+        val requestTimeoutSec = doublePreferencesKey("request_timeout_sec")
+        val faucetMaxRounds = intPreferencesKey("faucet_max_rounds")
+        val loop = booleanPreferencesKey("loop")
+        val loopIntervalSec = intPreferencesKey("loop_interval_sec")
+        val autoRetryUntilSuccess = booleanPreferencesKey("auto_retry_until_success")
+        val maxRetryAttempts = intPreferencesKey("max_retry_attempts")
+        val autoRetryDelaySec = intPreferencesKey("auto_retry_delay_sec")
+        val useProxy = booleanPreferencesKey("use_proxy")
+        val proxyRetryAttempts = intPreferencesKey("proxy_retry_attempts")
+        val retryBackoffSec = doublePreferencesKey("retry_backoff_sec")
+        val faucetCacheSec = intPreferencesKey("faucet_cache_sec")
+        val walletSaveEvery = intPreferencesKey("wallet_save_every")
+        val balanceBatchSize = intPreferencesKey("balance_batch_size")
+        val balanceConcurrency = intPreferencesKey("balance_concurrency")
+        val balanceRetryAttempts = intPreferencesKey("balance_retry_attempts")
+        val voucherConcurrency = intPreferencesKey("voucher_concurrency")
+        val voucherRetryAttempts = intPreferencesKey("voucher_retry_attempts")
+        val voucherMinIntervalSec = doublePreferencesKey("voucher_min_interval_sec")
+        val autoResume = booleanPreferencesKey("auto_resume")
+        val runPausePollSec = intPreferencesKey("run_pause_poll_sec")
+        val didAutogen = booleanPreferencesKey("did_autogen")
+        val didStorePrivateKey = booleanPreferencesKey("did_store_private_key")
+        val backupOnOverwrite = booleanPreferencesKey("backup_on_overwrite")
+        val agentModel = stringPreferencesKey("agent_model")
+        val agentMaxFlopCap = doublePreferencesKey("agent_max_flop_cap")
+        val agentMinFlop = doublePreferencesKey("agent_min_flop")
+        val agentSpendReserve = doublePreferencesKey("agent_spend_reserve")
+        val agentRepeatSec = intPreferencesKey("agent_repeat_sec")
+        val agentConcurrency = intPreferencesKey("agent_concurrency")
+        val agentVerifyTries = intPreferencesKey("agent_verify_tries")
+        val agentVerifyDelaySec = intPreferencesKey("agent_verify_delay_sec")
+        val agentRefillBeforeSession = booleanPreferencesKey("agent_refill_before_session")
+        val agentFaucetMinIntervalSec = intPreferencesKey("agent_faucet_min_interval_sec")
+        val agentFaucetRetries = intPreferencesKey("agent_faucet_retries")
+        val minerWatchEnabled = booleanPreferencesKey("miner_watch_enabled")
+        val minerWatchIntervalSec = intPreferencesKey("miner_watch_interval_sec")
+        val minerAutoSpend = booleanPreferencesKey("miner_auto_spend")
+        val minerAutoSpendFlop = doublePreferencesKey("miner_auto_spend_flop")
+        val minerNotifyOnFree = booleanPreferencesKey("miner_notify_on_free")
+        val accountMode = stringPreferencesKey("account_mode")
+        val activeWalletAddress = stringPreferencesKey("active_wallet_address")
+        val autoMinerWatch = booleanPreferencesKey("auto_miner_watch")
+        val autorun = booleanPreferencesKey("autorun")
+        val autorunIntervalSec = intPreferencesKey("autorun_interval_sec")
+        val aiEnabled = booleanPreferencesKey("ai_enabled")
+        val aiProvider = stringPreferencesKey("ai_provider")
+        val aiOpenCodeUrl = stringPreferencesKey("ai_opencode_url")
+        val aiOpenCodePassword = stringPreferencesKey("ai_opencode_password")
+        val aiOpenCodeModel = stringPreferencesKey("ai_opencode_model")
+        val aiOpenRouterKey = stringPreferencesKey("ai_openrouter_key")
+        val aiOpenRouterModel = stringPreferencesKey("ai_openrouter_model")
+        val aiMaxToolSteps = intPreferencesKey("ai_max_tool_steps")
+        val notificationsEnabled = booleanPreferencesKey("notifications_enabled")
+        val notifyBatchSummary = booleanPreferencesKey("notify_batch_summary")
+        val notifyCritical = booleanPreferencesKey("notify_critical")
+        val autoStartOnBoot = booleanPreferencesKey("auto_start_on_boot")
+        val masterMnemonic = stringPreferencesKey("master_mnemonic")
+        val oneSeedPerWallet = booleanPreferencesKey("one_seed_per_wallet")
+        val genesisHash = stringPreferencesKey("genesis_hash")
+        val rpcUrl = stringPreferencesKey("rpc_url")
+        val faucetUrl = stringPreferencesKey("faucet_url")
+    }
+
+    /** Semua nilai sebagai snapshot immutable. */
+    data class Snapshot(
+        val walletCount: Int = 10,
+        val batchSize: Int = 100,
+        val concurrency: Int = 5,
+        val requestDelaySec: Double = 0.3,
+        val requestTimeoutSec: Double = 60.0,
+        val faucetMaxRounds: Int = 2,
+        val loop: Boolean = true,
+        val loopIntervalSec: Int = 300,
+        val autoRetryUntilSuccess: Boolean = false,
+        val maxRetryAttempts: Int = 5,
+        val autoRetryDelaySec: Int = 30,
+        val useProxy: Boolean = true,
+        val proxyRetryAttempts: Int = 2,
+        val retryBackoffSec: Double = 1.0,
+        val faucetCacheSec: Int = 60,
+        val walletSaveEvery: Int = 50,
+        val balanceBatchSize: Int = 50,
+        val balanceConcurrency: Int = 50,
+        val balanceRetryAttempts: Int = 2,
+        val voucherConcurrency: Int = 2,
+        val voucherRetryAttempts: Int = 6,
+        val voucherMinIntervalSec: Double = 0.5,
+        val autoResume: Boolean = true,
+        val runPausePollSec: Int = 2,
+        val didAutogen: Boolean = true,
+        val didStorePrivateKey: Boolean = true,
+        val backupOnOverwrite: Boolean = true,
+        val agentModel: String = "qwen/qwen3-14b",
+        val agentMaxFlopCap: Double = 9.9,
+        val agentMinFlop: Double = 4.5,
+        val agentSpendReserve: Double = 0.1,
+        val agentRepeatSec: Int = 86400,
+        val agentConcurrency: Int = 2,
+        val agentVerifyTries: Int = 6,
+        val agentVerifyDelaySec: Int = 10,
+        val agentRefillBeforeSession: Boolean = true,
+        val agentFaucetMinIntervalSec: Int = 12,
+        val agentFaucetRetries: Int = 10,
+        val minerWatchEnabled: Boolean = true,
+        val minerWatchIntervalSec: Int = 15,
+        val minerAutoSpend: Boolean = true,
+        val minerAutoSpendFlop: Double = 0.5,
+        val minerNotifyOnFree: Boolean = true,
+        /** Mode multi-account: "automatic" (semua wallet) atau "manual" (satu wallet terpilih). */
+        val accountMode: String = "automatic",
+        /** Wallet aktif untuk Manual Mode (address; kosong = belum dipilih). */
+        val activeWalletAddress: String = "",
+        /** FLOP_AUTO_MINER_WATCH: monitoring & spending miner otomatis saat app hidup. */
+        val autoMinerWatch: Boolean = true,
+        /** CONFIG #2 di Settings: AUTORUN — orkestra otomatis faucet + spend + refill
+         *  untuk seluruh kemungkinan, langsung setelah ada wallet; log lengkap. */
+        val autorun: Boolean = true,
+        val autorunIntervalSec: Int = 60,
+        /** AI: provider aktif — "opencode" (OpenCode Serve, pilihan teratas) atau
+         *  "openrouter"; hanya dipakai bila aiEnabled. */
+        val aiEnabled: Boolean = false,
+        val aiProvider: String = "opencode",
+        val aiOpenCodeUrl: String = "",
+        val aiOpenCodePassword: String = "",
+        val aiOpenCodeModel: String = "",
+        val aiOpenRouterKey: String = "",
+        val aiOpenRouterModel: String = "",
+        val aiMaxToolSteps: Int = 12,
+        val notificationsEnabled: Boolean = true,
+        val notifyBatchSummary: Boolean = true,
+        val notifyCritical: Boolean = true,
+        val autoStartOnBoot: Boolean = false,
+        val masterMnemonic: String = "",
+        val oneSeedPerWallet: Boolean = true,
+        val genesisHash: String = "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+        val rpcUrl: String = "https://testnet.flop.network",
+        val faucetUrl: String = "https://faucet.flop.network",
+    )
+
+    val snapshotFlow: Flow<Snapshot> = context.dataStore.data.map { p ->
+        Snapshot(
+            walletCount = p[Keys.walletCount] ?: 10,
+            batchSize = p[Keys.batchSize] ?: 100,
+            concurrency = p[Keys.concurrency] ?: 5,
+            requestDelaySec = p[Keys.requestDelaySec] ?: 0.3,
+            requestTimeoutSec = p[Keys.requestTimeoutSec] ?: 60.0,
+            faucetMaxRounds = p[Keys.faucetMaxRounds] ?: 2,
+            loop = p[Keys.loop] ?: true,
+            loopIntervalSec = p[Keys.loopIntervalSec] ?: 300,
+            autoRetryUntilSuccess = p[Keys.autoRetryUntilSuccess] ?: false,
+            maxRetryAttempts = p[Keys.maxRetryAttempts] ?: 5,
+            autoRetryDelaySec = p[Keys.autoRetryDelaySec] ?: 30,
+            useProxy = p[Keys.useProxy] ?: true,
+            proxyRetryAttempts = p[Keys.proxyRetryAttempts] ?: 2,
+            retryBackoffSec = p[Keys.retryBackoffSec] ?: 1.0,
+            faucetCacheSec = p[Keys.faucetCacheSec] ?: 60,
+            walletSaveEvery = p[Keys.walletSaveEvery] ?: 50,
+            balanceBatchSize = p[Keys.balanceBatchSize] ?: 50,
+            balanceConcurrency = p[Keys.balanceConcurrency] ?: 50,
+            balanceRetryAttempts = p[Keys.balanceRetryAttempts] ?: 2,
+            voucherConcurrency = p[Keys.voucherConcurrency] ?: 2,
+            voucherRetryAttempts = p[Keys.voucherRetryAttempts] ?: 6,
+            voucherMinIntervalSec = p[Keys.voucherMinIntervalSec] ?: 0.5,
+            autoResume = p[Keys.autoResume] ?: true,
+            runPausePollSec = p[Keys.runPausePollSec] ?: 2,
+            didAutogen = p[Keys.didAutogen] ?: true,
+            didStorePrivateKey = p[Keys.didStorePrivateKey] ?: true,
+            backupOnOverwrite = p[Keys.backupOnOverwrite] ?: true,
+            agentModel = p[Keys.agentModel] ?: "qwen/qwen3-14b",
+            agentMaxFlopCap = p[Keys.agentMaxFlopCap] ?: 9.9,
+            agentMinFlop = p[Keys.agentMinFlop] ?: 4.5,
+            agentSpendReserve = p[Keys.agentSpendReserve] ?: 0.1,
+            agentRepeatSec = p[Keys.agentRepeatSec] ?: 86400,
+            agentConcurrency = p[Keys.agentConcurrency] ?: 2,
+            agentVerifyTries = p[Keys.agentVerifyTries] ?: 6,
+            agentVerifyDelaySec = p[Keys.agentVerifyDelaySec] ?: 10,
+            agentRefillBeforeSession = p[Keys.agentRefillBeforeSession] ?: true,
+            agentFaucetMinIntervalSec = p[Keys.agentFaucetMinIntervalSec] ?: 12,
+            agentFaucetRetries = p[Keys.agentFaucetRetries] ?: 10,
+            minerWatchEnabled = p[Keys.minerWatchEnabled] ?: true,
+            minerWatchIntervalSec = p[Keys.minerWatchIntervalSec] ?: 15,
+            minerAutoSpend = p[Keys.minerAutoSpend] ?: true,
+            minerAutoSpendFlop = p[Keys.minerAutoSpendFlop] ?: 0.5,
+            minerNotifyOnFree = p[Keys.minerNotifyOnFree] ?: true,
+            accountMode = p[Keys.accountMode] ?: "automatic",
+            activeWalletAddress = p[Keys.activeWalletAddress] ?: "",
+            autoMinerWatch = p[Keys.autoMinerWatch] ?: true,
+            autorun = p[Keys.autorun] ?: true,
+            autorunIntervalSec = p[Keys.autorunIntervalSec] ?: 60,
+            aiEnabled = p[Keys.aiEnabled] ?: false,
+            aiProvider = p[Keys.aiProvider] ?: "opencode",
+            aiOpenCodeUrl = p[Keys.aiOpenCodeUrl] ?: "",
+            aiOpenCodePassword = p[Keys.aiOpenCodePassword] ?: "",
+            aiOpenCodeModel = p[Keys.aiOpenCodeModel] ?: "",
+            aiOpenRouterKey = p[Keys.aiOpenRouterKey] ?: "",
+            aiOpenRouterModel = p[Keys.aiOpenRouterModel] ?: "",
+            aiMaxToolSteps = p[Keys.aiMaxToolSteps] ?: 12,
+            notificationsEnabled = p[Keys.notificationsEnabled] ?: true,
+            notifyBatchSummary = p[Keys.notifyBatchSummary] ?: true,
+            notifyCritical = p[Keys.notifyCritical] ?: true,
+            autoStartOnBoot = p[Keys.autoStartOnBoot] ?: false,
+            masterMnemonic = p[Keys.masterMnemonic] ?: "",
+            oneSeedPerWallet = p[Keys.oneSeedPerWallet] ?: true,
+            genesisHash = p[Keys.genesisHash]
+                ?: "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+            rpcUrl = p[Keys.rpcUrl] ?: "https://testnet.flop.network",
+            faucetUrl = p[Keys.faucetUrl] ?: "https://faucet.flop.network",
+        )
+    }
+
+    suspend fun snapshot(): Snapshot = snapshotFlow.first()
+
+    suspend fun <T> set(key: androidx.datastore.preferences.core.Preferences.Key<T>, value: T) {
+        context.dataStore.edit { it[key] = value }
+    }
+
+    suspend fun setWalletCount(v: Int) = set(Keys.walletCount, v)
+    suspend fun setBatchSize(v: Int) = set(Keys.batchSize, v)
+    suspend fun setConcurrency(v: Int) = set(Keys.concurrency, v)
+    suspend fun setRequestDelaySec(v: Double) = set(Keys.requestDelaySec, v)
+    suspend fun setUseProxy(v: Boolean) = set(Keys.useProxy, v)
+    suspend fun setLoop(v: Boolean) = set(Keys.loop, v)
+    suspend fun setLoopIntervalSec(v: Int) = set(Keys.loopIntervalSec, v)
+    suspend fun setFaucetMaxRounds(v: Int) = set(Keys.faucetMaxRounds, v)
+    suspend fun setAutoRetryUntilSuccess(v: Boolean) = set(Keys.autoRetryUntilSuccess, v)
+    suspend fun setNotificationsEnabled(v: Boolean) = set(Keys.notificationsEnabled, v)
+    suspend fun setNotifyBatchSummary(v: Boolean) = set(Keys.notifyBatchSummary, v)
+    suspend fun setNotifyCritical(v: Boolean) = set(Keys.notifyCritical, v)
+    suspend fun setAutoStartOnBoot(v: Boolean) = set(Keys.autoStartOnBoot, v)
+    suspend fun setMasterMnemonic(v: String) = set(Keys.masterMnemonic, v)
+    suspend fun setOneSeedPerWallet(v: Boolean) = set(Keys.oneSeedPerWallet, v)
+    suspend fun setAgentMaxFlopCap(v: Double) = set(Keys.agentMaxFlopCap, v)
+    suspend fun setAgentMinFlop(v: Double) = set(Keys.agentMinFlop, v)
+    suspend fun setRequestTimeoutSec(v: Double) = set(Keys.requestTimeoutSec, v)
+    suspend fun setMinerWatchEnabled(v: Boolean) = set(Keys.minerWatchEnabled, v)
+    suspend fun setMinerWatchIntervalSec(v: Int) = set(Keys.minerWatchIntervalSec, v)
+    suspend fun setMinerAutoSpend(v: Boolean) = set(Keys.minerAutoSpend, v)
+    suspend fun setMinerAutoSpendFlop(v: Double) = set(Keys.minerAutoSpendFlop, v)
+    suspend fun setMinerNotifyOnFree(v: Boolean) = set(Keys.minerNotifyOnFree, v)
+    suspend fun setAccountMode(v: String) = set(Keys.accountMode, v)
+    suspend fun setActiveWalletAddress(v: String) = set(Keys.activeWalletAddress, v)
+    suspend fun setAutoMinerWatch(v: Boolean) = set(Keys.autoMinerWatch, v)
+    suspend fun setAutorun(v: Boolean) = set(Keys.autorun, v)
+    suspend fun setAutorunIntervalSec(v: Int) = set(Keys.autorunIntervalSec, v)
+    suspend fun setAiEnabled(v: Boolean) = set(Keys.aiEnabled, v)
+    suspend fun setAiProvider(v: String) = set(Keys.aiProvider, v)
+    suspend fun setAiOpenCodeUrl(v: String) = set(Keys.aiOpenCodeUrl, v)
+    suspend fun setAiOpenCodePassword(v: String) = set(Keys.aiOpenCodePassword, v)
+    suspend fun setAiOpenCodeModel(v: String) = set(Keys.aiOpenCodeModel, v)
+    suspend fun setAiOpenRouterKey(v: String) = set(Keys.aiOpenRouterKey, v)
+    suspend fun setAiOpenRouterModel(v: String) = set(Keys.aiOpenRouterModel, v)
+    suspend fun setAiMaxToolSteps(v: Int) = set(Keys.aiMaxToolSteps, v)
+}

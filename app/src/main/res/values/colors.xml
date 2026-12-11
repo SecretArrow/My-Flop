@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="flop_background">#FAFAF7</color>
+    <color name="flop_background_dark">#0E1A13</color>
+    <color name="ic_launcher_background">#0E1A13</color>
+</resources>

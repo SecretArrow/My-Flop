@@ -1,0 +1,101 @@
+package com.flop.airdrop
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import com.flop.airdrop.data.AppSettings
+import com.flop.airdrop.data.JsonStore
+import com.flop.airdrop.engine.AutorunEngine
+import com.flop.airdrop.engine.FlopEngine
+import kotlinx.coroutines.launch
+
+class FlopApp : Application() {
+
+    lateinit var settings: AppSettings
+        private set
+    lateinit var store: JsonStore
+        private set
+    lateinit var engine: FlopEngine
+        private set
+
+    /** AUTORUN (config #2): dibangun SETELAH semua engine lain (butuh
+     *  faucet/agent/minerWatch dari FlopEngine). */
+    val autorun: AutorunEngine by lazy {
+        AutorunEngine(
+            app = this,
+            settings = engine.settings,
+            store = engine.store,
+            walletManager = engine.walletManager,
+            network = engine.network,
+            faucetEngine = engine.faucet,
+            agent = engine.agent,
+            minerWatch = engine.minerWatch,
+            scope = engine.scope,
+        )
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        settings = AppSettings(this)
+        store = JsonStore(this)
+        engine = FlopEngine(this, settings, store)
+        createNotificationChannels()
+        // Automatic Miner Monitoring & Spending: pemantau hidup sejak app
+        // start (default aktif); loop internal mengecek minerWatchEnabled
+        // tiap iterasi sehingga toggle di Settings langsung berefek.
+        engine.scope.launch {
+            val cfg = settings.snapshot()
+            if (cfg.autoMinerWatch || cfg.minerWatchEnabled) {
+                engine.minerWatch.start()
+            }
+            // AUTORUN (config #2): orkestrator faucet + spend + refill
+            // langsung jalan setelah ada wallet bila diaktifkan. Loop
+            // internal cek cfg.autorun tiap iterasi; minerWatch.start()
+            // di atas tetap terpisah — autorun hanya memanggil
+            // refreshOnce, jadi tidak dobel loop.
+            if (cfg.autorun) {
+                autorun.start()
+            }
+        }
+    }
+
+    private fun createNotificationChannels() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channels = listOf(
+            NotificationChannel(
+                CHANNEL_PROGRESS,
+                getString(R.string.channel_progress),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.channel_progress_desc)
+                setShowBadge(false)
+            },
+            NotificationChannel(
+                CHANNEL_STATUS,
+                getString(R.string.channel_status),
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = getString(R.string.channel_status_desc)
+            },
+            NotificationChannel(
+                CHANNEL_CRITICAL,
+                getString(R.string.channel_critical),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = getString(R.string.channel_critical_desc)
+            },
+        )
+        nm.createNotificationChannels(channels)
+    }
+
+    companion object {
+        lateinit var instance: FlopApp
+            private set
+
+        const val CHANNEL_PROGRESS = "flop_progress"
+        const val CHANNEL_STATUS = "flop_status"
+        const val CHANNEL_CRITICAL = "flop_critical"
+    }
+}
