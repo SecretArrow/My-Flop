@@ -1,0 +1,88 @@
+# Autofix: My Flop — bila test gagal di main, buat issue otomatis dengan ringkasan
+# kegagalan (auto-issue). Tidak ada auto-commit; perbaikan tetap via PR.
+name: Autofix Sentinel
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: autofix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sentinel:
+    name: Test gagal? → issue otomatis
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GRADLE_OPTS: >-
+        -Dorg.gradle.daemon=false
+        -Dorg.gradle.jvmargs=-Xmx3g
+        -Dorg.gradle.workers.max=2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+
+      - name: Set up Gradle (cache only — pakai bawaan runner)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+
+      - name: Point sdk.dir ke Android SDK CI
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Jalankan semua unit test (lanjut walau gagal)
+        id: tests
+        continue-on-error: true
+        run: gradle testDebugUnitTest --console=plain --stacktrace
+
+      - name: Kumpulkan ringkasan kegagalan
+        if: steps.tests.outcome == 'failure'
+        id: summary
+        run: |
+          set -euo pipefail
+          {
+            echo "summary<<SUMMARY_EOF"
+            find app/build/reports/tests -name "*.html" -exec grep -l "failed" {} \; >/dev/null 2>&1 || true
+            find app/build/test-results/testDebugUnitTest -name "*.xml" 2>/dev/null | while read -r f; do
+              fails=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+              name=$(grep -o 'name="[^"]*"' "$f" | head -1)
+              if [ "${fails:-0}" != "0" ]; then
+                echo "- $name → $fails kegagalan ($(basename "$f"))"
+              fi
+            done
+            echo "SUMMARY_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Buat issue otomatis bila test gagal
+        if: steps.tests.outcome == 'failure'
+        uses: actions-ecosystem/action-create-issue@v2
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          title: "🔴 CI gagal di commit ${{ github.sha }}"
+          body: |
+            Unit test gagal di push ke main.
+            **Commit:** ${{ github.sha }}
+            **Ringkasan kegagalan:**
+            ${{ steps.summary.outputs.summary || 'Lihat log workflow untuk detail.' }}
+
+            _Issue otomatis dibuat oleh workflow Autofix Sentinel. Tutup issue ini setelah perbaikan di-push._
+          labels: |
+            ci-failed
+            automerge-blocked
+
+      - name: Tandai job sukses bila test hijau
+        if: steps.tests.outcome == 'success'
+        run: echo "✅ Semua unit test hijau — tidak perlu issue."

@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # GitHub Actions version bumps (setup-java, checkout, setup-gradle, dll.)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+
+  # Dependency Gradle (app/build.gradle.kts)
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5

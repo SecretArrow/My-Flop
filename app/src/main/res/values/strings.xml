@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">My Flop</string>
+    <string name="channel_progress">Worker Progress</string>
+    <string name="channel_progress_desc">Progress faucet/agent run yang sedang berjalan</string>
+    <string name="channel_status">Status &amp; Hasil</string>
+    <string name="channel_status_desc">Ringkasan batch, hasil klaim, dan perubahan status worker</string>
+    <string name="channel_critical">Critical</string>
+    <string name="channel_critical_desc">Error kritis: worker berhenti, crash recovery, saldo hilang</string>
+    <string name="notif_action_stop">Stop</string>
+    <string name="notif_action_pause">Pause</string>
+    <string name="notif_action_resume">Resume</string>
+</resources>

@@ -1,0 +1,147 @@
+# My Flop
+
+App Android **My Flop** (com.flop.airdrop) — alat otomatisasi airdrop FLOP testnet:
+kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo,
+dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
+**AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
+
+- **Versi:** 1.2.0 (versionCode 3) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
+
+## Fitur
+
+| # | Fitur | Keterangan |
+|---|---|---|
+| 1 | **Multi-Account Mode** (config #1) | `automatic` = semua wallet diproses; `manual` = hanya wallet terpilih. Scope global: semua menu & engine patuh mode ini. |
+| 2 | **AUTORUN** (config #2) | Orkestrator otomatis: siklus berulang — cek saldo → klaim faucet (paralel) → belanja FLOP di miner offer (drain) → refill → cek voucher. Mulai bekerja segera setelah ada wallet (`waitingForWallet` bila belum ada). Log lengkap tiap fase di tab Logs. |
+| 3 | **Pemantauan miner & auto-spend** | Monitor offer, klaim slot gratis, belanjakan saldo FLOP otomatis (default aktif). |
+| 4 | **AI Assistant** (config #3) | Chat AI yang bisa **menjalankan aksi nyata** di app: 17 aksi (klaim faucet, beli slot miner, set autorun, ganti mode akun, lihat kesiapan airdrop, dll). Provider: **OpenCode Serve (pilihan teratas)** dan **OpenRouter**. |
+| 5 | Worker faucet batch | Klaim faucet paralel dengan concurrency, retry, delay antar-klaim, status per wallet. |
+| 6 | Crypto parity @polkadot | Keyring sr25519 + mnemonic — 17 test parity dengan `@polkadot/keyring`. |
+| 7 | Proxy pool | HTTP/SOCKS, rotasi, retry, editor, import/export. |
+| 8 | Export/import wallet & proxy | File JSON via Storage Access Framework (tanpa permission storage). |
+| 9 | Foreground service + auto-resume | Service `dataSync` + `BootReceiver` (resume setelah reboot/update bila diaktifkan). |
+| 10 | Notifikasi & log real-time | 3 channel notifikasi; LogHub ring-buffer 2000 entri + tab Logs live. |
+
+## Arsitektur
+
+```
+app/src/main/java/com/flop/airdrop/
+├── FlopApp.kt            # Application — composition root (DI manual)
+├── data/                 # AppSettings (DataStore), JsonStore (state wallet/proxy/balance), AccountMode, Entities
+├── engine/               # FlopEngine (facade), FaucetEngine, AgentEngine (belanja/refill),
+│                         # MinerWatchEngine (monitor & spend), AutorunEngine (orkestra otomatis),
+│                         # WalletManager, LogHub
+├── network/              # FlopNetwork (RPC FLOP), FaucetClient (klaim + sign payload)
+├── ai/                   # AI: AiContracts, OpenCodeServeProvider, OpenRouterProvider,
+│                         # AiOrchestrator (tool-loop), AiActionRegistry (17 aksi)
+├── service/              # FlopWorkerService (foreground), BootReceiver
+└── ui/                   # MainActivity (Compose M3), screens: Dashboard, Wallets, Worker,
+                          # Miners, AI, Agent, Settings, Logs
+```
+
+`AccountMode.select(cfg, store)` adalah **scope global**: semua engine + aksi AI hanya
+memproses wallet hasil seleksi (automatic = semua, manual = wallet aktif saja).
+
+## Build lokal
+
+```bash
+# Gradle 8.9 + JDK 17
+gradle assembleDebug          # APK debug
+gradle testDebugUnitTest      # semua unit test (JVM, tanpa emulator)
+```
+
+Catatan: repo sengaja **tidak** menyertakan Gradle wrapper (hemat ukuran; CI memasang
+Gradle 8.9 via `setup-gradle`). `local.properties` diabaikan—isi `sdk.dir` sesuai mesin Anda.
+
+## CI/CD (GitHub Actions)
+
+| Workflow | Trigger | Isi |
+|---|---|---|
+| **CI** (`ci.yml`) | push/PR ke main | unit test semua (JVM, cepat) + build APK debug + artifact. Cache Gradle aktif, `concurrency` cancel-in-progress, GRADLE_OPTS hemat RAM. |
+| **E2E Feature Tests** (`e2e.yml`) | push/PR ke main | test per-fitur: faucet flow sign→claim, crypto parity, proxy, AccountMode, AUTORUN loop (virtual time), AI provider (MockWebServer), orchestrator, action registry. |
+| **Release** (`release.yml`) | tag `v*` / manual | dekripsi keystore dari secret → build **5 APK signed** (armeabi-v7a, arm64-v8a, x86, x86_64, universal) → verifikasi `apksigner` → **GitHub Release otomatis**. |
+| **Autofix Sentinel** (`autofix.yml`) | push ke main | bila test gagal → **issue otomatis** berisi ringkasan kegagalan (label `ci-failed`). |
+| **Dependabot** (`.github/dependabot.yml`) | mingguan | bump versi Actions & dependency Gradle. |
+
+### Secrets yang harus diisi (Sekali, di Settings → Secrets and variables → Actions)
+
+| Secret | Nilai | Untuk |
+|---|---|---|
+| `KEY_SIGN_ZIP` | `base64 -w0 key-sign-apk.zip` (hasil `base64` dari file zip keystore terenkripsi) | Release: sumber keystore sign |
+| `KEY_ZIP_PASSWORD` | password dekripsi `key-sign-apk.zip` | Release: membuka zip keystore |
+
+Password keystore sign (`flopandroid` / alias `flop`) sudah tertanam di `signingConfig`
+sebagai nilai default — tidak perlu secret tambahan.
+
+### Push pertama
+
+```bash
+# 1. Buat repo kosong private bernama My-Flop di github.com/SecretArrow (tanpa README/branch)
+# 2. Dari folder project:
+git remote add origin https://github.com/SecretArrow/My-Flop.git
+git push -u origin main
+```
+
+> ⚠️ **Jangan pernah commit token GitHub atau password ke repo.** Keystore tidak
+> di-commit (`.gitignore`); sign hanya via secret `KEY_SIGN_ZIP`.
+
+### Rilis APK
+
+```bash
+git tag v1.2.0
+git push origin v1.2.0     # workflow Release membuat GitHub Release + 5 APK signed
+```
+
+### Kuota Actions free & visibilitas repo
+
+Repo **private** mendapat 2000 menit Actions/bulan (public = tak terbatas). Bila kuota
+menipis: buka repo → Settings → General → Danger Zone → **Change visibility → Public**
+selama build berjalan, lalu kembalikan ke **Private** setelah selesai (APK & Release tetap ada).
+
+## AI Assistant
+
+### OpenCode Serve (pilihan teratas)
+
+OpenCode Serve menjalankan agent AI di PC/laptop Anda; app terhubung via HTTP.
+
+1. Install & jalankan di PC (lihat https://opencode.ai/ — `opencode serve`; port default `4096`).
+2. App **My Flop** → Settings → **AI Provider**:
+   - Aktifkan **AI Assistant**
+   - Pilih **OpenCode Serve (Recommended)**
+   - Isi **URL** (mis. `http://192.168.1.5:4096` — IP PC Anda)
+   - Isi **Password/Token** bila server memakai auth
+   - **Tes Koneksi & Muat Model** → pilih model dari daftar
+3. Tab **AI** → chat dengan bahasa alami: "klaim faucet semua wallet", "belanjakan FLOP
+   ke offer termurah", "berapa kesiapan airdrop saya?" — AI menjalankan aksi nyata dan
+   melaporkan hasil dengan angka.
+
+Autentikasi: header `Authorization: Bearer <password>` (fallback otomatis `X-API-Key`).
+Alur chat: buat session → set model → kirim prompt → tunggu (endpoint `wait`) → baca balasan.
+
+### OpenRouter
+
+Settings → AI Provider → pilih **OpenRouter** → isi API key (https://openrouter.ai/) →
+pilih model. Mendukung function-calling penuh (tool-loop hingga `aiMaxToolSteps` langkah).
+
+## Struktur test (semua JVM — cepat, tanpa emulator)
+
+| File | Cakupan |
+|---|---|
+| `CryptoParityTest` (17) | Parity keyring sr25519 + mnemonic dengan `@polkadot/keyring` |
+| `ProxyAndFaucetTest` (23) | Faucet client, sign payload, proxy pool, RPC decode |
+| `FaucetFlowE2eTest` | E2E sign→claim→classify via MockWebServer |
+| `AutorunEngineTest` (7) | Loop AUTORUN: wallet kosong, siklus penuh, mode manual, stop/start |
+| `AutorunModeE2eTest` | Siklus automatic vs manual dengan virtual time |
+| `AccountModeE2eTest` | Seleksi scope automatic/manual |
+| `ai/OpenCodeServeProviderTest` + `ai/OpenCodeServeE2eTest` | Client opencode serve vs MockWebServer (health, models, session, prompt, wait, message, auth) |
+| `ai/OpenRouterProviderTest` + `ai/OpenRouterE2eTest` | Client OpenRouter (models, chat, tool_calls, auth) |
+| `ai/AiOrchestratorTest` + `ai/AiOrchestratorE2eTest` | Tool-loop, direktif `[ACTION:]`, error, max-steps |
+| `ai/AiActionRegistryTest` + `ai/AiActionRegistryE2eTest` | 17 aksi: eksekusi nyata, validasi arg, mode manual |
+
+## Troubleshooting CI
+
+- **OOM / daemon mati** → workflow sudah set `-Xmx3g`, `workers.max=2`; coba turunkan concurrency.
+- **Test "no tests found"** di `e2e.yml` → pastikan filter `--tests` cocok nama class (lihat daftar di atas).
+- **Release gagal decrypt** → cek `KEY_SIGN_ZIP` = `base64 -w0` (satu baris) dan password sama persis.
+- **`sdk.dir` salah** → CI menimpa `local.properties` otomatis; lokal, isi sesuai SDK Anda.
