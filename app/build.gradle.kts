@@ -88,7 +88,7 @@ android {
 dependencies {
     // Crypto
     implementation("dev.sublab:sr25519-kotlin:1.0.1")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("cash.z.ecc.android:kotlin-bip39-jvm:1.0.9")
     implementation("dev.sublab:common-kotlin:1.0.0")
     implementation("dev.sublab:hashing-kotlin:1.0.0")
