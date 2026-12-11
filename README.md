@@ -30,6 +30,13 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 | 16 | **Fix "invalid hex char"** (v1.3) | RPC `result: null` (akun belum ada di chain) kini dikembalikan sebagai null, bukan string `"null"` — `decodeFreeBalance` null-safe. Juga: decimals **18** (sesuai `/chain` faucet) & parser offers flopmesh format nested `{"data":[{"offer":…}]}`. |
 | 17 | **Transfer native terverifikasi** (v1.3) | `TransferEngine` — extrinsic signed V4 immortal, SCALE Compact benar; **byte-for-byte parity dengan polkadot-js** diuji lewat golden test (pallet Balances=4, `transfer_keep_alive`=3, spec 1014049). |
 
+## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
+
+- **Faucet starter/refill**: `POST /v1/testnet/agent-claims` — antrean global sering `faucet_busy` (503, `retryAfterSeconds`); retry otomatis di app mengikuti retryAfter. Verifikasi live: starter 1 FLOP masuk setelah antre.
+- **Spend yang dihitung untuk refill**: aturan server (403 `agent_spend_missing`) — refill butuh **spend compute-channel miner yang difinalisasi >= 0.425 FLOP**. Transfer biasa ke alamat lain TIDAK dihitung. App mengklasifikasi `SPEND_REQUIRED` + pesan edukatif (tidak retry buta).
+- **Sesi agent** hanya tersedia lewat `@flop-labs/cli` (state-channel offer ke `https://mNN.flopmesh.com`). minEscrow live saat uji: **0.98 FLOP** (offer berputar; expiry pendek). App Android tidak bisa spawn CLI Node — sesi dicatat pending `devnet_unavailable`; gunakan tombol **Belanja FLOP** (transfer native) untuk spend manual yang terverifikasi di chain, dan jalankan sesi CLI dari PC sesuai panduan flopmesh.
+- **Transfer native** (`balances.transfer_keep_alive`): Balances pallet **index 4**, call **index 3**, spec 1014049 — golden test byte-for-byte vs polkadot-js; uji live sukses (tx `0x7a89de…`, ExtrinsicSuccess, saldo 1 → 0.497, tujuan +0.5).
+
 ## Arsitektur
 
 ```

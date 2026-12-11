@@ -129,6 +129,10 @@ class FaucetClient(
         r.refusal == "claim_signature_invalid" || r.httpCode == 401 -> "SIGN"
         r.refusal == "agent_daily_cap" || r.httpCode == 402 -> "DAILY_CAP"
         r.refusal == "nonce_reused" -> "RETRY"
+        // Ter verifikasi live (testnet, 2026-12): refill ditolak 403 bila grant
+        // sebelumnya belum ada spend compute-channel miner yang difinalisasi —
+        // transfer biasa TIDAK dihitung. Klass khusus agar pesan ke user jelas.
+        r.refusal == "agent_spend_missing" || r.httpCode == 403 -> "SPEND_REQUIRED"
         r.httpCode <= 0 -> "NET"
         else -> "FAIL"
     }
@@ -140,6 +144,7 @@ class FaucetClient(
         "OK" -> "success"
         "BUSY", "COOLDOWN", "PENDING", "RETRY", "NET" -> "transient"
         "SIGN" -> "sign" // rotasi nonce + fallback format; sign error fatal jika berulang
+        "SPEND_REQUIRED" -> "terminal" // butuh spend compute-channel dulu — retry tak membantu
         else -> "terminal"
     }
 }

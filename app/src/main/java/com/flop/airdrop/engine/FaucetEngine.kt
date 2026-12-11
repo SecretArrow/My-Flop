@@ -429,6 +429,18 @@ class FaucetEngine(
                         }
                         waitWithControl(2000)
                     }
+                    "SPEND_REQUIRED" -> {
+                        // Aturan live testnet: refill butuh spend compute-channel
+                        // miner yang difinalisasi (>= 0.425 FLOP), transfer biasa
+                        // tidak dihitung — edukasi user, jangan retry buta.
+                        st.failed = true; st.http = 403; st.reason = "agent_spend_missing"
+                        st.attempts = attemptsTotal; st.lastAt = Instant.now().toString()
+                        w.faucetStatus = "spend_required"; w.faucetHttp = 403
+                        w.faucetReason = "agent_spend_missing"; w.faucetAttempts = attemptsTotal
+                        w.faucetRequests = rounds
+                        LogHub.busy("#${w.id} ${short(w.address)} spend_required — jalankan sesi agent/belanja di miner dulu (compute-channel), lalu refill")
+                        return
+                    }
                     "DAILY_CAP" -> {
                         st.http = 402; st.reason = "agent_daily_cap"
                         st.lastAt = Instant.now().toString()
