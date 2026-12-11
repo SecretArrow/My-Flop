@@ -1,0 +1,96 @@
+# Release: My Flop — build 5 APK signed (per-ABI + universal) → GitHub Release
+# Trigger: tag v* (mis. v1.2.0) atau workflow_dispatch manual.
+# Secrets yang harus diisi SEKALI di repo (Settings → Secrets → Actions):
+#   KEY_SIGN_ZIP     = base64 dari key-sign-apk.zip  (openssl AES-256, file
+#                      berisi flop-release.jks; buat: base64 -w0 key-sign-apk.zip)
+#   KEY_ZIP_PASSWORD = password dekripsi key-sign-apk.zip
+# Password keystore/alias TIDAK disimpan sebagai secret (nilai default di
+# signingConfig: store/key password "flopandroid", alias "flop").
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Release APK Signed
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GRADLE_OPTS: >-
+        -Dorg.gradle.daemon=false
+        -Dorg.gradle.jvmargs=-Xmx3g
+        -Dorg.gradle.workers.max=2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+
+      - name: Set up Gradle (cache only — pakai bawaan runner)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+
+      - name: Point sdk.dir ke Android SDK CI
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Dekripsi keystore dari secret
+        env:
+          KEY_SIGN_ZIP: ${{ secrets.KEY_SIGN_ZIP }}
+          KEY_ZIP_PASSWORD: ${{ secrets.KEY_ZIP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "$KEY_SIGN_ZIP" | base64 -d > /tmp/key-sign-apk.zip
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in /tmp/key-sign-apk.zip -out /tmp/keystore-plain.zip \
+            -pass pass:"$KEY_ZIP_PASSWORD"
+          rm -f /tmp/key-sign-apk.zip
+          mkdir -p /tmp/ksdir
+          unzip -o /tmp/keystore-plain.zip -d /tmp/ksdir
+          test -f /tmp/ksdir/flop-release.jks
+          rm -f /tmp/keystore-plain.zip
+
+      - name: Build Release APK (signed, splits ABI)
+        env:
+          FLOP_KEYSTORE: /tmp/ksdir/flop-release.jks
+          FLOP_KEYSTORE_PASSWORD: flopandroid
+          FLOP_KEY_ALIAS: flop
+          FLOP_KEY_PASSWORD: flopandroid
+        run: gradle assembleRelease --console=plain --stacktrace
+
+      - name: Verifikasi signature tiap APK
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          echo "apksigner: $APKSIGNER"
+          for apk in app/build/outputs/apk/release/*.apk; do
+            echo "== $apk"
+            "$APKSIGNER" verify --print-certs "$apk" | head -3
+          done
+
+      - name: Buat GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            app/build/outputs/apk/release/*.apk
+          fail_on_unmatched_files: true
+
+      - name: Hapus keystore sementara
+        if: always()
+        run: rm -rf /tmp/ksdir

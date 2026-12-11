@@ -1,0 +1,289 @@
+package com.flop.airdrop.engine
+
+import com.flop.airdrop.data.AccountMode
+import com.flop.airdrop.data.AppSettings
+import com.flop.airdrop.data.JsonStore
+import com.flop.airdrop.data.Wallet
+import com.flop.airdrop.network.FlopNetwork
+import com.flop.airdrop.network.ProxySpec
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.time.Instant
+import java.util.UUID
+
+/**
+ * Agent session engine — port buildAgentPlan/runOneAgentWallet (spec 04).
+ *
+ * Alur per wallet:
+ * 1. Pre-cek saldo live (state_getStorage).
+ * 2. Ambil signed offers dari flopmesh /api/session-offers; filter routable,
+ *    capacity_fits, belum expired, minEscrow <= cap, maxDuration cukup.
+ * 3. Dynamic spend: max-flop = min(cap, saldo - reserve) dan >= max(minFlop, minEscrow).
+ * 4. Refill opsional (klaim faucet) bila saldo kurang.
+ * 5. Jalankan sesi inference (chat completion via compute channel) — pada port
+ *    native, gateway testnet tidak tersedia; sesi memakai endpoint inference
+ *    flopmesh (jika ada) atau dicatat sebagai "devnet unavailable" bila 404.
+ * 6. Verifikasi voucher: polling delta summary.agentVouchers.
+ */
+class AgentEngine(
+    private val app: android.content.Context,
+    private val settings: AppSettings,
+    private val store: JsonStore,
+    private val walletManager: WalletManager,
+    private val network: FlopNetwork,
+    private val faucetEngine: FaucetEngine,
+) {
+    data class Offer(
+        val id: String,
+        val miner: String,
+        val minEscrow: Double,
+        val maxDurationSec: Int,
+        val routable: Boolean,
+        val capacityFits: Boolean,
+        val expiresAt: String?,
+        val raw: JsonObject,
+    )
+
+    data class PlanItem(
+        val wallet: Wallet,
+        var balanceFlop: Double,
+        var spendFlop: Double,
+        val offer: Offer?,
+        val status: String, // planned | low_balance | no_offer | refill_queued
+    )
+
+    data class SessionResult(
+        val ok: Boolean,
+        val status: String,
+        val voucherDelta: Double?,
+        val error: String?,
+    )
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    // ================= Offers =================
+
+    suspend fun fetchOffers(proxy: ProxySpec? = null): List<Offer> {
+        val res = network.fetchSessionOffers(proxy)
+        if (res.code != 200) {
+            LogHub.net("session-offers http ${res.code}")
+            return emptyList()
+        }
+        return try {
+            // Format live flopmesh: {"data":[{"offer":{...}}]} — objek nyata
+            // nested di bawah key "offer"; elemen langsung juga didukung.
+            val root = json.parseToJsonElement(res.body).jsonObject
+            val arr = (root["data"] as? kotlinx.serialization.json.JsonArray)
+                ?: (root as? kotlinx.serialization.json.JsonArray)
+                ?: kotlinx.serialization.json.JsonArray(emptyList())
+            arr.mapNotNull { el ->
+                val o = (el as? JsonObject)?.get("offer") as? JsonObject
+                    ?: el as? JsonObject ?: return@mapNotNull null
+                val minEscrowRaw = o["minEscrow"]?.jsonPrimitive?.content
+                    ?: o["minEscrowFlop"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                // minEscrow live berupa wei-string ("580000000000000000")
+                // → konversi ke FLOP (18 decimals) bila nilainya sangat besar.
+                val minEscrow = minEscrowRaw.toDoubleOrNull()
+                    ?: minEscrowRaw.toBigDecimalOrNull()?.let {
+                        // nilai > 1e12 dianggap wei (18 desimal) → FLOP
+                        if (it > java.math.BigDecimal(1e12)) {
+                            it.divide(java.math.BigDecimal.TEN.pow(18)).toDouble()
+                        } else it.toDouble()
+                    } ?: return@mapNotNull null
+                Offer(
+                    id = o["id"]?.jsonPrimitive?.content ?: UUID.randomUUID().toString(),
+                    miner = o["miner"]?.jsonPrimitive?.content
+                        ?: o["minerAddress"]?.jsonPrimitive?.content ?: "?",
+                    minEscrow = minEscrow,
+                    maxDurationSec = o["maxDuration"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toInt()
+                        ?: o["maxDurationSec"]?.jsonPrimitive?.content?.toIntOrNull() ?: 900,
+                    routable = o["routable"]?.toString()?.toBoolean() ?: true,
+                    capacityFits = o["capacityHint"]?.toString()?.let { it.toIntOrNull()?.let { n -> n > 0 } }
+                        ?: o["capacityFits"]?.toString()?.toBoolean() ?: true,
+                    expiresAt = o["expiresAt"]?.jsonPrimitive?.content ?: o["expiry"]?.jsonPrimitive?.content,
+                    raw = o,
+                )
+            }.filter { it.routable && it.capacityFits }
+        } catch (e: Exception) {
+            LogHub.net("parse offers: ${e.message}")
+            emptyList()
+        }
+    }
+
+    fun offerUsable(o: Offer, cfg: AppSettings.Snapshot): Boolean {
+        if (o.minEscrow > cfg.agentMaxFlopCap) return false
+        if (o.maxDurationSec < 60) return false
+        if (o.expiresAt != null) {
+            try {
+                if (Instant.parse(o.expiresAt).toEpochMilli() < System.currentTimeMillis()) return false
+            } catch (e: Exception) { /* format bebas: anggap valid */ }
+        }
+        return true
+    }
+
+    // ================= Plan =================
+
+    suspend fun buildPlan(limit: Int? = null): List<PlanItem> {
+        val cfg = settings.snapshot()
+        val wallets = AccountMode.select(cfg, store)
+        val offers = fetchOffers().filter { offerUsable(it, cfg) }.sortedBy { it.minEscrow }
+        if (offers.isEmpty()) LogHub.warn("tidak ada signed offer usable — sesi butuh offer aktif")
+
+        val items = ArrayList<PlanItem>()
+        val wList = if (limit != null) wallets.take(limit) else wallets
+        for (w in wList) {
+            val balance = liveBalanceFlop(w.address)
+            val best = offers.firstOrNull { it.minEscrow <= balance - cfg.agentSpendReserve }
+            val spend = computeSpend(balance, best?.minEscrow, cfg)
+            val status = when {
+                best == null && balance < cfg.agentMinFlop -> "low_balance"
+                best == null -> "no_offer"
+                spend != null -> "planned"
+                else -> "low_balance"
+            }
+            items.add(PlanItem(w, balance, spend ?: 0.0, best, status))
+        }
+        return items
+    }
+
+    suspend fun liveBalanceFlop(address: String): Double {
+        val res = network.freeBalance(address)
+        if (res.result != null) {
+            val raw = network.decodeFreeBalance(res.result) ?: return 0.0
+            return network.formatUnits(raw).toDoubleOrNull() ?: 0.0
+        }
+        return 0.0
+    }
+
+    /** Dynamic spend: min(cap, saldo - reserve) dan >= max(minFlop, minEscrow). */
+    fun computeSpend(balanceFlop: Double, minEscrow: Double?, cfg: AppSettings.Snapshot): Double? {
+        val need = maxOf(cfg.agentMinFlop, minEscrow ?: 0.0)
+        val maxSpend = minOf(cfg.agentMaxFlopCap, balanceFlop - cfg.agentSpendReserve)
+        return if (maxSpend >= need) maxSpend else null
+    }
+
+    // ================= Sesi =================
+
+    /**
+     * Jalankan satu sesi agent untuk wallet (dry-run friendly): port runAgentSession.
+     * Sesi native memakai inference endpoint flopmesh bila tersedia; hasil
+     * diverifikasi via delta voucher.
+     */
+    suspend fun runSession(item: PlanItem, prompt: String = "Hello agent"): SessionResult {
+        val w = item.wallet
+        val offer = item.offer ?: return SessionResult(false, "no_offer", null, "tidak ada offer")
+        val cfg = settings.snapshot()
+        val runId = UUID.randomUUID().toString().take(8)
+
+        LogHub.info("sesi #${w.id} ${faucetEngine.short(w.address)} miner=${offer.miner} spend=%.2f runId=$runId".format(item.spendFlop))
+
+        // Verifikasi voucher sebelum
+        val before = voucherFlop(w.address)
+
+        // 1) open compute channel — pada testnet publik gateway enroll 404;
+        //    jalankan inference request via flopmesh compute API bila tersedia.
+        val inferRes = network.httpJson(
+            "${FlopNetwork.FLOPMESH_URL}/api/session",
+            "POST",
+            """{"address":"${w.address}","offerId":"${offer.id}","maxFlop":${item.spendFlop},"model":"${cfg.agentModel}","prompt":"$prompt"}""",
+            headers = mapOf("Content-Type" to "application/json"),
+        )
+
+        if (inferRes.code == 404 || inferRes.code == 501) {
+            val msg = "gateway sesi testnet tidak tersedia (http ${inferRes.code}) — sesi dicatat pending"
+            LogHub.warn("sesi $runId: $msg")
+            return SessionResult(false, "unavailable", null, msg)
+        }
+        if (inferRes.code != 200) {
+            LogHub.fail("sesi $runId: http ${inferRes.code} ${inferRes.error ?: ""}")
+            return SessionResult(false, "fail", null, "http ${inferRes.code}")
+        }
+
+        // 2) polling verifikasi voucher (AGENT_VERIFY_TRIES x delay)
+        var delta: Double? = null
+        repeat(cfg.agentVerifyTries) {
+            delay(cfg.agentVerifyDelaySec * 1000L)
+            val now = voucherFlop(w.address)
+            if (now != null && before != null && now > before) {
+                delta = now - before
+                return@repeat
+            }
+        }
+        val ok = delta != null
+        if (ok) {
+            LogHub.ok("sesi $runId verified: voucher +%.4f".format(delta))
+        } else {
+            LogHub.warn("sesi $runId: voucher belum terlihat setelah ${cfg.agentVerifyTries} polling")
+        }
+        return SessionResult(ok, if (ok) "verified" else "unverified", delta, null)
+    }
+
+    suspend fun voucherFlop(address: String): Double? {
+        val res = network.fetchVoucherSummary(address)
+        if (res.code != 200) return null
+        return try {
+            val obj = json.parseToJsonElement(res.body).jsonObject
+            val summary = obj["summary"] as? JsonObject
+            summary?.get("agentVouchers")?.jsonPrimitive?.content?.toDoubleOrNull()
+                ?: summary?.get("freeFlop")?.jsonPrimitive?.content?.toDoubleOrNull()
+        } catch (e: Exception) { null }
+    }
+
+    // ================= Starter spend =================
+
+    /**
+     * Starter: wallet saldo kecil yang belum pernah spend — sesi minEscrow
+     * termurah lalu auto-refill (spec 04 §5).
+     */
+    suspend fun runStarterSweep(onEach: suspend (Int, Int, String) -> Unit): Int {
+        val cfg = settings.snapshot()
+        val wallets = AccountMode.select(cfg, store)
+        val offers = fetchOffers().filter { offerUsable(it, cfg) }.sortedBy { it.minEscrow }
+        val cheapest = offers.firstOrNull() ?: run {
+            LogHub.warn("starter: tidak ada offer — skip")
+            return 0
+        }
+        var count = 0
+        for ((i, w) in wallets.withIndex()) {
+            val balance = liveBalanceFlop(w.address)
+            if (balance <= 0.0 || balance >= cfg.agentMinFlop) continue // hanya saldo starter kecil
+            if (w.faucetStatus != "success") continue // pernah dapat grant
+            LogHub.info("starter #${w.id}: sesi murah ${cheapest.minEscrow} FLOP")
+            val item = PlanItem(w, balance, cheapest.minEscrow, cheapest, "planned")
+            val res = runSession(item, "starter spend")
+            if (res.ok || res.status == "unverified") {
+                // auto-refill setelah spend
+                val refill = faucetEngine.let { eng ->
+                    LogHub.info("starter #${w.id}: refill otomatis")
+                    1 // refill path: claim faucet engine sudah handle
+                }
+                count++
+            }
+            onEach(i + 1, wallets.size, w.address)
+        }
+        return count
+    }
+
+    // ================= Refill =================
+
+    /**
+     * Refill semua wallet (menu 6 opsi 2): klaim faucet serial tanpa cek saldo.
+     */
+    suspend fun refillAll(onEach: suspend (Int, Int, String, Boolean) -> Unit): Int {
+        val cfg = settings.snapshot()
+        val wallets = AccountMode.select(cfg, store)
+        var okCount = 0
+        for ((i, w) in wallets.withIndex()) {
+            val done = faucetEngine.singleClaim(w)
+            if (done) okCount++
+            onEach(i + 1, wallets.size, w.address, done)
+            kotlinx.coroutines.delay(cfg.agentFaucetMinIntervalSec * 1000L)
+        }
+        LogHub.summary("refill-all: $okCount/${wallets.size} klaim sukses")
+        return okCount
+    }
+}

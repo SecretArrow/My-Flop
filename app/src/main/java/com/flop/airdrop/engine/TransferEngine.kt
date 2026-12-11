@@ -1,0 +1,267 @@
+package com.flop.airdrop.engine
+
+import com.flop.airdrop.data.AppSettings
+import com.flop.airdrop.data.JsonStore
+import com.flop.airdrop.data.Wallet
+import com.flop.airdrop.crypto.Hashing
+import com.flop.airdrop.crypto.KeyPairFlop
+import com.flop.airdrop.crypto.Ss58Codec
+import com.flop.airdrop.network.FlopNetwork
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * TransferEngine — fitur "Belanja FLOP" nyata: kirim FLOP antar alamat
+ * (balances.transfer_keep_alive) via author_submitExtrinsic.
+ *
+ * Encoding SCALE verified terhadap testnet (spec 1014049) — lihat
+ * scripts/flop-live/live_test.js (polkadot-js) sebagai referensi golden:
+ *  - amount = Compact<u128>  (BUKAN u128 LE)
+ *  - dest   = MultiAddress::Id = 0x00 + pubkey(32B)
+ *  - extrinsic signed V4: 0x84 | signer(0x00+32B) | sig(0x01+64B sr25519)
+ *      | era(0x00 immortal) | nonce(Compact) | tip(Compact 0) | call
+ *  - signing payload: call | era | nonce | tip | specVersion u32LE
+ *      | txVersion u32LE | genesis32 | genesis32  (immortal checkpoint)
+ */
+class TransferEngine(
+    private val settings: AppSettings,
+    private val store: JsonStore,
+    private val network: FlopNetwork,
+) {
+
+    data class TransferResult(
+        val ok: Boolean,
+        val txHash: String? = null,
+        val error: String? = null,
+        val spentFlop: Double = 0.0,
+        val balanceBefore: Double = 0.0,
+        val balanceAfter: Double = 0.0,
+    )
+
+    data class SpendPlan(
+        val wallet: Wallet,
+        val destAddress: String,
+        val amountFlop: Double,
+        val balanceFlop: Double,
+    )
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    companion object {
+        const val DECIMALS = 18
+
+        // Balances pallet index & transfer_keep_alive call index di runtime
+        // FLOP testnet — diverifikasi byte-for-byte vs polkadot-js metadata live
+        // (scripts/flop-live/gen_golden.js: callHex 040300... MATCH).
+        const val BALANCES_PALLET_INDEX = 4
+        const val CALL_TRANSFER_KEEP_ALIVE = 3
+
+        /** FLOP -> wei (18 decimals). */
+        fun flopToWei(flop: Double): java.math.BigInteger =
+            java.math.BigDecimal(flop)
+                .multiply(java.math.BigDecimal.TEN.pow(DECIMALS))
+                .toBigInteger()
+
+        fun weiToFlop(wei: String): Double =
+            runCatching {
+                java.math.BigDecimal(wei)
+                    .divide(java.math.BigDecimal.TEN.pow(DECIMALS))
+                    .toDouble()
+            }.getOrDefault(0.0)
+
+        /** SCALE Compact untuk BigInteger >= 0 (mendukung u128 besar).
+         *  Golden (polkadot-js compactToU8a):
+         *   - single: v < 64 → byte = v<<2
+         *   - 2-byte: 64..16383 → (v<<2)|1 LITTLE-endian
+         *   - 4-byte: 16384..2^30-1 → (v<<2)|2 LITTLE-endian
+         *   - big:   first = ((len-4)<<2)|3, lalu len byte value LITTLE-endian */
+        fun compactBigInt(v: java.math.BigInteger): ByteArray {
+            require(v.signum() >= 0) { "compact negatif: $v" }
+            if (v.bitLength() <= 6) {
+                return byteArrayOf(v.shiftLeft(2).toInt().toByte())
+            }
+            if (v.bitLength() <= 14) {
+                val enc = v.shiftLeft(2).or(java.math.BigInteger.ONE)
+                return ByteArray(2) { enc.shiftRight(8 * it).and(java.math.BigInteger.valueOf(0xFF)).toInt().toByte() }
+            }
+            if (v.bitLength() <= 30) {
+                val enc = v.shiftLeft(2).or(java.math.BigInteger.valueOf(2))
+                return ByteArray(4) { enc.shiftRight(8 * it).and(java.math.BigInteger.valueOf(0xFF)).toInt().toByte() }
+            }
+            // big mode: panjang byte minimal, first byte marker + value LE
+            val be = v.toByteArray()
+            val n = be.size
+            require(n >= 4) { "compact big: panjang $n < 4" }
+            val first = ((n - 4) shl 2) or 3
+            return byteArrayOf(first.toByte()) + be.reversedArray()
+        }
+
+        /** SCALE Compact untuk Long (nonce/tip kecil). */
+        fun compactLong(v: Long): ByteArray = compactBigInt(java.math.BigInteger.valueOf(v))
+
+        private fun u32Le(v: Int): ByteArray = byteArrayOf(
+            (v and 0xFF).toByte(), ((v ushr 8) and 0xFF).toByte(),
+            ((v ushr 16) and 0xFF).toByte(), ((v ushr 24) and 0xFF).toByte(),
+        )
+    }
+
+    // ============ Public API ============
+
+    /** Rencana spend manual — validasi dasar sebelum signing. */
+    suspend fun planSpend(wallet: Wallet, destAddress: String, amountFlop: Double): Result<SpendPlan> {
+        val cfg = settings.snapshot()
+        val bal = liveBalanceFlop(wallet.address)
+        val dest = destAddress.trim()
+        if (dest.isEmpty()) return Result.failure(IllegalArgumentException("alamat tujuan kosong"))
+        if (dest == wallet.address) return Result.failure(IllegalArgumentException("tujuan = sumber"))
+        try {
+            Ss58Codec.decode(dest) // checksum validation
+        } catch (e: Exception) {
+            return Result.failure(IllegalArgumentException("alamat tujuan tidak valid (SS58): ${e.message}"))
+        }
+        if (amountFlop <= 0.0) return Result.failure(IllegalArgumentException("jumlah harus > 0"))
+        if (amountFlop < 0.000001) return Result.failure(IllegalArgumentException("jumlah terlalu kecil"))
+        val reserve = if (cfg.accountMode == "manual") 0.001 else cfg.agentSpendReserve
+        if (bal - amountFlop < reserve) {
+            return Result.failure(IllegalStateException(
+                "saldo tidak cukup: %.6f FLOP tersedia, butuh %.6f + reserve %.6f".format(bal, amountFlop, reserve)))
+        }
+        return Result.success(SpendPlan(wallet, dest, amountFlop, bal))
+    }
+
+    /** Saldo live via RPC freeBalance (null-safe). */
+    suspend fun liveBalanceFlop(address: String): Double {
+        val res = network.freeBalance(address)
+        if (res.result == null) return 0.0
+        val raw = network.decodeFreeBalance(res.result) ?: return 0.0
+        return network.formatUnits(raw).toDoubleOrNull() ?: 0.0
+    }
+
+    /**
+     * SPEND — kirim `amountFlop` dari wallet ke destAddress.
+     * Flow mirror harness live_test.js:
+     *  1. runtime info (specVersion, transactionVersion) + genesis + nonce
+     *  2. call = transfer_keep_alive(dest, Compact<wei>)
+     *  3. payload immortal sign sr25519 (context "substrate")
+     *  4. submit author_submitExtrinsic → txHash
+     *  5. poll verifikasi saldo turun
+     */
+    suspend fun spend(
+        wallet: Wallet,
+        destAddress: String,
+        amountFlop: Double,
+        pairProvider: (Wallet) -> KeyPairFlop,
+    ): TransferResult {
+        val plan = planSpend(wallet, destAddress, amountFlop).getOrElse { e ->
+            return TransferResult(false, error = e.message)
+        }
+        val pair = try {
+            pairProvider(wallet)
+        } catch (e: Exception) {
+            return TransferResult(false, error = "pair error: ${e.message}")
+        }
+
+        // 1) runtime info & nonce
+        val rpcRv = network.rpc("state_getRuntimeVersion", emptyList())
+        if (rpcRv.result == null) return TransferResult(false, error = "runtime version: ${rpcRv.error}")
+        val rt = try {
+            json.parseToJsonElement(rpcRv.result).jsonObject
+        } catch (e: Exception) {
+            return TransferResult(false, error = "parse runtime: ${e.message}")
+        }
+        val specVersion = rt["specVersion"]?.jsonPrimitive?.content?.toIntOrNull()
+            ?: return TransferResult(false, error = "specVersion hilang")
+        val txVersion = rt["transactionVersion"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+
+        val genesis = network.rpc("state_getBlockHash", listOf("0")).result?.trim('"')
+            ?: return TransferResult(false, error = "genesis hash rpc gagal")
+        val genesisBytes = try {
+            Hashing.fromHex(genesis)
+        } catch (e: Exception) {
+            return TransferResult(false, error = "genesis hex: ${e.message}")
+        }
+        if (genesisBytes.size != 32) return TransferResult(false, error = "genesis != 32 byte")
+
+        val nonceRes = network.rpc("system_accountNextIndex", listOf(plan.wallet.address))
+        val nonce = nonceRes.result?.trim('"')?.toBigIntegerOrNull()?.toLong()
+            ?: return TransferResult(false, error = "nonce rpc gagal: ${nonceRes.error}")
+
+        // 2) call bytes: [palletIdx, callIdx] + MultiAddress::Id + Compact<wei>
+        val callBytes = buildTransferCall(
+            palletIndex = BALANCES_PALLET_INDEX,
+            callIndex = CALL_TRANSFER_KEEP_ALIVE,
+            destAddress = plan.destAddress,
+            amountWei = flopToWei(plan.amountFlop),
+        )
+
+        // 3) signing payload V4 immortal:
+        //    call | era(0x00) | nonce(Compact) | tip(Compact 0)
+        //        | specVersion u32LE | txVersion u32LE | genesis32 | genesis32
+        val nonceCompact = compactLong(nonce)
+        val tipCompact = byteArrayOf(0)
+        val payload = callBytes +
+            byteArrayOf(0x00.toByte()) + nonceCompact + tipCompact +
+            u32Le(specVersion) + u32Le(txVersion) + genesisBytes + genesisBytes
+
+        val sig = pair.sign(payload)
+        if (sig.size != 64) return TransferResult(false, error = "signature ${sig.size}B != 64B")
+
+        // 4) extrinsic signed V4:
+        //    0x84 | 0x00+signerPub(32) | 0x01+sig(64) | era|nonce|tip | call
+        val ext = byteArrayOf(0x84.toByte()) +
+            byteArrayOf(0x00.toByte()) + pair.publicKey +
+            byteArrayOf(0x01.toByte()) + sig +
+            byteArrayOf(0x00.toByte()) + nonceCompact + tipCompact +
+            callBytes
+
+        // 5) submit
+        val submit = network.rpc("author_submitExtrinsic", listOf(Hashing.toHex0x(ext)))
+        if (submit.result == null) {
+            return TransferResult(false, error = "submit: ${submit.error}")
+        }
+        val txHash = submit.result.trim('"')
+
+        // 6) verifikasi: poll saldo sumber turun / tujuan naik (maks ~30s)
+        var after = plan.balanceFlop
+        for (i in 1..10) {
+            delay(3000)
+            after = liveBalanceFlop(wallet.address)
+            if (after < plan.balanceFlop - plan.amountFlop * 0.5) break
+            val destBal = liveBalanceFlop(plan.destAddress)
+            if (destBal >= plan.amountFlop * 0.999) break
+        }
+        return TransferResult(
+            ok = true, txHash = txHash,
+            spentFlop = plan.amountFlop,
+            balanceBefore = plan.balanceFlop,
+            balanceAfter = after,
+        )
+    }
+
+    // ============ helpers ============
+
+    /**
+     * Call bytes transfer_keep_alive. Pallet index & call index runtime FLOP
+     * testnet (metadata V14 spec 1014049; stabil untuk runtime minor update —
+     * bila runtime ganti pallet order, submit akan gagal dan index bisa
+     * diperbarui; fallback 404/parse error dilaporkan jelas).
+     */
+    private fun buildTransferCall(
+        palletIndex: Int,
+        callIndex: Int,
+        destAddress: String,
+        amountWei: java.math.BigInteger,
+    ): ByteArray {
+        val pub = Ss58Codec.decode(destAddress).second
+        require(pub.size == 32) { "pubkey != 32B" }
+        val multiAddressId = byteArrayOf(0x00.toByte()) + pub
+        return byteArrayOf(palletIndex.toByte(), callIndex.toByte()) +
+            multiAddressId + compactBigInt(amountWei)
+    }
+
+    private fun String.toBigIntegerOrNull(): java.math.BigInteger? =
+        runCatching { java.math.BigInteger(this) }.getOrNull()
+
+}

@@ -1,0 +1,14 @@
+# keystore TIDAK di-commit (keamanan); sign via key-sign-apk.zip di CI
+keystore/
+*.jks
+*.keystore
+key-sign-apk.zip
+
+# build outputs & IDE/sandbox artifacts
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
