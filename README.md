@@ -5,7 +5,7 @@ kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo
 dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
 **AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
 
-- **Versi:** 1.2.0 (versionCode 3) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Versi:** 1.4.1 (versionCode 6) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
 - **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
 
 ## Fitur
@@ -29,6 +29,8 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 | 15 | **Rotasi IP via Mode Pesawat** (v1.3) | On/off di Settings + pilihan metode: **ADB Root** (`su -c settings put global airplane_mode_on`), **Accessibility** (service gesture tap ikon pesawat — user aktifkan di Settings Android), atau **Manual** (notifikasi instruksi, app deteksi online otomatis). Saat tugas wallet lain butuh IP beda: ON → tunggu → OFF → verifikasi IP baru → kerjakan → lanjut pekerjaan tertunda. Kalibrasi koordinat ikon + batas rotasi/jam. |
 | 16 | **Fix "invalid hex char"** (v1.3) | RPC `result: null` (akun belum ada di chain) kini dikembalikan sebagai null, bukan string `"null"` — `decodeFreeBalance` null-safe. Juga: decimals **18** (sesuai `/chain` faucet) & parser offers flopmesh format nested `{"data":[{"offer":…}]}`. |
 | 17 | **Transfer native terverifikasi** (v1.3) | `TransferEngine` — extrinsic signed V4 immortal, SCALE Compact benar; **byte-for-byte parity dengan polkadot-js** diuji lewat golden test (pallet Balances=4, `transfer_keep_alive`=3, spec 1014049). |
+| 18 | **Recovery + Auto-Gateway + Participant** (v1.4) | Jurnal belanja (`spend_journal.json`) + auto-retry pintar sesuai alasan gagal + verifikasi on-chain; Auto-Gateway health-check RPC/AI 60s (2× gagal → fallback kandidat sehat, hormati URL editan user); Participant tracking (profil/skor/tier/eligibility airdrop, tab Partisipan); service hardening: WakeLock partial, watchdog notifikasi macet >15 menit, auto-recovery loop 5 menit, `onTaskRemoved` tetap hidup. |
+| 19 | **Watchdog auto-restart** (v1.4.1) | Bila worker faucet tanpa kemajuan nyata >15 menit padahal status RUNNING: notifikasi → **restart faucet otomatis** (checkpoint per wallet aman, maks 3× beruntun) → bila tetap macet: give-up + notifikasi kritis minta cek manual. Logika murni di `WatchdogState` (8 unit test), toggle on/off di pane Recovery. |
 
 ## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
 
@@ -152,6 +154,7 @@ pilih model. Mendukung function-calling penuh (tool-loop hingga `aiMaxToolSteps`
 | `ai/OpenRouterProviderTest` + `ai/OpenRouterE2eTest` | Client OpenRouter (models, chat, tool_calls, auth) |
 | `ai/AiOrchestratorTest` + `ai/AiOrchestratorE2eTest` | Tool-loop, direktif `[ACTION:]`, error, max-steps |
 | `ai/AiActionRegistryTest` + `ai/AiActionRegistryE2eTest` | 17 aksi: eksekusi nyata, validasi arg, mode manual |
+| `WatchdogStateTest` (8, v1.4.1) | Watchdog auto-restart: siklus notify→restart→give-up, anti-loop, reset via progress, pause tak dihitung, gate paralel, setting off |
 
 ## Troubleshooting CI
 

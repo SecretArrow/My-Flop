@@ -107,6 +107,8 @@ class AppSettings(private val context: Context) {
         val autoGatewayEnabled = booleanPreferencesKey("auto_gateway_enabled")
         /** Auto-recovery: loop pemulihan realtime setelah kegagalan belanja/refill. */
         val autoRecoveryLoopEnabled = booleanPreferencesKey("auto_recovery_loop_enabled")
+        /** Watchdog v1.4.1: restart faucet otomatis bila worker macet >15 menit. */
+        val watchdogAutoRestartEnabled = booleanPreferencesKey("watchdog_auto_restart_enabled")
         /** Pelacakan partisipan airdrop (klaim harian & saldo minimum). */
         val participantTrackingEnabled = booleanPreferencesKey("participant_tracking_enabled")
         val participantDailyTargetFlop = doublePreferencesKey("participant_daily_target_flop")
@@ -209,6 +211,9 @@ class AppSettings(private val context: Context) {
         val autoGatewayEnabled: Boolean = true,
         /** Loop auto-recovery realtime (pemulihan belanja/refill gagal). */
         val autoRecoveryLoopEnabled: Boolean = true,
+        /** Watchdog v1.4.1: restart faucet otomatis saat macet >15 menit
+         *  (maks 3× beruntun lalu give-up + notifikasi kritis). */
+        val watchdogAutoRestartEnabled: Boolean = true,
         /** Pelacakan partisipan airdrop on/off. */
         val participantTrackingEnabled: Boolean = true,
         /** Target klaim harian per partisipan (FLOP). */
@@ -296,6 +301,7 @@ class AppSettings(private val context: Context) {
             aiUrlUserSet = p[Keys.aiUrlUserSet] ?: false,
             autoGatewayEnabled = p[Keys.autoGatewayEnabled] ?: true,
             autoRecoveryLoopEnabled = p[Keys.autoRecoveryLoopEnabled] ?: true,
+            watchdogAutoRestartEnabled = p[Keys.watchdogAutoRestartEnabled] ?: true,
             participantTrackingEnabled = p[Keys.participantTrackingEnabled] ?: true,
             participantDailyTargetFlop = p[Keys.participantDailyTargetFlop] ?: 10.0,
             minParticipantBalanceFlop = p[Keys.minParticipantBalanceFlop] ?: 0.05,
@@ -372,6 +378,8 @@ class AppSettings(private val context: Context) {
     suspend fun setAutoGatewayEnabled(v: Boolean) = set(Keys.autoGatewayEnabled, v)
     /** Master toggle loop auto-recovery realtime. */
     suspend fun setAutoRecoveryLoopEnabled(v: Boolean) = set(Keys.autoRecoveryLoopEnabled, v)
+    /** Watchdog v1.4.1: toggle restart faucet otomatis saat macet. */
+    suspend fun setWatchdogAutoRestartEnabled(v: Boolean) = set(Keys.watchdogAutoRestartEnabled, v)
     /** Pelacakan partisipan airdrop on/off. */
     suspend fun setParticipantTrackingEnabled(v: Boolean) = set(Keys.participantTrackingEnabled, v)
     /** Target klaim harian per partisipan (FLOP). */

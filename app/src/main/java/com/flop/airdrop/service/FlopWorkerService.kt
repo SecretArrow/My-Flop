@@ -13,6 +13,7 @@ import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.data.SpendJournal
 import com.flop.airdrop.engine.FaucetEngine
 import com.flop.airdrop.engine.LogHub
+import com.flop.airdrop.engine.WatchdogState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,11 +50,15 @@ class FlopWorkerService : Service() {
     /** WakeLock partial (v1.4 hardening): CPU tetap hidup selama service aktif. */
     private var wakeLock: PowerManager.WakeLock? = null
 
-    /** Timestamp kemajuan terakhir (faucet progress / manual op / recovery). */
-    @Volatile private var lastProgressMs = 0L
-
     /** True setelah pengguna menekan Stop — boleh keluar walau engine lain aktif. */
     @Volatile private var userStopRequested = false
+
+    /**
+     * v1.4.1: state watchdog auto-restart (logika murni, diuji unit test).
+     * Restart perlu dananya tidak lebih dari sekali per episode macet; counter
+     * tidak direset oleh restart itu sendiri (anti loop restart tanpa henti).
+     */
+    private val watchdog = WatchdogState()
 
     /** Counter ID notifikasi manual (ID_MANUAL + 0..49, tidak menimpa ID lain). */
     private val manualNotifCounter = AtomicInteger(0)
@@ -84,6 +89,7 @@ class FlopWorkerService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 userStopRequested = false
+                watchdog.markProgress(System.currentTimeMillis()) // episode baru dari user
                 promoteForeground()
                 app.engine.faucet.start()
                 startNotificationLoop()
@@ -94,6 +100,7 @@ class FlopWorkerService : Service() {
             }
             ACTION_RESUME -> {
                 userStopRequested = false
+                watchdog.markProgress(System.currentTimeMillis()) // episode baru dari user
                 promoteForeground()
                 app.engine.faucet.resume()
                 startNotificationLoop()
@@ -178,8 +185,7 @@ class FlopWorkerService : Service() {
                         val faucetBusy = engine.faucet.status.value == FaucetEngine.Status.RUNNING
                         val recoveryBusy = engine.recovery.state.value.busy
                         if (cfg.autoRecoveryLoopEnabled && !faucetBusy && !recoveryBusy) {
-                            val n = engine.recovery.retryAllPending(5)
-                            if (n > 0) lastProgressMs = System.currentTimeMillis()
+                            engine.recovery.retryAllPending(5)
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -251,11 +257,10 @@ class FlopWorkerService : Service() {
             var lastProc = -1
             var lastTotal = -1
             var lastStatus: FaucetEngine.Status? = null
-            // v1.4 watchdog: kemajuan = progress faucet berubah / manual op
-            // baru / entri jurnal baru. Bila >15 menit tanpa kemajuan padahal
-            // faucet harusnya aktif → log + notif ringan (sekali per episode).
-            if (lastProgressMs == 0L) lastProgressMs = System.currentTimeMillis()
-            var watchdogFired = false
+            // v1.4.1 watchdog auto-restart: kemajuan NYATA = progress faucet
+            // (processed/total/cycle) berubah — state dipegang WatchdogState
+            // (logika murni, diuji WatchdogStateTest) dan hanya melihat
+            // faucet; manual op / jurnal tidak relevan untuk macet-nya worker.
             // Grace period 10s: faucet.start() bersifat async (status masih
             // IDLE sesaat) — jangan keluar loop sebelum startup selesai.
             val loopStartedAt = System.currentTimeMillis()
@@ -285,9 +290,12 @@ class FlopWorkerService : Service() {
                 // dan tidak ada engine lain aktif (autorun/miner-watch) —
                 // kecuali pengguna menekan Stop (tetap menunggu manual selesai).
                 // Grace period 10s hanya untuk startup (faucet.start() async);
-                // Stop dari pengguna boleh keluar segera.
+                // Stop dari pengguna boleh keluar segera. Watchdog restart
+                // (v1.4.1) menahan keluar: status faucet sementara STOPPING/
+                // STOPPED saat auto-restart, jangan stopSelf di tengah proses.
                 if (!faucetActive && !manualBusy &&
-                    (userStopRequested || now - loopStartedAt > 10_000L)
+                    (userStopRequested || now - loopStartedAt > 10_000L) &&
+                    !watchdog.isRestarting
                 ) {
                     val mw = engine.minerWatch.status.value
                     val autorunOn = cfg?.autorun == true && app.autorun.status.value.running
@@ -333,27 +341,93 @@ class FlopWorkerService : Service() {
                 // Posting hanya bila ada perubahan (hindari spam di mode standby).
                 val changed = title != lastTitle || text != lastText || sub != lastSub ||
                     proc != lastProc || total != lastTotal || st != lastStatus
-                if (changed) {
-                    lastProgressMs = System.currentTimeMillis()
-                    watchdogFired = false
+
+                // v1.4.1 watchdog auto-restart: kemajuan NYATA faucet =
+                // processed/total/cycle berubah. Bila macet >15 menit padahal
+                // status RUNNING → notify; bila masih macet dan setting aktif →
+                // restart faucet otomatis (checkpoint per wallet tetap aman);
+                // maks 3 restart beruntun lalu give-up + notifikasi kritis.
+                if (changed && (proc != lastProc || total != lastTotal)) {
+                    watchdog.markProgress(now)
                 }
-                if (!watchdogFired && now - lastProgressMs > 15 * 60_000L &&
-                    st == FaucetEngine.Status.RUNNING
-                ) {
-                    watchdogFired = true
-                    LogHub.warn("watchdog: tanpa kemajuan ${(now - lastProgressMs) / 60000} menit — status $st")
-                    try {
-                        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-                        nm.notify(
-                            Notifications.ID_STATUS + 11,
-                            Notifications.statusNotification(
-                                this@FlopWorkerService,
-                                "Worker tampak macet",
-                                "Tidak ada kemajuan >15 menit — cek tab Logs untuk detail.",
+                val wd = watchdog.evaluate(now, st == FaucetEngine.Status.RUNNING,
+                    cfg?.watchdogAutoRestartEnabled ?: true)
+                when (wd) {
+                    WatchdogState.Action.NOTIFY -> {
+                        LogHub.warn("watchdog: tanpa kemajuan ${watchdog.stuckMillis(now) / 60000} menit — status $st")
+                        try {
+                            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                            nm.notify(
+                                Notifications.ID_STATUS + 11,
+                                Notifications.statusNotification(
+                                    this@FlopWorkerService,
+                                    "Worker tampak macet",
+                                    "Tidak ada kemajuan >15 menit — cek tab Logs untuk detail.",
+                                )
                             )
-                        )
-                    } catch (_: Exception) {
+                        } catch (_: Exception) {
+                        }
                     }
+                    WatchdogState.Action.RESTART -> {
+                        val n = watchdog.restartCount
+                        LogHub.warn("watchdog: auto-restart faucet (percobaan $n/3) — worker macet ${watchdog.stuckMillis(now) / 60000} menit")
+                        try {
+                            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                            nm.notify(
+                                Notifications.ID_STATUS + 11,
+                                Notifications.statusNotification(
+                                    this@FlopWorkerService,
+                                    "Worker macet — restart otomatis",
+                                    "Percobaan $n/3: menghidupkan ulang faucet (checkpoint aman).",
+                                )
+                            )
+                        } catch (_: Exception) {
+                        }
+                        // Restart di korutin terpisah (non-blocking): stop → tunggu
+                        // STOPPED (checkpoint tersimpan di NonCancellable) → start.
+                        scope.launch {
+                            try {
+                                val f = engine.faucet
+                                f.stop()
+                                var waitedMs = 0L
+                                while (f.status.value != FaucetEngine.Status.STOPPED &&
+                                    waitedMs < 30_000L
+                                ) {
+                                    delay(500)
+                                    waitedMs += 500
+                                }
+                                if (f.status.value == FaucetEngine.Status.STOPPED) {
+                                    f.start()
+                                    LogHub.info("watchdog: faucet di-restart otomatis (percobaan $n/3)")
+                                } else {
+                                    LogHub.fail("watchdog: faucet tidak berhenti setelah 30s — restart dibatalkan")
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                LogHub.fail("watchdog restart: ${e.message}")
+                            } finally {
+                                watchdog.noteRestarted(System.currentTimeMillis())
+                            }
+                        }
+                    }
+                    WatchdogState.Action.GAVE_UP -> {
+                        LogHub.fail("watchdog: 3× restart tanpa kemajuan — berhenti merestart, butuh cek manual")
+                        try {
+                            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                            nm.notify(
+                                Notifications.ID_CRITICAL,
+                                Notifications.criticalNotification(
+                                    this@FlopWorkerService,
+                                    "Worker macet — restart otomatis diberhentikan",
+                                    "3 percobaan restart gagal memulihkan kemajuan. " +
+                                        "Buka app untuk cek Logs/jaringan, lalu jalankan Start ulang.",
+                                )
+                            )
+                        } catch (_: Exception) {
+                        }
+                    }
+                    WatchdogState.Action.NONE -> {}
                 }
                 if (now - lastNotifMs > 2000 && changed) {
                     lastNotifMs = now
@@ -431,7 +505,6 @@ class FlopWorkerService : Service() {
                 if (e.id in seen) continue
                 if (e.status == SpendJournal.STATUS_FAILED || e.status == SpendJournal.STATUS_NEEDS_REVIEW) {
                     seen += e.id
-                    lastProgressMs = System.currentTimeMillis()
                     nm.notify(
                         Notifications.ID_MANUAL + 50 + (e.id % 50).toInt(),
                         Notifications.statusNotification(

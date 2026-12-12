@@ -96,6 +96,20 @@ fun RecoveryPane(onExit: () -> Unit) {
         }
 
         item {
+            SectionCard("Watchdog Worker") {
+                FlopSwitchRow(
+                    title = "Restart otomatis saat macet",
+                    subtitle = "Bila worker faucet tanpa kemajuan >15 menit, service menghidupkan ulang faucet (maks 3× lalu memberi tahu Anda).",
+                    checked = cfg.watchdogAutoRestartEnabled,
+                ) { state.edit { setWatchdogAutoRestartEnabled(it) } }
+                HintText(
+                    "Checkpoint per wallet tetap aman saat restart — tidak ada wallet yang diproses ulang. " +
+                        "Matikan bila ingin perilaku v1.4.0 (hanya notifikasi tanpa restart).",
+                )
+            }
+        }
+
+        item {
             SectionCard("Jurnal Belanja") {
                 if (sorted.isEmpty()) {
                     HintText("Belum ada catatan belanja — entri muncul otomatis setelah transaksi pertama.")
