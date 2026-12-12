@@ -37,6 +37,22 @@ class AgentEngine(
     private val network: FlopNetwork,
     private val faucetEngine: FaucetEngine,
 ) {
+    /**
+     * Hook sesi compute (v1.4 participant tracking): dipanggil saat sesi
+     * dibeli (http 200) — null default, diisi FlopEngine saat wiring.
+     * Call-site memakai notifySessionBought (guard) supaya tracking tidak
+     * pernah mengganggu jalur sesi utama.
+     */
+    @Volatile var onSessionBought: (suspend (walletId: Int, address: String, ok: Boolean) -> Unit)? = null
+
+    private suspend fun notifySessionBought(walletId: Int, address: String, ok: Boolean) {
+        val cb = onSessionBought ?: return
+        try {
+            cb(walletId, address, ok)
+        } catch (_: Exception) {
+        }
+    }
+
     data class Offer(
         val id: String,
         val miner: String,
@@ -219,6 +235,7 @@ class AgentEngine(
         } else {
             LogHub.warn("sesi $runId: voucher belum terlihat setelah ${cfg.agentVerifyTries} polling")
         }
+        notifySessionBought(w.id, w.address, ok)
         return SessionResult(ok, if (ok) "verified" else "unverified", delta, null)
     }
 

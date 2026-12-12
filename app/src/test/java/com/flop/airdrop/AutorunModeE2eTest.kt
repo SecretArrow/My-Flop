@@ -184,7 +184,8 @@ class AutorunModeE2eTest {
         val scope = CoroutineScope(Job() + StandardTestDispatcher(testScheduler))
         // addr1 sudah sukses hari ini; addr2 belum
         wallets[0].faucetStatus = "success"
-        wallets[0].faucetLastAt = "2026-12-11T00:00:00Z"
+        // tanggal DINAMIS: klaim sukses "hari ini" — test tidak boleh lapuk seiring tanggal
+        wallets[0].faucetLastAt = java.time.Instant.now().toString()
         accountMode = AccountMode.AUTOMATIC
         activeWallet = ""
         val engine = engineFor(scope)

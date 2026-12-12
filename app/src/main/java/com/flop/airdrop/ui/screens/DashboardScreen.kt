@@ -2,7 +2,9 @@
 
 package com.flop.airdrop.ui.screens
 
-import androidx.compose.foundation.clickable
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,22 +23,23 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Paid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WaterDrop
-import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -61,29 +64,49 @@ import com.flop.airdrop.data.Wallet
 import com.flop.airdrop.engine.FaucetEngine
 import com.flop.airdrop.engine.LogHub
 import com.flop.airdrop.ui.components.BannerKind
+import com.flop.airdrop.ui.components.FlopBadge
+import com.flop.airdrop.ui.components.FlopHeaderBar
+import com.flop.airdrop.ui.components.FlopListRow
+import com.flop.airdrop.ui.components.FlopProgress
 import com.flop.airdrop.ui.components.MonoText
 import com.flop.airdrop.ui.components.SectionCard
 import com.flop.airdrop.ui.components.StatCard
 import com.flop.airdrop.ui.components.StatusBanner
 import com.flop.airdrop.ui.components.logTagColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** Dashboard: ringkasan status worker, saldo, tombol aksi manual, log terakhir. */
+/**
+ * Dashboard v1.4.0 — redesign visual: header + grid StatCard 2x2, banner
+ * status global (worker/autorun/IP-Guard/pesawat), aksi cepat & kesehatan
+ * sebagai FlopListRow, kontrol v1.3.0 yang tidak muat dipindah ke
+ * SectionCard "Lainnya" (SEMUA fitur lama dipertahankan).
+ *
+ * [onOpenPane] membuka pane baru (recovery/gateway/permissions/participants);
+ * default {} menjaga kompatibilitas dengan pemanggil lama tanpa argumen.
+ */
 @Composable
-fun DashboardScreen() {
+fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     val app = FlopApp.instance
     val engine = app.engine
     val scope = rememberCoroutineScope()
+
+    // ---------- State nyata v1.3.0 ----------
     val status by engine.faucet.status.collectAsState()
     val progress by engine.faucet.progress.collectAsState()
     val logs by LogHub.logs.collectAsState()
     val balances by engine.balanceFlow.collectAsState()
     val watch by engine.minerWatch.status.collectAsState()
     val manual by engine.manualOps.state.collectAsState()
+    val guard by engine.ipGuard.state.collectAsState()
+    val airplane by engine.airplane.state.collectAsState()
+    val autorun by app.autorun.status.collectAsState()
     var cfg by remember { mutableStateOf(AppSettings.Snapshot()) }
     var wallets by remember { mutableStateOf(listOf<Wallet>()) }
+    var claimsToday by remember { mutableStateOf(0) }
 
-    // State dialog "Belanja FLOP"
+    // State dialog "Belanja FLOP" (fitur v1.3.0 — dipertahankan).
     var showSpendDialog by remember { mutableStateOf(false) }
     var spendFrom by remember { mutableStateOf("") }
     var spendDest by remember { mutableStateOf("") }
@@ -93,8 +116,44 @@ fun DashboardScreen() {
     LaunchedEffect(Unit) {
         engine.settings.snapshotFlow.collect { cfg = it }
     }
-    LaunchedEffect(Unit) {
-        wallets = engine.store.loadWallets()
+
+    // Muat daftar wallet + hitung klaim faucet sukses HARI INI dari data
+    // nyata state.json / wallet (pola sama dengan AutorunEngine.faucetClaimedToday).
+    // Dihitung ulang tiap ada hasil operasi manual baru, siklus autorun baru,
+    // atau progres worker berubah. IO di Dispatchers.IO (tanpa blocking composition).
+    LaunchedEffect(manual.last?.atMs, autorun.cycle, progress?.processed) {
+        wallets = withContext(Dispatchers.IO) { engine.store.loadWallets() }
+        val states = withContext(Dispatchers.IO) { engine.store.loadClaimStates() }
+        val today = LocalDate.now().toString()
+        claimsToday = wallets.count { w ->
+            (w.faucetStatus == "success" && isoToLocalDate(w.faucetLastAt) == today) ||
+                (states[w.address]?.success == true && isoToLocalDate(states[w.address]?.lastAt) == today)
+        }
+    }
+
+    // ---------- Turunan tampilan ----------
+    val busy = manual.busyKind != null
+    // Sesi aktif = worker faucet jalan + pemantau miner jalan + autorun jalan.
+    val sessionsActive = listOf(
+        status == FaucetEngine.Status.RUNNING,
+        watch.running,
+        autorun.running,
+    ).count { it }
+    // Wallet aktif: mode manual -> wallet terpilih; mode automatic -> semua.
+    val activeWalletText = if (AccountMode.isManual(cfg)) {
+        wallets.firstOrNull { it.address == cfg.activeWalletAddress }
+            ?.let { "#${it.id} ${it.address.take(8)}…" } ?: "(belum)"
+    } else {
+        "Semua (${balances.walletCount})"
+    }
+    val faucetPct = progress
+        ?.takeIf { it.total > 0 }
+        ?.let { it.processed.toFloat() / it.total } ?: 0f
+    val targetDesc = if (AccountMode.isManual(cfg)) {
+        wallets.firstOrNull { it.address == cfg.activeWalletAddress }
+            ?.let { "#${it.id} ${it.address.take(8)}…" } ?: "wallet aktif belum dipilih"
+    } else {
+        "semua wallet eligible"
     }
 
     LazyColumn(
@@ -102,168 +161,160 @@ fun DashboardScreen() {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // ---------- Header ----------
         item {
-            val banner = when (status) {
-                FaucetEngine.Status.RUNNING -> BannerKind.SUCCESS to
-                    "Worker berjalan — progres ${progress?.processed ?: 0}/${progress?.total ?: 0} (cycle ${progress?.cycle ?: 1})"
-                FaucetEngine.Status.PAUSED -> BannerKind.WARN to
-                    "Worker dijeda. Buka tab Worker untuk resume."
-                FaucetEngine.Status.STOPPING -> BannerKind.WARN to
-                    "Worker sedang berhenti (checkpoint disimpan)…"
-                else -> BannerKind.INFO to
-                    "Siap. Buka tab Worker untuk memulai klaim faucet."
+            FlopHeaderBar("Dashboard", "Ringkasan status, saldo, dan aksi cepat")
+        }
+
+        // ---------- Grid StatCard 2x2 ----------
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(
+                    "Saldo Total", "%.2f FLOP".format(balances.totalFlop),
+                    Modifier.weight(1f), icon = Icons.Filled.Bolt,
+                )
+                StatCard(
+                    "Wallet Aktif", activeWalletText,
+                    Modifier.weight(1f), icon = Icons.Filled.AccountBalanceWallet,
+                )
             }
-            StatusBanner(banner.first, banner.second)
         }
         item {
-            SectionCard("Akun Aktif (Manual Mode)") {
-                if (cfg.accountMode != AccountMode.MANUAL) {
-                    MonoText("Mode: Automatic — semua wallet diproses.")
-                } else {
-                    MonoText("Wallet aktif: ${cfg.activeWalletAddress.ifBlank { "(belum dipilih)" }}")
-                    if (wallets.isEmpty()) {
-                        MonoText("Tidak ada wallet — buat di tab Wallets.")
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            wallets.forEach { w ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            scope.launch { engine.settings.setActiveWalletAddress(w.address) }
-                                        },
-                                ) {
-                                    RadioButton(
-                                        selected = w.address == cfg.activeWalletAddress,
-                                        onClick = null,
-                                    )
-                                    MonoText("#${w.id} ${w.address}", modifier = Modifier.padding(start = 4.dp))
-                                }
-                            }
-                        }
-                    }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(
+                    "Klaim Hari Ini", "$claimsToday",
+                    Modifier.weight(1f), icon = Icons.Filled.WaterDrop,
+                )
+                StatCard(
+                    "Sesi Aktif", "$sessionsActive",
+                    Modifier.weight(1f), icon = Icons.Filled.HealthAndSafety,
+                )
+            }
+        }
+
+        // ---------- Banner status global (semua dari state nyata) ----------
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusBanner(
+                    when (status) {
+                        FaucetEngine.Status.RUNNING -> BannerKind.SUCCESS
+                        FaucetEngine.Status.PAUSED, FaucetEngine.Status.STOPPING -> BannerKind.WARN
+                        else -> BannerKind.INFO
+                    },
+                    when (status) {
+                        FaucetEngine.Status.RUNNING ->
+                            "Worker berjalan — progres ${progress?.processed ?: 0}/${progress?.total ?: 0} (cycle ${progress?.cycle ?: 1})"
+                        FaucetEngine.Status.PAUSED -> "Worker dijeda. Buka tab Worker untuk resume."
+                        FaucetEngine.Status.STOPPING -> "Worker sedang berhenti (checkpoint disimpan)…"
+                        else -> "Worker idle. Buka tab Worker untuk mulai klaim faucet."
+                    },
+                )
+                StatusBanner(
+                    when {
+                        autorun.running && !autorun.waitingForWallet -> BannerKind.SUCCESS
+                        cfg.autorun -> BannerKind.WARN
+                        else -> BannerKind.INFO
+                    },
+                    when {
+                        autorun.waitingForWallet -> "Autorun menunggu wallet eligible…"
+                        autorun.running ->
+                            "Autorun aktif — siklus #${autorun.cycle} " +
+                                "(faucet:+${autorun.actionsDone.faucetOk} " +
+                                "spend:+${autorun.actionsDone.spendOk} " +
+                                "refill:+${autorun.actionsDone.refillOk})"
+                        cfg.autorun -> "Autorun aktif di setting tapi loop belum berjalan."
+                        else -> "Autorun nonaktif — gunakan aksi manual di bawah."
+                    },
+                )
+                if (cfg.ipGuardEnabled) {
+                    StatusBanner(
+                        BannerKind.INFO,
+                        "IP-Guard aktif — IP saat ini: ${guard.currentIp ?: "belum diketahui"}",
+                    )
+                }
+                guard.lastBlockedReason?.let { reason ->
+                    StatusBanner(BannerKind.WARN, "IP-Guard: $reason")
+                }
+                if (cfg.airplaneEnabled) {
+                    StatusBanner(
+                        when {
+                            airplane.rotating -> BannerKind.WARN
+                            airplane.waitingManual || airplane.manualInstruction != null -> BannerKind.WARN
+                            else -> BannerKind.INFO
+                        },
+                        when {
+                            airplane.rotating ->
+                                "Rotasi IP (Mode Pesawat) sedang berjalan — metode ${airplane.method}"
+                            airplane.manualInstruction?.isNotBlank() == true -> airplane.manualInstruction
+                            airplane.waitingManual -> "Menunggu Mode Pesawat dinyalakan manual…"
+                            else -> "Rotasi pesawat siap (metode ${cfg.airplaneMethod})."
+                        },
+                    )
                 }
             }
         }
+
+        // ---------- Aksi cepat (fitur manual v1.3.0 dipertahankan) ----------
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard(
-                    "Wallets", "${balances.walletCount}",
-                    Modifier.weight(1f), icon = Icons.Filled.AccountBalanceWallet,
-                )
-                StatCard(
-                    "Total FLOP", "%.2f".format(balances.totalFlop),
-                    Modifier.weight(1f), icon = Icons.Filled.Bolt,
-                )
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard(
-                    "Worker", status.name,
-                    Modifier.weight(1f), icon = Icons.Filled.Work,
-                )
-                StatCard(
-                    "Proses", "${progress?.processed ?: 0}/${progress?.total ?: 0}",
-                    Modifier.weight(1f),
-                )
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("Miner Kosong", "${watch.freeCount}", Modifier.weight(1f),
-                    accent = if (watch.freeCount > 0) Color(0xFF16A34A) else MaterialTheme.colorScheme.onSurfaceVariant)
-                StatCard("Auto-Spend", "${watch.autoSpendOkCount}/${watch.autoSpendCount}", Modifier.weight(1f))
-            }
-        }
-        item {
-            SectionCard("Aksi Manual") {
-                val busy = manual.busyKind != null
+            SectionCard("Aksi Cepat") {
                 MonoText(
                     "Klaim faucet, belanja/transfer FLOP, refill, dan refresh saldo — " +
                         "target mengikuti mode akun (manual: wallet aktif).",
                     maxLines = 2,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = { scope.launch { engine.manualOps.requestFaucet() } },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                    ) {
+                FlopListRow(
+                    leading = Icons.Filled.WaterDrop,
+                    title = "Klaim Faucet",
+                    subtitle = "Klaim faucet — $targetDesc",
+                    trailing = {
                         if (manual.busyKind == "faucet") {
-                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                Icons.Filled.WaterDrop,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text("Request Faucet")
-                    }
-                    FilledTonalButton(
-                        onClick = {
+                    },
+                    onClick = { if (!busy) scope.launch { engine.manualOps.requestFaucet() } },
+                )
+                FlopListRow(
+                    leading = Icons.Filled.ShoppingCart,
+                    title = "Belanja Manual",
+                    subtitle = "Transfer FLOP dari wallet ke alamat tujuan",
+                    trailing = {
+                        if (manual.busyKind == "spend") {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        }
+                    },
+                    onClick = {
+                        if (!busy) {
                             spendFrom = if (AccountMode.isManual(cfg)) cfg.activeWalletAddress else ""
                             if (wallets.none { it.address == spendFrom }) {
                                 spendFrom = wallets.firstOrNull()?.address ?: ""
                             }
                             spendError = null
                             showSpendDialog = true
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (manual.busyKind == "spend") {
-                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                Icons.Filled.ShoppingCart,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text("Belanja FLOP")
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = { scope.launch { engine.manualOps.refill() } },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                    ) {
+                    },
+                )
+                FlopListRow(
+                    leading = Icons.Filled.Refresh,
+                    title = "Refill",
+                    subtitle = "Isi ulang saldo wallet dengan klaim faucet",
+                    trailing = {
                         if (manual.busyKind == "refill") {
-                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                Icons.Filled.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text("Refill")
-                    }
-                    OutlinedButton(
-                        onClick = { scope.launch { engine.manualOps.refreshBalances() } },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                    ) {
+                    },
+                    onClick = { if (!busy) scope.launch { engine.manualOps.refill() } },
+                )
+                FlopListRow(
+                    leading = Icons.Filled.Paid,
+                    title = "Refresh Saldo",
+                    subtitle = "Cek ulang saldo live semua wallet",
+                    trailing = {
                         if (manual.busyKind == "balances") {
-                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                Icons.Filled.Paid,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text("Refresh Saldo")
-                    }
-                }
+                    },
+                    onClick = { if (!busy) scope.launch { engine.manualOps.refreshBalances() } },
+                )
                 if (busy) {
                     val busyAddr = manual.busyAddress?.let { " (${it.take(10)}…)" } ?: ""
                     MonoText(
@@ -294,6 +345,93 @@ fun DashboardScreen() {
                 }
             }
         }
+
+        // ---------- Kesehatan: pintasan ke pane v1.4.0 ----------
+        item {
+            SectionCard("Kesehatan") {
+                FlopListRow(
+                    leading = Icons.Filled.HealthAndSafety,
+                    title = "Pemulihan Belanja",
+                    subtitle = "Klasifikasi SPEND_REQUIRED & langkah pemulihan wallet",
+                    onClick = { onOpenPane("recovery") },
+                )
+                FlopListRow(
+                    leading = Icons.Filled.Lan,
+                    title = "Gateway Otomatis",
+                    subtitle = "Rotasi IP, proxy, dan gateway faucet otomatis",
+                    onClick = { onOpenPane("gateway") },
+                )
+                FlopListRow(
+                    leading = Icons.Filled.VerifiedUser,
+                    title = "Perizinan",
+                    subtitle = "Status izin Android (notifikasi, storage, battery)",
+                    onClick = { onOpenPane("permissions") },
+                )
+                FlopListRow(
+                    leading = Icons.Filled.Groups,
+                    title = "Partisipan",
+                    subtitle = "Kelayakan & aktivitas semua wallet airdrop",
+                    onClick = { onOpenPane(PANE_PARTICIPANTS) },
+                )
+            }
+        }
+
+        // ---------- Lainnya: kontrol & statistik v1.3.0 yang dipindah ----------
+        item {
+            SectionCard("Lainnya") {
+                if (!AccountMode.isManual(cfg)) {
+                    MonoText("Mode: Automatic — semua wallet diproses.", maxLines = 2)
+                } else if (wallets.isEmpty()) {
+                    MonoText("Tidak ada wallet — buat di tab Wallets.", maxLines = 2)
+                } else {
+                    MonoText(
+                        "Mode manual — pilih wallet aktif (saat ini: " +
+                            "${cfg.activeWalletAddress.ifBlank { "(belum dipilih)" }}):",
+                        maxLines = 2,
+                    )
+                    wallets.forEach { w ->
+                        FlopListRow(
+                            leading = Icons.Filled.AccountBalanceWallet,
+                            title = "#${w.id}",
+                            subtitle = w.address,
+                            trailing = {
+                                RadioButton(
+                                    selected = w.address == cfg.activeWalletAddress,
+                                    onClick = null,
+                                )
+                            },
+                            onClick = {
+                                scope.launch { engine.settings.setActiveWalletAddress(w.address) }
+                            },
+                        )
+                    }
+                }
+                FlopListRow(
+                    leading = Icons.Filled.Paid,
+                    title = "Worker Faucet",
+                    subtitle = "status=${status.name} • progres ${progress?.processed ?: 0}/" +
+                        "${progress?.total ?: 0} • cycle ${progress?.cycle ?: 1}",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FlopBadge(status.name, ok = status == FaucetEngine.Status.RUNNING)
+                        }
+                    },
+                )
+                FlopListRow(
+                    leading = Icons.Filled.CheckCircle,
+                    title = "Pemantau Miner",
+                    subtitle = "${watch.freeCount} kosong dari ${watch.miners.size} miner • " +
+                        "auto-spend ${watch.autoSpendOkCount}/${watch.autoSpendCount}",
+                    trailing = {
+                        FlopBadge("${watch.freeCount} kosong", ok = watch.freeCount > 0)
+                    },
+                )
+                // Progres klaim worker batch ini (FlopProgress menerima 0..1).
+                FlopProgress(faucetPct)
+            }
+        }
+
+        // ---------- Aktivitas terakhir (fitur v1.3.0 — dipertahankan) ----------
         item {
             SectionCard("Aktivitas Terakhir") {
                 if (logs.isEmpty()) {
@@ -450,4 +588,11 @@ private fun opLabel(kind: String?): String = when (kind) {
     "refill" -> "Refill"
     "balances" -> "Refresh Saldo"
     else -> "Aksi"
+}
+
+/** Parse ISO instant -> tanggal lokal; null bila format tidak dikenal. */
+private fun isoToLocalDate(iso: String?): String? = try {
+    iso?.let { Instant.parse(it).atZone(ZoneId.systemDefault()).toLocalDate().toString() }
+} catch (e: Exception) {
+    null
 }

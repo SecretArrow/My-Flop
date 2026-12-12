@@ -1,6 +1,7 @@
 package com.flop.airdrop.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -48,9 +50,10 @@ import com.flop.airdrop.ui.components.SectionCard
 import com.flop.airdrop.ui.components.StatusBanner
 
 /**
- * Chat AI Assistant: percakapan dengan orchestrator AI yang bisa menjalankan
- * aksi app (faucet, spend, refill, dll) lewat AiActionRegistry. Seluruh
- * feedback inline via StatusBanner — tanpa Toast/Snackbar.
+ * Chat AI Assistant v1.4.0 — visual pass: bubble rounded 16dp + quick action
+ * chips row di atas keyboard. SEMUA fungsi v1.3.0 dipertahankan: orchestrator
+ * (scope app-level), send, hapus riwayat, banner inline, auto-scroll.
+ * Seluruh feedback inline via StatusBanner — tanpa Toast/Snackbar.
  */
 @Composable
 fun AiChatScreen() {
@@ -85,6 +88,16 @@ fun AiChatScreen() {
     val providerName = if (cfg.aiProvider == "openrouter") "OpenRouter" else "OpenCode Serve"
     val modelName = (if (cfg.aiProvider == "openrouter") cfg.aiOpenRouterModel else cfg.aiOpenCodeModel)
         .ifBlank { "(default)" }
+
+    // Aksi cepat (quick action chips) — prompt singkat umum yang memakai aksi
+    // AiActionRegistry nyata (faucet, saldo, miner, rencana). Kirim via
+    // orchestrator.send — sama seperti mengetik manual.
+    val quickActions = listOf(
+        "Klaim faucet sekarang",
+        "Cek saldo semua wallet",
+        "Berapa miner kosong sekarang?",
+        "Buat rencana spend hari ini",
+    )
 
     Column(modifier = Modifier.fillMaxSize()) {
         // ---------- Header status ----------
@@ -181,6 +194,44 @@ fun AiChatScreen() {
             }
         }
 
+        // ---------- Quick action chips (di atas keyboard) ----------
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            quickActions.forEach { q ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.clickable(enabled = !ui.busy && cfg.aiEnabled) {
+                        orchestrator.send(q)
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            q,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+
         // ---------- Kolom input (di luar LazyColumn — tidak ikut scroll) ----------
         Row(
             modifier = Modifier
@@ -209,7 +260,7 @@ fun AiChatScreen() {
     }
 }
 
-/** Bubble pesan: user kanan (surfaceVariant), assistant kiri (surface + outline). */
+/** Bubble pesan: user kanan (surfaceVariant), assistant kiri (surface + outline) — rounded 16dp. */
 @Composable
 private fun MessageBubble(msg: AiUiMessage) {
     val isUser = msg.role == "user"
@@ -224,7 +275,7 @@ private fun MessageBubble(msg: AiUiMessage) {
                 MaterialTheme.colorScheme.surface
             },
             border = if (isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.widthIn(max = 320.dp),
         ) {
             Column(

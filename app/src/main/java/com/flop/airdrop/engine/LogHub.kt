@@ -13,7 +13,7 @@ import java.util.Locale
  */
 object LogHub {
 
-    enum class Tag { OK, FAIL, SIGN, NET, BUSY, RETRY, COOLDOWN, INFO, SUMMARY, PENDING, WARN }
+    enum class Tag { OK, FAIL, SIGN, NET, BUSY, RETRY, COOLDOWN, INFO, SUMMARY, PENDING, WARN, TX }
 
     data class LogEntry(
         val time: Long,

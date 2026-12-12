@@ -32,6 +32,8 @@ class ManualOps(
     private val agent: AgentEngine,
     private val transfer: TransferEngine,
     private val scope: kotlinx.coroutines.CoroutineScope,
+    /** v1.4: belanja lewat RecoveryEngine (jurnal + retry + verifikasi). */
+    private val recovery: RecoveryEngine? = null,
 ) {
 
     /** Hasil satu operasi manual untuk UI & notifikasi. */
@@ -145,6 +147,21 @@ class ManualOps(
                 ?: return@runOp publish(OpResult(
                     "spend", false, "tidak ada wallet dengan saldo cukup (butuh > $amountFlop FLOP)"))
             found
+        }
+        // v1.4: belanja manual via recovery — jurnal + retry transient +
+        // verifikasi on-chain; hasil entry membawa status akhir.
+        if (recovery != null) {
+            val r = recovery.spendWithRecovery(wallet.id, wallet.address, destAddress, amountFlop)
+            return@runOp publish(OpResult(
+                "spend", r.ok,
+                if (r.ok) {
+                    "Spend %.6f FLOP → %s… (status %s)".format(
+                        amountFlop, destAddress.take(8), r.entry.status)
+                } else {
+                    "Spend gagal: ${r.message} (status ${r.entry.status})"
+                },
+                txHash = r.entry.txHash,
+            ))
         }
         val res = transfer.spend(wallet, destAddress, amountFlop, pairProvider)
         publish(OpResult(

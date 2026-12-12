@@ -85,6 +85,23 @@ class FaucetEngine(
     private val claimMutex = Mutex()
     private val lastClaimMs = AtomicLong(0)
 
+    /**
+     * Hook hasil klaim (v1.4 participant tracking): dipanggil di setiap titik
+     * hasil klaim (worker OK / fail-exhausted, singleClaim OK / fail).
+     * Null default — diisi FlopEngine saat wiring ParticipantEngine;
+     * call-site memakai notifyClaimOutcome (guard runCatching) supaya
+     * tracking tidak pernah mengganggu jalur klaim utama.
+     */
+    @Volatile var onClaimOutcome: (suspend (walletId: Int, address: String, ok: Boolean, body: String) -> Unit)? = null
+
+    private suspend fun notifyClaimOutcome(walletId: Int, address: String, ok: Boolean, body: String) {
+        val cb = onClaimOutcome ?: return
+        try {
+            cb(walletId, address, ok, body)
+        } catch (_: Exception) {
+        }
+    }
+
     /** Proxy pool round-robin + blacklist. */
     inner class ProxyPool(lines: List<String>) {
         private val proxies = ProxyParser.parseFile(lines)
@@ -391,6 +408,7 @@ class FaucetEngine(
                         w.faucetAttempts = attemptsTotal; w.faucetRequests = rounds
                         w.faucetLastAt = st.lastAt
                         eventsChannel.trySend(Event.WalletDone(w.id, w.address, "OK", result.txHash))
+                        notifyClaimOutcome(w.id, w.address, ok = true, body = result.body)
                         return
                     }
                     "BUSY", "COOLDOWN", "PENDING", "RETRY", "NET" -> {
@@ -456,6 +474,7 @@ class FaucetEngine(
                         w.faucetStatus = "failed"; w.faucetHttp = result.httpCode
                         w.faucetReason = result.refusal; w.faucetAttempts = attemptsTotal
                         w.faucetRequests = rounds
+                        notifyClaimOutcome(w.id, w.address, ok = false, body = result.body)
                         return
                     }
                 }
@@ -527,6 +546,7 @@ class FaucetEngine(
                 outcome == "OK" -> {
                     LogHub.ok("#${w.id} ${short(w.address)} refill ok tx=${result.txHash?.let { short(it) }}")
                     w.faucetStatus = "success"; w.faucetTxHash = result.txHash
+                    notifyClaimOutcome(w.id, w.address, ok = true, body = result.body)
                     return true
                 }
                 outcome == "NET" -> {
@@ -541,6 +561,7 @@ class FaucetEngine(
                 }
                 else -> {
                     LogHub.fail("#${w.id} ${short(w.address)} $outcome ${result.refusal ?: ""}")
+                    notifyClaimOutcome(w.id, w.address, ok = false, body = result.body)
                     return false
                 }
             }

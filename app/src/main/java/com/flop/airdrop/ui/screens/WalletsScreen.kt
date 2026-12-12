@@ -14,17 +14,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,11 +34,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -51,6 +46,9 @@ import com.flop.airdrop.data.FileGateway
 import com.flop.airdrop.data.Wallet
 import com.flop.airdrop.data.WalletIo
 import com.flop.airdrop.ui.components.BannerKind
+import com.flop.airdrop.ui.components.FlopBadge
+import com.flop.airdrop.ui.components.FlopHeaderBar
+import com.flop.airdrop.ui.components.FlopListRow
 import com.flop.airdrop.ui.components.LoadingRow
 import com.flop.airdrop.ui.components.MonoText
 import com.flop.airdrop.ui.components.SectionCard
@@ -188,6 +186,11 @@ fun WalletsScreen() {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // ---------- Header ----------
+        item {
+            FlopHeaderBar("Wallets", "Kelola wallet, export/import, dan DID")
+        }
+
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatusBanner(banner?.first ?: BannerKind.INFO, banner?.second)
@@ -376,40 +379,18 @@ fun WalletsScreen() {
         }
 
         // -------------------------------------------------------------
-        // Daftar wallet
+        // Daftar wallet — FlopListRow + FlopBadge status faucet v1.3.0
         // -------------------------------------------------------------
         items(wallets, key = { it.id }) { w ->
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = when (w.faucetStatus) {
-                        "success" -> MaterialTheme.colorScheme.primaryContainer
-                        "failed" -> MaterialTheme.colorScheme.errorContainer
-                        "pending", "daily_cap" -> MaterialTheme.colorScheme.secondaryContainer
-                        else -> MaterialTheme.colorScheme.surfaceVariant
-                    }
-                ),
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("#${w.id}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                        Spacer(Modifier.width(8.dp))
-                        MonoText(w.address, maxLines = 1, modifier = Modifier.weight(1f))
-                        Text(
-                            w.faucetStatus ?: "-",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Row {
-                        MonoText(
-                            "DID: ${w.did?.let { "ada" } ?: "belum"} • tx: ${w.faucetTxHash?.take(10) ?: "-"} • attempts: ${w.faucetAttempts ?: 0}",
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
+            val okStatus = w.faucetStatus == "success"
+            FlopListRow(
+                leading = Icons.Filled.AccountBalanceWallet,
+                title = "#${w.id} ${w.address}",
+                subtitle = "DID: ${w.did?.let { "ada" } ?: "belum"} • tx: ${w.faucetTxHash?.take(10) ?: "-"} • attempts: ${w.faucetAttempts ?: 0}",
+                trailing = {
+                    FlopBadge(w.faucetStatus ?: "-", ok = okStatus)
+                },
+            )
         }
         item { Spacer(Modifier.height(4.dp)) }
     }

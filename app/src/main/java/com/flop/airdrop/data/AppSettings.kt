@@ -16,6 +16,9 @@ private val Context.dataStore by preferencesDataStore(name = "flop_settings")
 /**
  * Pengaturan app (padanan .env main.js). Disimpan di DataStore;
  * nilai default mengikuti .env asli.
+ * v1.4: + flag rpc/ai url user-set, auto-gateway, auto-recovery loop,
+ * participant tracking (enabled / daily target / min balance) + setter
+ * setAgentRepeatSec (kunci sudah ada sejak v1.3.0).
  */
 class AppSettings(private val context: Context) {
 
@@ -95,6 +98,19 @@ class AppSettings(private val context: Context) {
         val airplaneMaxRotationsPerHour = intPreferencesKey("airplane_max_rotations_per_hour")
         /** IP-guard hanya diberlakukan saat rotasi pesawat aktif (permintaan user). */
         val airplaneOnlyForGuard = booleanPreferencesKey("airplane_only_for_guard")
+        // ===== Tambahan v1.4 (Settings per-item / 15 pane) =====
+        /** Flag "URL RPC pernah diedit user" — mencegah update otomatis menimpa. */
+        val rpcUrlUserSet = booleanPreferencesKey("rpc_url_user_set")
+        /** Flag "URL AI provider pernah diedit user" — mencegah update otomatis menimpa. */
+        val aiUrlUserSet = booleanPreferencesKey("ai_url_user_set")
+        /** Auto-gateway: pilih RPC kandidat otomatis bila utama gagal. */
+        val autoGatewayEnabled = booleanPreferencesKey("auto_gateway_enabled")
+        /** Auto-recovery: loop pemulihan realtime setelah kegagalan belanja/refill. */
+        val autoRecoveryLoopEnabled = booleanPreferencesKey("auto_recovery_loop_enabled")
+        /** Pelacakan partisipan airdrop (klaim harian & saldo minimum). */
+        val participantTrackingEnabled = booleanPreferencesKey("participant_tracking_enabled")
+        val participantDailyTargetFlop = doublePreferencesKey("participant_daily_target_flop")
+        val minParticipantBalanceFlop = doublePreferencesKey("min_participant_balance_flop")
     }
 
     /** Semua nilai sebagai snapshot immutable. */
@@ -184,6 +200,21 @@ class AppSettings(private val context: Context) {
         val airplaneMaxRotationsPerHour: Int = 6,
         /** "Hindari IP sama utk wallet berbeda" hanya berlaku saat mode pesawat aktif. */
         val airplaneOnlyForGuard: Boolean = true,
+        // ===== Tambahan v1.4 (Settings per-item / 15 pane) =====
+        /** URL RPC pernah diedit user — update otomatis tidak menimpa. */
+        val rpcUrlUserSet: Boolean = false,
+        /** URL AI provider pernah diedit user — update otomatis tidak menimpa. */
+        val aiUrlUserSet: Boolean = false,
+        /** Auto-gateway: health-check kandidat RPC & fallback otomatis. */
+        val autoGatewayEnabled: Boolean = true,
+        /** Loop auto-recovery realtime (pemulihan belanja/refill gagal). */
+        val autoRecoveryLoopEnabled: Boolean = true,
+        /** Pelacakan partisipan airdrop on/off. */
+        val participantTrackingEnabled: Boolean = true,
+        /** Target klaim harian per partisipan (FLOP). */
+        val participantDailyTargetFlop: Double = 10.0,
+        /** Saldo minimum agar wallet dihitung partisipan (FLOP). */
+        val minParticipantBalanceFlop: Double = 0.05,
     )
 
     val snapshotFlow: Flow<Snapshot> = context.dataStore.data.map { p ->
@@ -261,6 +292,13 @@ class AppSettings(private val context: Context) {
             airplaneTileY = p[Keys.airplaneTileY] ?: 140.0,
             airplaneMaxRotationsPerHour = p[Keys.airplaneMaxRotationsPerHour] ?: 6,
             airplaneOnlyForGuard = p[Keys.airplaneOnlyForGuard] ?: true,
+            rpcUrlUserSet = p[Keys.rpcUrlUserSet] ?: false,
+            aiUrlUserSet = p[Keys.aiUrlUserSet] ?: false,
+            autoGatewayEnabled = p[Keys.autoGatewayEnabled] ?: true,
+            autoRecoveryLoopEnabled = p[Keys.autoRecoveryLoopEnabled] ?: true,
+            participantTrackingEnabled = p[Keys.participantTrackingEnabled] ?: true,
+            participantDailyTargetFlop = p[Keys.participantDailyTargetFlop] ?: 10.0,
+            minParticipantBalanceFlop = p[Keys.minParticipantBalanceFlop] ?: 0.05,
         )
     }
 
@@ -313,4 +351,31 @@ class AppSettings(private val context: Context) {
     suspend fun setAirplaneTileY(v: Double) = set(Keys.airplaneTileY, v)
     suspend fun setAirplaneMaxRotationsPerHour(v: Int) = set(Keys.airplaneMaxRotationsPerHour, v)
     suspend fun setAirplaneOnlyForGuard(v: Boolean) = set(Keys.airplaneOnlyForGuard, v)
+
+    // ===== Setter tambahan v1.4 (Settings per-item / 15 pane) =====
+    /** Toggle auto-generate DID saat wallet dibuat (kunci did_autogen v1.3.0). */
+    suspend fun setDidAutogen(v: Boolean) = set(Keys.didAutogen, v)
+    /** Auto-resume worker setelah crash/interrupt (kunci auto_resume v1.3.0). */
+    suspend fun setAutoResume(v: Boolean) = set(Keys.autoResume, v)
+    /** Concurrency sesi agent (kunci agent_concurrency v1.3.0). */
+    suspend fun setAgentConcurrency(v: Int) = set(Keys.agentConcurrency, v)
+    /** Interval repetisi sesi agent (detik) — kunci agent_repeat_sec sudah ada
+     *  di v1.3.0 tanpa setter; kini diekspos untuk AgentPane. */
+    suspend fun setAgentRepeatSec(v: Int) = set(Keys.agentRepeatSec, v)
+    /** Flag URL RPC diedit user — AutoGateway tidak boleh menimpa. */
+    suspend fun setRpcUrlUserSet(v: Boolean) = set(Keys.rpcUrlUserSet, v)
+    /** URL RPC aktif — dipakai AutoGateway (switchRpc/ensureDefaults). */
+    suspend fun setRpcUrl(v: String) = set(Keys.rpcUrl, v)
+    /** Flag URL AI provider diedit user. */
+    suspend fun setAiUrlUserSet(v: Boolean) = set(Keys.aiUrlUserSet, v)
+    /** Master toggle Auto-Gateway (health-check & fallback RPC). */
+    suspend fun setAutoGatewayEnabled(v: Boolean) = set(Keys.autoGatewayEnabled, v)
+    /** Master toggle loop auto-recovery realtime. */
+    suspend fun setAutoRecoveryLoopEnabled(v: Boolean) = set(Keys.autoRecoveryLoopEnabled, v)
+    /** Pelacakan partisipan airdrop on/off. */
+    suspend fun setParticipantTrackingEnabled(v: Boolean) = set(Keys.participantTrackingEnabled, v)
+    /** Target klaim harian per partisipan (FLOP). */
+    suspend fun setParticipantDailyTargetFlop(v: Double) = set(Keys.participantDailyTargetFlop, v)
+    /** Saldo minimum partisipan (FLOP). */
+    suspend fun setMinParticipantBalanceFlop(v: Double) = set(Keys.minParticipantBalanceFlop, v)
 }

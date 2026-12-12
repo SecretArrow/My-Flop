@@ -7,8 +7,10 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import com.flop.airdrop.FlopApp
 import com.flop.airdrop.data.AppSettings
+import com.flop.airdrop.data.SpendJournal
 import com.flop.airdrop.engine.FaucetEngine
 import com.flop.airdrop.engine.LogHub
 import kotlinx.coroutines.CancellationException
@@ -43,6 +45,12 @@ class FlopWorkerService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var notifUpdater: Job? = null
     private var lastNotifMs = 0L
+
+    /** WakeLock partial (v1.4 hardening): CPU tetap hidup selama service aktif. */
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    /** Timestamp kemajuan terakhir (faucet progress / manual op / recovery). */
+    @Volatile private var lastProgressMs = 0L
 
     /** True setelah pengguna menekan Stop — boleh keluar walau engine lain aktif. */
     @Volatile private var userStopRequested = false
@@ -115,6 +123,7 @@ class FlopWorkerService : Service() {
 
     /** startForeground dengan tipe dataSync (wajib segera setelah startForegroundService). */
     private fun promoteForeground() {
+        acquireWakeLock()
         val n = Notifications.progressNotification(
             this, "FLOP Airdrop", "Menyiapkan worker…", 0, 0,
             FaucetEngine.Status.RUNNING
@@ -123,6 +132,20 @@ class FlopWorkerService : Service() {
             startForeground(Notifications.ID_PROGRESS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(Notifications.ID_PROGRESS, n)
+        }
+    }
+
+    /** WakeLock partial tanpa timer — dilepas di onDestroy. */
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "flop:worker").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (e: Exception) {
+            LogHub.warn("wake-lock gagal: ${e.message}")
         }
     }
 
@@ -138,6 +161,33 @@ class FlopWorkerService : Service() {
 
             // (a) Collector hasil operasi manual → notifikasi per hasil baru.
             launch { collectManualResults() }
+
+            // (a2) v1.4: collector jurnal recovery — entri BARU berstatus
+            //      failed/needs_review → notifikasi "perlu perhatian" (sekali
+            //      per id; ID range ID_MANUAL+50..+99 tidak menimpa ID lain).
+            launch { collectRecoveryJournal() }
+
+            // (a3) v1.4: loop auto-recovery — tiap 5 menit, bila setting
+            //      aktif, faucet tidak sedang RUNNING, dan recovery tidak
+            //      sibuk: ulangi entri jurnal yang perlu tindak lanjut.
+            launch {
+                while (isActive) {
+                    delay(5 * 60_000L)
+                    try {
+                        val cfg = engine.settings.snapshot()
+                        val faucetBusy = engine.faucet.status.value == FaucetEngine.Status.RUNNING
+                        val recoveryBusy = engine.recovery.state.value.busy
+                        if (cfg.autoRecoveryLoopEnabled && !faucetBusy && !recoveryBusy) {
+                            val n = engine.recovery.retryAllPending(5)
+                            if (n > 0) lastProgressMs = System.currentTimeMillis()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        LogHub.fail("auto-recovery loop: ${e.message}")
+                    }
+                }
+            }
 
             // (b) Notifikasi transisi miner KOSONG (bila minerNotifyOnFree aktif).
             launch {
@@ -201,6 +251,11 @@ class FlopWorkerService : Service() {
             var lastProc = -1
             var lastTotal = -1
             var lastStatus: FaucetEngine.Status? = null
+            // v1.4 watchdog: kemajuan = progress faucet berubah / manual op
+            // baru / entri jurnal baru. Bila >15 menit tanpa kemajuan padahal
+            // faucet harusnya aktif → log + notif ringan (sekali per episode).
+            if (lastProgressMs == 0L) lastProgressMs = System.currentTimeMillis()
+            var watchdogFired = false
             // Grace period 10s: faucet.start() bersifat async (status masih
             // IDLE sesaat) — jangan keluar loop sebelum startup selesai.
             val loopStartedAt = System.currentTimeMillis()
@@ -278,6 +333,28 @@ class FlopWorkerService : Service() {
                 // Posting hanya bila ada perubahan (hindari spam di mode standby).
                 val changed = title != lastTitle || text != lastText || sub != lastSub ||
                     proc != lastProc || total != lastTotal || st != lastStatus
+                if (changed) {
+                    lastProgressMs = System.currentTimeMillis()
+                    watchdogFired = false
+                }
+                if (!watchdogFired && now - lastProgressMs > 15 * 60_000L &&
+                    st == FaucetEngine.Status.RUNNING
+                ) {
+                    watchdogFired = true
+                    LogHub.warn("watchdog: tanpa kemajuan ${(now - lastProgressMs) / 60000} menit — status $st")
+                    try {
+                        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                        nm.notify(
+                            Notifications.ID_STATUS + 11,
+                            Notifications.statusNotification(
+                                this@FlopWorkerService,
+                                "Worker tampak macet",
+                                "Tidak ada kemajuan >15 menit — cek tab Logs untuk detail.",
+                            )
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
                 if (now - lastNotifMs > 2000 && changed) {
                     lastNotifMs = now
                     lastTitle = title; lastText = text; lastSub = sub
@@ -332,18 +409,64 @@ class FlopWorkerService : Service() {
         }
     }
 
+    /**
+     * v1.4: collector jurnal recovery — entri BARU berstatus failed /
+     * needs_review → notifikasi "belanja perlu perhatian" (sekali per id,
+     * anti-spam; contentIntent membuka app seperti notifikasi manual lain).
+     */
+    private suspend fun collectRecoveryJournal() {
+        val app = application as FlopApp
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val seen = HashSet<Long>()
+        var initialized = false
+        app.engine.spendJournal.entries.collect { list ->
+            if (!initialized) {
+                // baseline: jurnal yang sudah ada saat collector mulai tidak
+                // dinotifikasi ulang (restart service tidak spam hasil lama).
+                seen += list.map { it.id }
+                initialized = true
+                return@collect
+            }
+            for (e in list) {
+                if (e.id in seen) continue
+                if (e.status == SpendJournal.STATUS_FAILED || e.status == SpendJournal.STATUS_NEEDS_REVIEW) {
+                    seen += e.id
+                    lastProgressMs = System.currentTimeMillis()
+                    nm.notify(
+                        Notifications.ID_MANUAL + 50 + (e.id % 50).toInt(),
+                        Notifications.statusNotification(
+                            this,
+                            "Belanja perlu perhatian",
+                            "#${e.id} ${"%.4f".format(e.amountFlop)} FLOP → ${e.dest.take(8)}… " +
+                                "(${e.status}) — ketuk untuk buka app",
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         val app = application as? FlopApp
         app?.engine?.faucet?.stop()
         // minerWatch / autorun / manualOps TIDAK di-stop: engine berjalan di
         // scope app (FlopEngine/FlopApp) dan tetap hidup selama proses app.
         notifUpdater?.cancel()
+        // v1.4: lepas wake-lock (guard isHeld — service bisa di-destroy
+        // sebelum promoteForeground sempat jalan).
+        try {
+            wakeLock?.takeIf { it.isHeld }?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
         scope.cancel()
         super.onDestroy()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Worker tetap jalan sebagai foreground service; hanya log.
+        // v1.4 hardening: task dihapus dari recents → pastikan worker tetap
+        // hidup sebagai foreground service (START_STICKY; service ini tidak
+        // berhenti saat task dihapus, dan sistem akan merestart bila dibunuh).
         LogHub.info("task dihapus — worker tetap berjalan di foreground service")
         super.onTaskRemoved(rootIntent)
     }

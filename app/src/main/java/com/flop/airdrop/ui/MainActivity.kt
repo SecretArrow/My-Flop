@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
@@ -54,6 +55,7 @@ import com.flop.airdrop.ui.screens.AiChatScreen
 import com.flop.airdrop.ui.screens.DashboardScreen
 import com.flop.airdrop.ui.screens.LogsScreen
 import com.flop.airdrop.ui.screens.MinersScreen
+import com.flop.airdrop.ui.screens.ParticipantsScreen
 import com.flop.airdrop.ui.screens.SettingsScreen
 import com.flop.airdrop.ui.screens.WalletsScreen
 import com.flop.airdrop.ui.screens.WorkerScreen
@@ -88,6 +90,7 @@ private val mainTabs = listOf(
 private val moreTabs = listOf(
     Tab("miners", "Miners", Icons.Filled.Computer),
     Tab("agent", "Agent", Icons.Filled.ReceiptLong),
+    Tab("participants", "Partisipan", Icons.Filled.Groups),
     Tab("settings", "Settings", Icons.Filled.Settings),
     Tab("logs", "Logs", Icons.Filled.Article),
 )
@@ -100,6 +103,17 @@ private fun FlopRoot() {
 
     // Visibilitas sheet "More"; rememberSaveable agar selamat config change/rotasi.
     var moreOpen by rememberSaveable { mutableStateOf(false) }
+
+    // Buka pane Settings (v1.4): "recovery"/"gateway"/"permissions"/
+    // "participants-settings"/… via SettingsItemActivity (activity standalone
+    // dengan header + tombol kembali — tidak memakan slot NavHost).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val openPane: (String) -> Unit = { pane ->
+        context.startActivity(
+            android.content.Intent(context, com.flop.airdrop.ui.SettingsItemActivity::class.java)
+                .putExtra(com.flop.airdrop.ui.SettingsItemActivity.EXTRA_PANE, pane)
+        )
+    }
 
     // Navigasi standar antar tab: pop ke start + simpan state agar switching lancar.
     val goTo: (String) -> Unit = { route ->
@@ -138,13 +152,14 @@ private fun FlopRoot() {
             startDestination = "dashboard",
             modifier = Modifier.padding(innerPadding),
         ) {
-            composable("dashboard") { DashboardScreen() }
+            composable("dashboard") { DashboardScreen(onOpenPane = openPane) }
             composable("wallets") { WalletsScreen() }
             composable("worker") { WorkerScreen() }
             composable("miners") { MinersScreen() }
             composable("ai") { AiChatScreen() }
             composable("agent") { AgentScreen() }
-            composable("settings") { SettingsScreen() }
+            composable("participants") { ParticipantsScreen(onOpenPane = openPane) }
+            composable("settings") { SettingsScreen(onOpenPane = openPane) }
             composable("logs") { LogsScreen() }
         }
     }

@@ -1,0 +1,504 @@
+package com.flop.airdrop.ui.screens.panes
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.flop.airdrop.FlopApp
+import com.flop.airdrop.ai.AiModelCatalog
+import com.flop.airdrop.ui.components.BannerKind
+import com.flop.airdrop.ui.components.DebouncedNumberField
+import com.flop.airdrop.ui.components.FlopSwitchRow
+import com.flop.airdrop.ui.components.MonoText
+import com.flop.airdrop.ui.components.SectionCard
+import com.flop.airdrop.ui.components.StatusBanner
+import kotlinx.coroutines.launch
+
+/**
+ * AiPane (v1.4) — migrasi penuh section "AI Provider" SettingsScreen v1.3.0:
+ * toggle aktif, radio provider (opencode/openrouter), URL (set flag
+ * aiUrlUserSet saat diedit — kunci baru v1.4), password masked, katalog model
+ * (read-only fetch + pilih), dan max tool steps.
+ */
+@Composable
+fun AiPane(onExit: () -> Unit) {
+    val engine = FlopApp.instance.engine
+    val scope = rememberCoroutineScope()
+    val state = rememberPaneState()
+    val cfg = state.cfg ?: return
+    var banner by remember { mutableStateOf<Pair<BannerKind, String>?>(null) }
+
+    // Katalog model AI (fetch dari provider aktif + filter live).
+    val catalog = engine.aiModelCatalog
+    val catalogState by catalog.state.collectAsState()
+
+    // Bila provider ganti (opencode <-> openrouter) -> fetch ulang (force).
+    LaunchedEffect(cfg.aiProvider) {
+        if (cfg.aiProvider.isNotBlank()) {
+            catalog.fetch(force = true)
+        }
+    }
+
+    PaneScaffold(
+        header = "AI Provider",
+        subtitle = "OpenCode Serve / OpenRouter — asisten yang bisa menjalankan aksi app",
+        onExit = onExit,
+    ) {
+        item {
+            StatusBanner(BannerKind.INFO, "Perubahan tersimpan otomatis ke DataStore.")
+        }
+
+        item {
+            SectionCard("Aktivasi & Provider") {
+                FlopSwitchRow(
+                    title = "Aktifkan AI Assistant",
+                    subtitle = "Chat AI di tab AI bisa menjalankan aksi nyata app.",
+                    checked = cfg.aiEnabled,
+                ) { state.edit { setAiEnabled(it) } }
+
+                listOf("opencode" to "OpenCode Serve (Recommended)").forEach { (value, label) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        RadioButton(
+                            selected = cfg.aiProvider == value,
+                            onClick = { state.edit { setAiProvider(value) } },
+                        )
+                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    RadioButton(
+                        selected = cfg.aiProvider == "openrouter",
+                        onClick = { state.edit { setAiProvider("openrouter") } },
+                    )
+                    Text("OpenRouter", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+
+        item {
+            SectionCard("Kredensial Provider") {
+                banner?.let { StatusBanner(it.first, it.second) }
+                if (cfg.aiProvider == "opencode") {
+                    OutlinedTextField(
+                        value = cfg.aiOpenCodeUrl,
+                        onValueChange = {
+                            // Flag user-set agar update otomatis tidak menimpa URL ini.
+                            state.edit {
+                                setAiOpenCodeUrl(it)
+                                setAiUrlUserSet(true)
+                            }
+                        },
+                        label = { Text("OpenCode Serve URL (mis. http://192.168.1.5:4096)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = cfg.aiOpenCodePassword,
+                        onValueChange = { state.edit { setAiOpenCodePassword(it) } },
+                        label = { Text("Password / Token (kosong bila tanpa auth)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = cfg.aiOpenRouterKey,
+                        onValueChange = { state.edit { setAiOpenRouterKey(it) } },
+                        label = { Text("OpenRouter API Key") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (cfg.aiUrlUserSet) {
+                    HintText("URL ditandai \"diedit user\" — normalisasi otomatis tidak akan menimpanya.")
+                }
+            }
+        }
+
+        item {
+            SectionCard("Pilih Model") {
+                AiModelPicker(
+                    catalogState = catalogState,
+                    currentModel = if (cfg.aiProvider == "opencode") cfg.aiOpenCodeModel else cfg.aiOpenRouterModel,
+                    sourceLabel = if (cfg.aiProvider == "opencode") "OpenCode Serve" else "OpenRouter",
+                    onSearch = { catalog.setSearch(it) },
+                    onFreeOnly = { catalog.setFreeOnly(it) },
+                    onFetch = { scope.launch { catalog.fetch(force = true) } },
+                    onSelect = { id ->
+                        state.edit {
+                            if (cfg.aiProvider == "opencode") setAiOpenCodeModel(id)
+                            else setAiOpenRouterModel(id)
+                        }
+                    },
+                    onManual = { id ->
+                        state.edit {
+                            if (cfg.aiProvider == "opencode") setAiOpenCodeModel(id)
+                            else setAiOpenRouterModel(id)
+                        }
+                    },
+                )
+            }
+        }
+
+        item {
+            SectionCard("Batasan Orkestrator") {
+                DebouncedNumberField("Maks langkah tool AI", cfg.aiMaxToolSteps.toString()) {
+                    it.toIntOrNull()?.let { v -> state.edit { setAiMaxToolSteps(v.coerceIn(1, 30)) } }
+                }
+                HintText(
+                    "AI Assistant bisa menjalankan aksi app (klaim faucet, belanja FLOP, refill) " +
+                        "langsung dari tab AI — dibatasi jumlah langkah tool di atas.",
+                )
+            }
+        }
+    }
+}
+
+/**
+ * "Pilih Model AI": tombol Fetch Models + chip "Free only" + search box +
+ * daftar model (klik pilih), plus fallback input manual via ikon Edit.
+ * (Migrasi verbatim dari SettingsScreen v1.3.0.)
+ */
+@Composable
+private fun AiModelPicker(
+    catalogState: AiModelCatalog.CatalogState,
+    currentModel: String,
+    sourceLabel: String,
+    onSearch: (String) -> Unit,
+    onFreeOnly: (Boolean) -> Unit,
+    onFetch: () -> Unit,
+    onSelect: (String) -> Unit,
+    onManual: (String) -> Unit,
+) {
+    Column {
+        // --- Baris kontrol: [Fetch Models] [Free only] + sumber/error ---
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            OutlinedButton(onClick = onFetch, enabled = !catalogState.loading) {
+                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Fetch Models")
+            }
+            FilterChip(
+                selected = catalogState.freeOnly,
+                onClick = { onFreeOnly(!catalogState.freeOnly) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Filled.FilterAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                },
+                label = { Text("Free only") },
+            )
+        }
+        when {
+            catalogState.loading -> CircularProgressIndicator(Modifier.size(18.dp))
+            catalogState.error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    catalogState.error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onFetch) { Text("Retry") }
+            }
+            else -> Text(
+                if (catalogState.source.isBlank()) {
+                    "Belum ada daftar — ketuk Fetch Models."
+                } else {
+                    "$sourceLabel • ${catalogState.filtered.size} model tampil"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // --- Search box (filter live) ---
+        OutlinedTextField(
+            value = catalogState.search,
+            onValueChange = onSearch,
+            singleLine = true,
+            placeholder = { Text("cari model…") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (catalogState.search.isNotEmpty()) {
+                    IconButton(onClick = { onSearch("") }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Hapus pencarian")
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        // --- Daftar model ---
+        ModelListBox(
+            state = catalogState,
+            currentModel = currentModel,
+            onSelect = onSelect,
+        )
+
+        // --- Fallback input manual ---
+        var manualMode by remember { mutableStateOf(false) }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (!manualMode) {
+                Text(
+                    "atau ketik manual",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clickable { manualMode = true },
+                )
+                IconButton(onClick = { manualMode = true }, modifier = Modifier.size(24.dp)) {
+                    Icon(
+                        Icons.Filled.Edit,
+                        contentDescription = "Ketik model manual",
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            } else {
+                IconButton(onClick = { manualMode = false }, modifier = Modifier.size(24.dp)) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "Tutup input manual",
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+        if (manualMode) {
+            var manualText by remember(currentModel, manualMode) { mutableStateOf(currentModel) }
+            OutlinedTextField(
+                value = manualText,
+                onValueChange = { manualText = it; onManual(it) },
+                label = { Text("Model ID (mis. qwen/qwen3-14b)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
+ * Daftar hasil katalog: LazyColumn ~240dp dengan scrollbar, klik item = pilih.
+ * (Migrasi verbatim dari SettingsScreen v1.3.0.)
+ */
+@Composable
+private fun ModelListBox(
+    state: AiModelCatalog.CatalogState,
+    currentModel: String,
+    onSelect: (String) -> Unit,
+) {
+    if (state.models.isEmpty() && state.lastFetchMs == 0L && state.error == null && !state.loading) {
+        // Belum pernah fetch: hint.
+        Text(
+            "Ketuk Fetch Models untuk memuat daftar model dari provider.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 4.dp),
+        )
+        return
+    }
+
+    val listState = rememberLazyListState()
+    // Scrollbar sederhana di kanan: tampil bila item lebih banyak daripada yang terlihat.
+    val needScrollbar by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            info.totalItemsCount > 0 && info.visibleItemsInfo.size < info.totalItemsCount
+        }
+    }
+    val thumbInfo by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val visible = info.visibleItemsInfo.size
+            val total = info.totalItemsCount
+            if (total == 0 || visible <= 0 || visible >= total) {
+                Triple(0f, 0f, false)
+            } else {
+                val viewPort = info.viewportEndOffset - info.viewportStartOffset
+                val contentHeight = info.visibleItemsInfo.sumOf { it.size }.toFloat()
+                val fullHeight = contentHeight * total / visible
+                val ratio = (viewPort.toFloat() / fullHeight).coerceIn(0.08f, 1f)
+                val denom = (total - visible).coerceAtLeast(1)
+                val progress = listState.firstVisibleItemIndex.toFloat() / denom
+                Triple(ratio, progress, true)
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxWidth()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(240.dp),
+        ) {
+            if (state.filtered.isEmpty()) {
+                item {
+                    Text(
+                        if (state.error != null) {
+                            state.error
+                        } else {
+                            "Tidak ada model yang cocok dengan pencarian/filter."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.error != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(8.dp),
+                    )
+                }
+            }
+            items(state.filtered, key = { it.id }) { m ->
+                ModelRow(m, selected = m.id == currentModel, onClick = { onSelect(m.id) })
+            }
+        }
+        if (needScrollbar && thumbInfo.third) {
+            val (ratio, progress, _) = thumbInfo
+            val trackHeightPx = with(LocalDensity.current) { 240.dp.toPx() }
+            val thumbPx = trackHeightPx * ratio
+            val maxOffsetPx = trackHeightPx - thumbPx
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = (-4).dp, y = with(LocalDensity.current) { (maxOffsetPx * progress).toDp() })
+                    .width(3.dp)
+                    .height(with(LocalDensity.current) { thumbPx.toDp() })
+                    .background(
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        RoundedCornerShape(2.dp),
+                    )
+            )
+        }
+    }
+}
+
+/** Satu baris model: RadioButton + id (bold) + name + badge FREE + konteks + harga. */
+@Composable
+private fun ModelRow(model: AiModelCatalog.CatalogModel, selected: Boolean, onClick: () -> Unit) {
+    val bgColor =
+        if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+        } else {
+            Color.Transparent
+        }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(bgColor, RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    model.id,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (model.isFree) {
+                    Text(
+                        "FREE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF2E7D32),
+                        modifier = Modifier
+                            .background(Color(0xFF2E7D32).copy(alpha = 0.12f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            if (model.name.isNotBlank() && model.name != model.id) {
+                Text(
+                    model.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val meta = buildList {
+                model.contextWindow?.let { add("konteks $it") }
+                model.promptPrice?.let { p ->
+                    if (p.isNotBlank() && !model.isFree) add("$$p/1M token")
+                }
+            }
+            if (meta.isNotEmpty()) {
+                MonoText(
+                    meta.joinToString(" • "),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}

@@ -90,7 +90,28 @@ class FlopEngine(
     // Fitur "Belanja FLOP": transfer native (transfer_keep_alive) via RPC.
     val transfer = TransferEngine(settings, store, network)
 
-    // Facade tombol manual (faucet / belanja / refill / refresh saldo).
+    // ===== v1.4.0: RECOVERY (jurnal belanja + auto-retry + verifikasi) =====
+    // spendJournal & recovery dibangun SEBELUM manualOps karena belanja
+    // manual kini berjalan melalui recovery (jurnal + retry + verifikasi).
+    val spendJournal = com.flop.airdrop.data.SpendJournal(store)
+
+    /** Wallet + mnemonic untuk sign (dari walletManager; null = tanpa mnemonic). */
+    private suspend fun walletWithSeed(walletId: Int): Pair<com.flop.airdrop.data.Wallet, String>? {
+        val w = store.loadWallets().find { it.id == walletId } ?: return null
+        val mnemonic = w.mnemonic ?: return null
+        return w to mnemonic
+    }
+
+    val recovery = RecoveryEngine(
+        journal = spendJournal,
+        transfer = transfer,
+        settings = settings,
+        scope = scope,
+        pairProvider = { walletId -> walletWithSeed(walletId) },
+    )
+
+    // Facade tombol manual (faucet / belanja / refill / refresh saldo);
+    // belanja kini via RecoveryEngine (jurnal + auto-retry + verifikasi).
     val manualOps = ManualOps(
         settings = settings,
         store = store,
@@ -98,9 +119,32 @@ class FlopEngine(
         agent = agent,
         transfer = transfer,
         scope = scope,
+        recovery = recovery,
     ).apply {
         // inject pair provider dari walletManager (hindari circular ctor)
         pairProvider = { w -> walletManager.pairOf(w) }
+    }
+
+    // ===== v1.4.0: AUTO-GATEWAY (health-check RPC/AI + default endpoint) =====
+    val autoGateway = AutoGatewayEngine(settings, network, scope)
+
+    // ===== v1.4.0: PARTICIPANT (profil aktivitas per wallet) =====
+    val participants = ParticipantEngine(
+        store = com.flop.airdrop.data.ParticipantStore(store),
+        settings = settings,
+        engine = this,
+        scope = scope,
+    )
+
+    init {
+        // Hook participant tracking ke engine lama (callback nullable —
+        // tanpa refactor kontrak lama; guard di sisi pemanggil).
+        faucet.onClaimOutcome = { walletId, address, ok, body ->
+            participants.onClaimOutcome(walletId, address, ok, body)
+        }
+        agent.onSessionBought = { walletId, address, ok ->
+            participants.onSessionBought(walletId, address, ok)
+        }
     }
 
     // Katalog model AI (fetch/search/free-filter) untuk Settings & AI screen.

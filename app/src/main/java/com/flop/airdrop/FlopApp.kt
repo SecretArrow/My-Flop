@@ -60,6 +60,31 @@ class FlopApp : Application() {
             if (cfg.autorun) {
                 autorun.start()
             }
+
+            // ===== v1.4.0 startup =====
+            // RECOVERY: muat jurnal belanja lalu ulangi entri yang gagal /
+            // belum tuntas (batas 5 — sisanya diulang loop service tiap 5 menit).
+            try {
+                engine.spendJournal.load()
+                engine.recovery.retryAllPending(5)
+            } catch (e: Exception) {
+                com.flop.airdrop.engine.LogHub.fail("startup recovery: ${e.message}")
+            }
+            // AUTO-GATEWAY: pastikan RPC/AI terisi endpoint sehat, lalu
+            // health-check berkala (60s; cek auto_gateway_enabled per iterasi).
+            try {
+                engine.autoGateway.ensureDefaults()
+                engine.autoGateway.start()
+            } catch (e: Exception) {
+                com.flop.airdrop.engine.LogHub.fail("startup auto-gateway: ${e.message}")
+            }
+            // PARTICIPANT: pelacakan aktivitas wallet (loop 90s; cek
+            // participant_tracking_enabled per iterasi).
+            try {
+                engine.participants.start()
+            } catch (e: Exception) {
+                com.flop.airdrop.engine.LogHub.fail("startup participant: ${e.message}")
+            }
         }
     }
 
