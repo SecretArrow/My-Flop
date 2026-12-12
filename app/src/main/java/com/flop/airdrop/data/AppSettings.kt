@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -68,6 +69,9 @@ class AppSettings(private val context: Context) {
         val minerNotifyOnFree = booleanPreferencesKey("miner_notify_on_free")
         val accountMode = stringPreferencesKey("account_mode")
         val activeWalletAddress = stringPreferencesKey("active_wallet_address")
+        // v1.5: wallet terpilih (mode "selected") — daftar address yang di-cek
+        // user di Dashboard; hanya wallet ini yang diproses seluruh engine.
+        val selectedWalletAddresses = stringSetPreferencesKey("selected_wallet_addresses")
         val autoMinerWatch = booleanPreferencesKey("auto_miner_watch")
         val autorun = booleanPreferencesKey("autorun")
         val autorunIntervalSec = intPreferencesKey("autorun_interval_sec")
@@ -146,7 +150,9 @@ class AppSettings(private val context: Context) {
         val backupOnOverwrite: Boolean = true,
         val agentModel: String = "qwen/qwen3-14b",
         val agentMaxFlopCap: Double = 9.9,
-        val agentMinFlop: Double = 4.5,
+        /** v1.5: default diturunkan 4.5 → 0.5 — wallet low-balance tetap bisa
+         *  belanja bila ada miner/offer yang cocok (mis. escrow 0.5 FLOP). */
+        val agentMinFlop: Double = 0.5,
         val agentSpendReserve: Double = 0.1,
         val agentRepeatSec: Int = 86400,
         val agentConcurrency: Int = 2,
@@ -160,10 +166,13 @@ class AppSettings(private val context: Context) {
         val minerAutoSpend: Boolean = true,
         val minerAutoSpendFlop: Double = 0.5,
         val minerNotifyOnFree: Boolean = true,
-        /** Mode multi-account: "automatic" (semua wallet) atau "manual" (satu wallet terpilih). */
+        /** Mode multi-account: "automatic" (semua wallet), "manual" (satu wallet
+         *  terpilih), atau "selected" (v1.5 — hanya wallet yang di-cek user). */
         val accountMode: String = "automatic",
         /** Wallet aktif untuk Manual Mode (address; kosong = belum dipilih). */
         val activeWalletAddress: String = "",
+        /** v1.5: daftar wallet terpilih untuk mode "selected" (address). */
+        val selectedWalletAddresses: Set<String> = emptySet(),
         /** FLOP_AUTO_MINER_WATCH: monitoring & spending miner otomatis saat app hidup. */
         val autoMinerWatch: Boolean = true,
         /** CONFIG #2 di Settings: AUTORUN — orkestra otomatis faucet + spend + refill
@@ -253,7 +262,7 @@ class AppSettings(private val context: Context) {
             backupOnOverwrite = p[Keys.backupOnOverwrite] ?: true,
             agentModel = p[Keys.agentModel] ?: "qwen/qwen3-14b",
             agentMaxFlopCap = p[Keys.agentMaxFlopCap] ?: 9.9,
-            agentMinFlop = p[Keys.agentMinFlop] ?: 4.5,
+            agentMinFlop = p[Keys.agentMinFlop] ?: 0.5,
             agentSpendReserve = p[Keys.agentSpendReserve] ?: 0.1,
             agentRepeatSec = p[Keys.agentRepeatSec] ?: 86400,
             agentConcurrency = p[Keys.agentConcurrency] ?: 2,
@@ -269,6 +278,7 @@ class AppSettings(private val context: Context) {
             minerNotifyOnFree = p[Keys.minerNotifyOnFree] ?: true,
             accountMode = p[Keys.accountMode] ?: "automatic",
             activeWalletAddress = p[Keys.activeWalletAddress] ?: "",
+            selectedWalletAddresses = p[Keys.selectedWalletAddresses] ?: emptySet(),
             autoMinerWatch = p[Keys.autoMinerWatch] ?: true,
             autorun = p[Keys.autorun] ?: true,
             autorunIntervalSec = p[Keys.autorunIntervalSec] ?: 60,
@@ -339,6 +349,8 @@ class AppSettings(private val context: Context) {
     suspend fun setMinerNotifyOnFree(v: Boolean) = set(Keys.minerNotifyOnFree, v)
     suspend fun setAccountMode(v: String) = set(Keys.accountMode, v)
     suspend fun setActiveWalletAddress(v: String) = set(Keys.activeWalletAddress, v)
+    /** v1.5: simpan daftar wallet terpilih (mode "selected"). */
+    suspend fun setSelectedWalletAddresses(v: Set<String>) = set(Keys.selectedWalletAddresses, v)
     suspend fun setAutoMinerWatch(v: Boolean) = set(Keys.autoMinerWatch, v)
     suspend fun setAutorun(v: Boolean) = set(Keys.autorun, v)
     suspend fun setAutorunIntervalSec(v: Int) = set(Keys.autorunIntervalSec, v)

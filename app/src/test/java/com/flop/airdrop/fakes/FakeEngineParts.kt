@@ -85,7 +85,7 @@ class FakeEngineParts(
         coEvery { storeMock.loadWallets() } answers { wallets.toMutableList() }
         coEvery { storeMock.loadClaimStates() } answers { mutableMapOf<String, WalletClaimState>() }
 
-        coEvery { faucetMock.checkAllBalances(any()) } answers {
+        coEvery { faucetMock.checkAllBalances(any(), any()) } answers {
             wallets.associate { w ->
                 w.address to BalanceEntry(
                     w.address,
@@ -94,8 +94,8 @@ class FakeEngineParts(
                 )
             }
         }
-        coEvery { faucetMock.singleClaim(any(), any()) } answers { claimOk(firstArg<Wallet>()) }
-        coEvery { faucetMock.checkAllVouchers(any()) } answers { emptyMap<String, Double>() }
+        coEvery { faucetMock.singleClaim(any(), any(), any()) } answers { claimOk(firstArg<Wallet>()) }
+        coEvery { faucetMock.checkAllVouchers(any(), any()) } answers { emptyMap<String, Double>() }
 
         coEvery { agentMock.liveBalanceFlop(any()) } answers {
             balances[firstArg<String>()] ?: 0.0

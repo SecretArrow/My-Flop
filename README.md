@@ -5,14 +5,14 @@ kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo
 dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
 **AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
 
-- **Versi:** 1.4.1 (versionCode 6) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Versi:** 1.5.0 (versionCode 7) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
 - **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
 
 ## Fitur
 
 | # | Fitur | Keterangan |
 |---|---|---|
-| 1 | **Multi-Account Mode** (config #1) | `automatic` = semua wallet diproses; `manual` = hanya wallet terpilih. Scope global: semua menu & engine patuh mode ini. |
+| 1 | **Multi-Account Mode** (config #1) | `automatic` = semua wallet; `manual` = satu wallet terpilih; `selected` (v1.5) = hanya wallet yang **di-cek user di Dashboard** (checkbox, bisa beberapa). Scope global: semua menu & engine patuh mode ini. |
 | 2 | **AUTORUN** (config #2) | Orkestrator otomatis: siklus berulang — cek saldo → klaim faucet (paralel) → belanja FLOP di miner offer (drain) → refill → cek voucher. Mulai bekerja segera setelah ada wallet (`waitingForWallet` bila belum ada). Log lengkap tiap fase di tab Logs. |
 | 3 | **Pemantauan miner & auto-spend** | Monitor offer, klaim slot gratis, belanjakan saldo FLOP otomatis (default aktif). |
 | 4 | **AI Assistant** (config #3) | Chat AI yang bisa **menjalankan aksi nyata** di app: 17 aksi (klaim faucet, beli slot miner, set autorun, ganti mode akun, lihat kesiapan airdrop, dll). Provider: **OpenCode Serve (pilihan teratas)** dan **OpenRouter**. |
@@ -31,6 +31,9 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 | 17 | **Transfer native terverifikasi** (v1.3) | `TransferEngine` — extrinsic signed V4 immortal, SCALE Compact benar; **byte-for-byte parity dengan polkadot-js** diuji lewat golden test (pallet Balances=4, `transfer_keep_alive`=3, spec 1014049). |
 | 18 | **Recovery + Auto-Gateway + Participant** (v1.4) | Jurnal belanja (`spend_journal.json`) + auto-retry pintar sesuai alasan gagal + verifikasi on-chain; Auto-Gateway health-check RPC/AI 60s (2× gagal → fallback kandidat sehat, hormati URL editan user); Participant tracking (profil/skor/tier/eligibility airdrop, tab Partisipan); service hardening: WakeLock partial, watchdog notifikasi macet >15 menit, auto-recovery loop 5 menit, `onTaskRemoved` tetap hidup. |
 | 19 | **Watchdog auto-restart** (v1.4.1) | Bila worker faucet tanpa kemajuan nyata >15 menit padahal status RUNNING: notifikasi → **restart faucet otomatis** (checkpoint per wallet aman, maks 3× beruntun) → bila tetap macet: give-up + notifikasi kritis minta cek manual. Logika murni di `WatchdogState` (8 unit test), toggle on/off di pane Recovery. |
+
+| 20 | **Stop operasi manual** (v1.5) | Tombol **Stop** muncul saat operasi manual berjalan (Klaim Faucet / Belanja / Refill / Refresh Saldo / recovery jurnal): operasi berhenti di titik aman (antar wallet / antar attempt / antar batch), hasil parsial tetap dipublikasikan, entri recovery kembali `pending` (tidak ada tx menggantung). Juga tombol Stop/Mulai **Autorun** di Dashboard. |
+| 21 | **Spend minimum 0.5 FLOP** (v1.5) | Default `agent_min_flop` diturunkan 4.5 → **0.5** — wallet low-balance tetap bisa belanja saat ada miner/offer yang cocok. Bisa diubah di Settings > Agent > Batas Belanja. Mode pesawat: pilihan metode **Root / Accessibility / Manual** kini FlowRow (tidak terpotong di layar sempit) + status service a11y reaktif. |
 
 ## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
 

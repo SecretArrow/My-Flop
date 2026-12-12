@@ -45,13 +45,13 @@ class ManualOpsTest {
         every { store.saveWallets(any(), any()) } returns Unit
 
         val faucet = mockk<FaucetEngine>()
-        coEvery { faucet.singleClaim(any(), any()) } returns claimOk
-        coEvery { faucet.checkAllBalances(any()) } answers {
+        coEvery { faucet.singleClaim(any(), any(), any()) } returns claimOk
+        coEvery { faucet.checkAllBalances(any(), any()) } answers {
             balances.entries.associate { (k, v) -> k to BalanceEntry(k, null, v) }
         }
 
         val agent = mockk<AgentEngine>()
-        coEvery { agent.refillAll(any()) } returns 1
+        coEvery { agent.refillAll(any(), any()) } returns 1
 
         val transfer = mockk<TransferEngine>()
         coEvery { transfer.liveBalanceFlop(any()) } returns 0.0

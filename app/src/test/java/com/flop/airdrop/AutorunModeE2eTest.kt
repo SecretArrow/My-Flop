@@ -83,13 +83,13 @@ class AutorunModeE2eTest {
     }
 
     private fun faucetMock(): FaucetEngine = mockk<FaucetEngine>(relaxed = true).also {
-        coEvery { it.singleClaim(any(), any()) } answers {
+        coEvery { it.singleClaim(any(), any(), any()) } answers {
             val w = firstArg<Wallet>()
             claimed.add(w.address)
             true
         }
-        coEvery { it.checkAllBalances(any()) } answers { balancesCalls++; emptyMap() }
-        coEvery { it.checkAllVouchers(any()) } answers { vouchersCalls++; emptyMap() }
+        coEvery { it.checkAllBalances(any(), any()) } answers { balancesCalls++; emptyMap() }
+        coEvery { it.checkAllVouchers(any(), any()) } answers { vouchersCalls++; emptyMap() }
     }
 
     private fun agentMock(): AgentEngine = mockk<AgentEngine>(relaxed = true).also {

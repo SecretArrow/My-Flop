@@ -220,7 +220,7 @@ fun WorkerScreen() {
                             busyBalance = true
                             scope.launch(Dispatchers.IO) {
                                 try {
-                                    val result = engine.faucet.checkAllBalances { d, t -> }
+                                    val result = engine.faucet.checkAllBalances(onProgress = { d, t -> })
                                     val total = result.values
                                         .mapNotNull { it.flop?.toDoubleOrNull() }.sum()
                                     withContext(Dispatchers.Main) {
@@ -248,7 +248,7 @@ fun WorkerScreen() {
                             busyVoucher = true
                             scope.launch(Dispatchers.IO) {
                                 try {
-                                    val v = engine.faucet.checkAllVouchers { d, t -> }
+                                    val v = engine.faucet.checkAllVouchers(onProgress = { d, t -> })
                                     val total = v.values.sum()
                                     withContext(Dispatchers.Main) {
                                         voucherBanner = BannerKind.SUCCESS to

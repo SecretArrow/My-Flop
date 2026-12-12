@@ -163,7 +163,7 @@ fun AgentScreen() {
                                 busy = true
                                 scope.launch(Dispatchers.IO) {
                                     try {
-                                        val ok = engine.agent.refillAll { d, t, addr, done -> }
+                                        val ok = engine.agent.refillAll(onEach = { d, t, addr, done -> })
                                         withContext(Dispatchers.Main) {
                                             banner = BannerKind.SUCCESS to "Refill: $ok klaim sukses"
                                         }

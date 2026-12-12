@@ -515,8 +515,18 @@ class FaucetEngine(
     /**
      * Satu klaim faucet langsung untuk satu wallet (refill / starter) —
      * port claimAgentFaucet: attempt + retry transient singkat.
+     * [shouldStop] (v1.5): poll kooperatif — return false di titik aman
+     * (sebelum attempt baru / saat menunggu retry) bila user minta stop.
      */
-    suspend fun singleClaim(w: Wallet, maxAttempts: Int = 3): Boolean {
+    suspend fun singleClaim(
+        w: Wallet,
+        maxAttempts: Int = 3,
+        shouldStop: (() -> Boolean)? = null,
+    ): Boolean {
+        if (shouldStop?.invoke() == true) {
+            LogHub.info("#${w.id} ${short(w.address)} klaim dibatalkan sebelum mulai (stop)")
+            return false
+        }
         val cfg = settings.snapshot()
         // IP-Guard untuk klaim tunggal (manual/autorun): IP dipakai wallet lain
         // → peringatan + skip (rotasi pesawat ditangani pemanggil/Autorun).
@@ -530,6 +540,10 @@ class FaucetEngine(
         var proxy = if (cfg.useProxy) proxyPool?.next() else null
         var attempt = 0
         while (attempt < maxAttempts) {
+            if (shouldStop?.invoke() == true) {
+                LogHub.info("#${w.id} ${short(w.address)} klaim dihentikan user (attempt $attempt/$maxAttempts)")
+                return false
+            }
             attempt++
             val nonce = faucetClient.canonicalNonce(System.currentTimeMillis())
             val genesis = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong())
@@ -552,12 +566,12 @@ class FaucetEngine(
                 outcome == "NET" -> {
                     proxyPool?.markBad(proxy)
                     proxy = if (cfg.useProxy) proxyPool?.next() else null
-                    delay(1000)
+                    waitInterruptible(1000, shouldStop)
                 }
                 outcome in setOf("BUSY", "COOLDOWN", "PENDING", "RETRY") -> {
                     val waitSec = result.retryAfterSec?.coerceAtMost(60L) ?: 5L
                     LogHub.busy("#${w.id} ${short(w.address)} refusal=${result.refusal} retry ${waitSec}s")
-                    delay(waitSec * 1000)
+                    waitInterruptible(waitSec * 1000, shouldStop)
                 }
                 else -> {
                     LogHub.fail("#${w.id} ${short(w.address)} $outcome ${result.refusal ?: ""}")
@@ -569,15 +583,32 @@ class FaucetEngine(
         return false
     }
 
+    /** Delay singkat yang bisa diinterupsi shouldStop (v1.5 — dipakai singleClaim). */
+    private suspend fun waitInterruptible(ms: Long, shouldStop: (() -> Boolean)?) {
+        var remaining = ms
+        while (remaining > 0 && shouldStop?.invoke() != true) {
+            val step = minOf(250L, remaining)
+            delay(step)
+            remaining -= step
+        }
+    }
+
     // ================= Cek saldo & voucher =================
 
-    suspend fun checkAllBalances(onProgress: suspend (Int, Int) -> Unit): Map<String, com.flop.airdrop.data.BalanceEntry> {
+    suspend fun checkAllBalances(
+        onProgress: suspend (Int, Int) -> Unit,
+        shouldStop: (() -> Boolean)? = null,
+    ): Map<String, com.flop.airdrop.data.BalanceEntry> {
         val cfg = settings.snapshot()
         val wallets = AccountMode.select(cfg, store)
         val out = HashMap<String, com.flop.airdrop.data.BalanceEntry>()
         val mutex = Mutex()
         var done = 0
         for (batch in wallets.chunked(cfg.balanceBatchSize)) {
+            if (shouldStop?.invoke() == true) {
+                LogHub.info("cek saldo dihentikan (stop) pada ${done}/${wallets.size}")
+                break
+            }
             coroutineScope {
                 val sem = Semaphore(cfg.balanceConcurrency.coerceAtMost(8))
                 val jobs = batch.map { w ->
@@ -615,11 +646,18 @@ class FaucetEngine(
         return out
     }
 
-    suspend fun checkAllVouchers(onProgress: suspend (Int, Int) -> Unit): Map<String, Double> {
+    suspend fun checkAllVouchers(
+        onProgress: suspend (Int, Int) -> Unit,
+        shouldStop: (() -> Boolean)? = null,
+    ): Map<String, Double> {
         val cfg = settings.snapshot()
         val wallets = AccountMode.select(cfg, store)
         val results = LinkedHashMap<String, Double>()
         for ((i, w) in wallets.withIndex()) {
+            if (shouldStop?.invoke() == true) {
+                LogHub.info("cek voucher dihentikan (stop) pada ${i}/${wallets.size}")
+                break
+            }
             val res = network.fetchVoucherSummary(w.address)
             if (res.code == 200 && res.body.isNotEmpty()) {
                 try {

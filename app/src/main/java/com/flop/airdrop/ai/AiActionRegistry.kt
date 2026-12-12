@@ -256,7 +256,7 @@ class AiActionRegistry(
         val cfg = settings.snapshot()
         val eligible = AccountMode.select(cfg, store)
         if (eligible.isEmpty()) return "ERROR: tidak ada wallet eligible untuk mode ${cfg.accountMode}"
-        val result = engine.faucet.checkAllBalances { _, _ -> }
+        val result = engine.faucet.checkAllBalances(onProgress = { _, _ -> })
         engine.refreshBalancesAfterJob()
         val total = result.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum()
         return "Saldo live di-refresh untuk ${result.size} wallet. TOTAL: %.4f FLOP.".format(total)
@@ -320,7 +320,7 @@ class AiActionRegistry(
             val done = engine.faucet.singleClaim(w)
             return if (done) "Refill ${short(address)} sukses." else "Refill ${short(address)} gagal (cek log)."
         }
-        val ok = engine.agent.refillAll { _, _, _, _ -> }
+        val ok = engine.agent.refillAll(onEach = { _, _, _, _ -> })
         val total = AccountMode.select(cfg, store).size
         return "Refill selesai: $ok/$total wallet sukses."
     }

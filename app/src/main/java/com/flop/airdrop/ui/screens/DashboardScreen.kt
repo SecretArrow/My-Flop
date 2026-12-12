@@ -139,21 +139,26 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         watch.running,
         autorun.running,
     ).count { it }
-    // Wallet aktif: mode manual -> wallet terpilih; mode automatic -> semua.
-    val activeWalletText = if (AccountMode.isManual(cfg)) {
-        wallets.firstOrNull { it.address == cfg.activeWalletAddress }
-            ?.let { "#${it.id} ${it.address.take(8)}…" } ?: "(belum)"
-    } else {
-        "Semua (${balances.walletCount})"
+    // Wallet aktif: mode manual -> wallet terpilih; selected -> jumlah ter-cek;
+    // automatic -> semua.
+    val activeWalletText = when {
+        AccountMode.isSelected(cfg) -> "Terpilih ${cfg.selectedWalletAddresses.size}"
+        AccountMode.isManual(cfg) ->
+            wallets.firstOrNull { it.address == cfg.activeWalletAddress }
+                ?.let { "#${it.id} ${it.address.take(8)}…" } ?: "(belum)"
+        else -> "Semua (${balances.walletCount})"
     }
     val faucetPct = progress
         ?.takeIf { it.total > 0 }
         ?.let { it.processed.toFloat() / it.total } ?: 0f
-    val targetDesc = if (AccountMode.isManual(cfg)) {
-        wallets.firstOrNull { it.address == cfg.activeWalletAddress }
-            ?.let { "#${it.id} ${it.address.take(8)}…" } ?: "wallet aktif belum dipilih"
-    } else {
-        "semua wallet eligible"
+    val targetDesc = when {
+        AccountMode.isSelected(cfg) ->
+            if (cfg.selectedWalletAddresses.isEmpty()) "belum ada wallet ter-cek"
+            else "${cfg.selectedWalletAddresses.size} wallet terpilih"
+        AccountMode.isManual(cfg) ->
+            wallets.firstOrNull { it.address == cfg.activeWalletAddress }
+                ?.let { "#${it.id} ${it.address.take(8)}…" } ?: "wallet aktif belum dipilih"
+        else -> "semua wallet eligible"
     }
 
     LazyColumn(
@@ -226,6 +231,19 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                         else -> "Autorun nonaktif — gunakan aksi manual di bawah."
                     },
                 )
+                if (autorun.running || cfg.autorun) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (autorun.running) {
+                            androidx.compose.material3.OutlinedButton(onClick = {
+                                app.autorun.stop()
+                            }) { Text("Stop Autorun", style = MaterialTheme.typography.labelMedium) }
+                        } else {
+                            androidx.compose.material3.OutlinedButton(onClick = {
+                                scope.launch { app.autorun.start() }
+                            }) { Text("Mulai Autorun", style = MaterialTheme.typography.labelMedium) }
+                        }
+                    }
+                }
                 if (cfg.ipGuardEnabled) {
                     StatusBanner(
                         BannerKind.INFO,
@@ -259,7 +277,7 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
             SectionCard("Aksi Cepat") {
                 MonoText(
                     "Klaim faucet, belanja/transfer FLOP, refill, dan refresh saldo — " +
-                        "target mengikuti mode akun (manual: wallet aktif).",
+                        "target mengikuti mode akun (pilih sendiri: hanya wallet ter-cek).",
                     maxLines = 2,
                 )
                 FlopListRow(
@@ -322,6 +340,12 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                         maxLines = 1,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Button(
+                        onClick = { engine.manualOps.requestStop() },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) { Text("Stop ${opLabel(manual.busyKind)}") }
                 }
                 manual.last?.let { r ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -376,35 +400,112 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
             }
         }
 
-        // ---------- Lainnya: kontrol & statistik v1.3.0 yang dipindah ----------
+        // ---------- Mode akun & pilihan wallet (v1.5) ----------
         item {
-            SectionCard("Lainnya") {
-                if (!AccountMode.isManual(cfg)) {
-                    MonoText("Mode: Automatic — semua wallet diproses.", maxLines = 2)
-                } else if (wallets.isEmpty()) {
-                    MonoText("Tidak ada wallet — buat di tab Wallets.", maxLines = 2)
-                } else {
-                    MonoText(
-                        "Mode manual — pilih wallet aktif (saat ini: " +
-                            "${cfg.activeWalletAddress.ifBlank { "(belum dipilih)" }}):",
-                        maxLines = 2,
-                    )
-                    wallets.forEach { w ->
-                        FlopListRow(
-                            leading = Icons.Filled.AccountBalanceWallet,
-                            title = "#${w.id}",
-                            subtitle = w.address,
-                            trailing = {
-                                RadioButton(
-                                    selected = w.address == cfg.activeWalletAddress,
-                                    onClick = null,
-                                )
-                            },
-                            onClick = {
-                                scope.launch { engine.settings.setActiveWalletAddress(w.address) }
-                            },
+            SectionCard("Wallet yang Diproses") {
+                MonoText(
+                    "Pilih wallet mana yang boleh diproses faucet, belanja, refill, " +
+                        "dan worker — semua fitur mengikuti mode ini.",
+                    maxLines = 2,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        AccountMode.AUTOMATIC to "Semua Wallet",
+                        AccountMode.MANUAL to "Satu Wallet",
+                        AccountMode.SELECTED to "Pilih Sendiri",
+                    ).forEach { (value, label) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = cfg.accountMode == value,
+                            onClick = { scope.launch { engine.settings.setAccountMode(value) } },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                         )
                     }
+                }
+                when (cfg.accountMode) {
+                    AccountMode.AUTOMATIC ->
+                        MonoText("Mode Automatic — semua wallet diproses.", maxLines = 2)
+                    AccountMode.MANUAL -> {
+                        if (wallets.isEmpty()) {
+                            MonoText("Tidak ada wallet — buat di tab Wallets.", maxLines = 2)
+                        } else {
+                            MonoText(
+                                "Mode Satu Wallet — wallet aktif: " +
+                                    "${cfg.activeWalletAddress.ifBlank { "(belum dipilih)" }}",
+                                maxLines = 2,
+                            )
+                            wallets.forEach { w ->
+                                FlopListRow(
+                                    leading = Icons.Filled.AccountBalanceWallet,
+                                    title = "#${w.id}",
+                                    subtitle = w.address,
+                                    trailing = {
+                                        RadioButton(
+                                            selected = w.address == cfg.activeWalletAddress,
+                                            onClick = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        scope.launch { engine.settings.setActiveWalletAddress(w.address) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    AccountMode.SELECTED -> {
+                        if (wallets.isEmpty()) {
+                            MonoText("Tidak ada wallet — buat di tab Wallets.", maxLines = 2)
+                        } else {
+                            val checkedCount = wallets.count { it.address in cfg.selectedWalletAddresses }
+                            MonoText(
+                                "Mode Pilih Sendiri — centang wallet yang ingin diproses " +
+                                    "($checkedCount/${wallets.size} terpilih):",
+                                maxLines = 2,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        engine.settings.setSelectedWalletAddresses(
+                                            wallets.map { it.address }.toSet()
+                                        )
+                                    }
+                                }) { Text("Centang semua") }
+                                TextButton(onClick = {
+                                    scope.launch { engine.settings.setSelectedWalletAddresses(emptySet()) }
+                                }) { Text("Kosongkan") }
+                            }
+                            wallets.forEach { w ->
+                                val checked = w.address in cfg.selectedWalletAddresses
+                                FlopListRow(
+                                    leading = Icons.Filled.AccountBalanceWallet,
+                                    title = "#${w.id}",
+                                    subtitle = w.address,
+                                    trailing = {
+                                        androidx.compose.material3.Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { want ->
+                                                scope.launch {
+                                                    val cur = cfg.selectedWalletAddresses
+                                                    val next = if (want) cur + w.address else cur - w.address
+                                                    engine.settings.setSelectedWalletAddresses(next)
+                                                }
+                                            },
+                                        )
+                                    },
+                                    onClick = {
+                                        scope.launch {
+                                            val cur = cfg.selectedWalletAddresses
+                                            val next = if (checked) cur - w.address else cur + w.address
+                                            engine.settings.setSelectedWalletAddresses(next)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    else -> MonoText("mode tidak dikenal: ${cfg.accountMode}", maxLines = 2)
                 }
                 FlopListRow(
                     leading = Icons.Filled.Paid,

@@ -50,6 +50,10 @@ fun AgentPane(onExit: () -> Unit) {
                 DebouncedNumberField("Spend minimum (FLOP)", cfg.agentMinFlop.toString()) {
                     it.toDoubleOrNull()?.let { v -> state.edit { setAgentMinFlop(v.coerceIn(0.0, 100.0)) } }
                 }
+                HintText(
+                    "Default 0.5 FLOP (v1.5) — wallet low-balance tetap bisa belanja saat ada " +
+                        "miner/offer cocok. Naikkan bila ingin hanya belanja di miner besar.",
+                )
                 DebouncedNumberField("Concurrency agent", cfg.agentConcurrency.toString()) {
                     it.toIntOrNull()?.let { v -> state.edit { setAgentConcurrency(v.coerceIn(1, 16)) } }
                 }

@@ -90,6 +90,8 @@ class RecoveryEngine(
         val busy: Boolean = false,
         val lastOutcome: String? = null,
         val needsAttention: Int = 0,
+        /** v1.5: stop kooperatif diminta user — di-clear saat operasi berikutnya mulai. */
+        val stopRequested: Boolean = false,
     )
 
     private val _state = MutableStateFlow(RecoveryUiState())
@@ -99,6 +101,38 @@ class RecoveryEngine(
     private val opMutex = Mutex()
 
     private val keyring = Sr25519Keyring()
+
+    // ================= Stop kooperatif (v1.5) =================
+
+    /**
+     * Minta stop operasi berjalan (tombol "Stop" di UI). Berlaku untuk:
+     * spend/retry yang sedang berjalan, poll verifikasi, dan retryAllPending.
+     * Aman dipanggil kapan pun; flag di-clear otomatis saat operasi baru mulai.
+     */
+    fun requestStop() {
+        stopFlag.set(true)
+        pushStateAsync()
+        LogHub.warn("recovery: STOP diminta user — operasi berjalan dihentikan di titik aman")
+    }
+
+    /** True bila user sudah minta stop (di-clear saat start operasi baru). */
+    fun isStopRequested(): Boolean = stopFlag.get()
+
+    private val stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Clear flag stop lalu set busy=true (dipanggil saat operasi mulai). */
+    private fun beginOp() {
+        stopFlag.set(false)
+        pushStateAsync(busy = true)
+    }
+
+    /** Batal-check di titik aman; throw StopRequestedException bila diminta. */
+    private fun checkStop() {
+        if (stopFlag.get()) throw StopRequestedException()
+    }
+
+    /** Sinyal internal: user meminta stop operasi recovery saat ini. */
+    class StopRequestedException : Exception("stop diminta pengguna")
 
     // ================= Spend utama =================
 
@@ -113,9 +147,11 @@ class RecoveryEngine(
         amountFlop: Double,
     ): RecoveryOutcome {
         val entry = journal.append(walletId, address, dest, amountFlop)
-        pushState(busy = true)
+        beginOp()
         try {
             return opMutex.withLock { spendLocked(entry, expectedAfter = null) }
+        } catch (e: StopRequestedException) {
+            return stopOutcome(entry, "Belanja dihentikan user — entri tersimpan sebagai pending")
         } finally {
             pushState(busy = false)
         }
@@ -129,6 +165,7 @@ class RecoveryEngine(
     private suspend fun spendLocked(initial: SpendEntry, expectedAfter: Double?): RecoveryOutcome {
         var entry = initial
         while (true) {
+            checkStop()
             val pair = pairProvider(entry.walletId)
             if (pair == null) {
                 entry = entry.copy(
@@ -145,6 +182,10 @@ class RecoveryEngine(
             val res = try {
                 transfer.spend(pair.first, entry.dest, entry.amountFlop) { w -> pairOf(w, pair) }
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: StopRequestedException) {
+                // sinyal stop dari lapisan transfer — propagasi sebagai stop,
+                // bukan kegagalan belanja (v1.5).
                 throw e
             } catch (e: Exception) {
                 TransferEngine.TransferResult(false, error = e.message ?: e.javaClass.simpleName)
@@ -168,7 +209,7 @@ class RecoveryEngine(
             LogHub.net("TX #${entry.id}: gagal (attempt ${entry.attempts}/$MAX_ATTEMPTS): $err")
             if (transient && entry.attempts < MAX_ATTEMPTS) {
                 LogHub.busy("TX #${entry.id}: error transient — retry dalam ${retryDelayMs}ms")
-                delay(retryDelayMs)
+                waitInterruptible(retryDelayMs)
                 continue
             }
             entry = entry.copy(
@@ -202,7 +243,19 @@ class RecoveryEngine(
     private suspend fun verifyAndFinalize(submitted: SpendEntry, expectedAfter: Double): RecoveryOutcome {
         var confirmed = false
         for (i in 1..VERIFY_MAX_TRIES) {
-            delay(VERIFY_INTERVAL_MS)
+            waitInterruptible(VERIFY_INTERVAL_MS)
+            if (stopFlag.get()) {
+                // stop saat menunggu konfirmasi — tx sudah tersubmit; tandai
+                // needs_review supaya user bisa verifikasi ulang nanti.
+                val entry = submitted.copy(
+                    status = SpendJournal.STATUS_NEEDS_REVIEW,
+                    error = "dihentikan user saat verifikasi — tx ${short(submitted.txHash)} sudah tersubmit",
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                journal.update(entry)
+                LogHub.warn("TX #${entry.id}: NEEDS_REVIEW — verifikasi dihentikan user")
+                return outcome(false, "Dihentikan saat verifikasi — tx sudah dikirim, cek ulang nanti", entry)
+            }
             val src = transfer.liveBalanceFlop(submitted.address)
             if (expectedAfter > 0.0 && src <= expectedAfter + submitted.amountFlop * 0.01) {
                 confirmed = true; break
@@ -245,31 +298,44 @@ class RecoveryEngine(
             updatedAtMs = System.currentTimeMillis(),
         )
         journal.update(reset)
-        pushState(busy = true)
+        beginOp()
         try {
             return opMutex.withLock { spendLocked(reset, expectedAfter = null) }
+        } catch (e: StopRequestedException) {
+            return stopOutcome(reset, "Retry dihentikan user — entri kembali pending")
         } finally {
             pushState(busy = false)
         }
     }
 
-    /** Retry semua entri perlu-perhatian (maks [max]); return jumlah sukses. */
+    /** Retry semua entri perlu-perhatian (maks [max]); return jumlah sukses.
+     *  Batal kooperatif saat user minta stop (entri tersisa dibiarkan). */
     suspend fun retryAllPending(max: Int = 5): Int {
         val targets = journal.loadNeedsAttention().take(max)
         if (targets.isEmpty()) return 0
         LogHub.info("recovery: retry ${targets.size} entri jurnal")
+        beginOp()
         var ok = 0
-        for (t in targets) {
-            try {
-                val r = retryEntry(t.id)
-                if (r != null && r.ok) ok++
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                LogHub.fail("recovery retry #${t.id}: ${e.message}")
+        try {
+            for (t in targets) {
+                checkStop()
+                try {
+                    val r = retryEntry(t.id)
+                    if (r != null && r.ok) ok++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: StopRequestedException) {
+                    throw e
+                } catch (e: Exception) {
+                    LogHub.fail("recovery retry #${t.id}: ${e.message}")
+                }
             }
+            pushState(lastOutcome = "retryAllPending: $ok/${targets.size} sukses")
+        } catch (e: StopRequestedException) {
+            pushState(lastOutcome = "retryAllPending dihentikan user — $ok sukses sebelum stop")
+        } finally {
+            pushState(busy = false)
         }
-        pushState(lastOutcome = "retryAllPending: $ok/${targets.size} sukses")
         return ok
     }
 
@@ -286,9 +352,40 @@ class RecoveryEngine(
 
     // ================= helpers =================
 
+    /** Delay interruptible: keluar lebih awal bila stop diminta (v1.5). */
+    private suspend fun waitInterruptible(ms: Long) {
+        var remaining = ms
+        while (remaining > 0 && !stopFlag.get()) {
+            val step = minOf(250L, remaining)
+            delay(step)
+            remaining -= step
+        }
+    }
+
+    /** Finalisasi entri saat operasi dibatalkan user: kembali pending. */
+    private suspend fun stopOutcome(entry: SpendEntry, msg: String): RecoveryOutcome {
+        val stopped = entry.copy(
+            status = SpendJournal.STATUS_PENDING,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        journal.update(stopped)
+        return outcome(false, msg, stopped)
+    }
+
     private suspend fun outcome(ok: Boolean, msg: String, entry: SpendEntry): RecoveryOutcome {
         pushState(lastOutcome = msg)
         return RecoveryOutcome(ok, msg, entry)
+    }
+
+    /** Push state tanpa suspend-context (dipakai requestStop dari UI thread). */
+    private fun pushStateAsync(busy: Boolean? = null, lastOutcome: String? = null) {
+        val cur = _state.value
+        _state.value = RecoveryUiState(
+            busy = busy ?: cur.busy,
+            lastOutcome = lastOutcome ?: cur.lastOutcome,
+            needsAttention = cur.needsAttention,
+            stopRequested = stopFlag.get(),
+        )
     }
 
     private suspend fun pushState(busy: Boolean? = null, lastOutcome: String? = null) {
@@ -297,6 +394,7 @@ class RecoveryEngine(
             busy = busy ?: cur.busy,
             lastOutcome = lastOutcome ?: cur.lastOutcome,
             needsAttention = journal.loadNeedsAttention().size,
+            stopRequested = stopFlag.get(),
         )
     }
 

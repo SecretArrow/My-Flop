@@ -68,7 +68,7 @@ class AiActionRegistryE2eTest {
         every { store.agentRunsFile } returns java.io.File("/tmp/kcheck/agent_runs_test.jsonl")
 
         faucet = mockk<FaucetEngine>(relaxed = true)
-        coEvery { faucet.singleClaim(any()) } returns true
+        coEvery { faucet.singleClaim(any(), any(), any()) } returns true
         every { faucet.status } returns MutableStateFlow(FaucetEngine.Status.IDLE)
 
         val minerWatch = mockk<MinerWatchEngine>(relaxed = true)
@@ -143,7 +143,7 @@ class AiActionRegistryE2eTest {
     fun `claim_faucet mode automatic memproses semua wallet`() = runTest {
         val out = registry.execute("claim_faucet", "{}")
         // 3 wallet eligible -> singleClaim per wallet (paralel Semaphore 4)
-        coVerify(exactly = 3) { faucet.singleClaim(any()) }
+        coVerify(exactly = 3) { faucet.singleClaim(any(), any(), any()) }
         assertTrue("ringkasan klaim; dapat: $out", out.contains("3 sukses"))
     }
 
@@ -154,16 +154,16 @@ class AiActionRegistryE2eTest {
             activeWalletAddress = addr3,
         )
         registry.execute("claim_faucet", "{}")
-        coVerify(exactly = 1) { faucet.singleClaim(any()) }
+        coVerify(exactly = 1) { faucet.singleClaim(any(), any(), any()) }
         val arg = io.mockk.slot<Wallet>()
-        coVerify(exactly = 1) { faucet.singleClaim(capture(arg)) }
+        coVerify(exactly = 1) { faucet.singleClaim(capture(arg), any(), any()) }
         assertEquals(addr3, arg.captured.address)
     }
 
     @Test
     fun `claim_faucet arg address menarget wallet spesifik`() = runTest {
         val out = registry.execute("claim_faucet", """{"wallet_address":"$addr2"}""")
-        coVerify(exactly = 1) { faucet.singleClaim(any()) }
+        coVerify(exactly = 1) { faucet.singleClaim(any(), any(), any()) }
         assertTrue(out.isNotBlank())
     }
 

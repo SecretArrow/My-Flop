@@ -289,13 +289,21 @@ class AgentEngine(
 
     /**
      * Refill semua wallet (menu 6 opsi 2): klaim faucet serial tanpa cek saldo.
+     * [shouldStop] (v1.5): batal kooperatif antar wallet saat user minta stop.
      */
-    suspend fun refillAll(onEach: suspend (Int, Int, String, Boolean) -> Unit): Int {
+    suspend fun refillAll(
+        onEach: suspend (Int, Int, String, Boolean) -> Unit,
+        shouldStop: (() -> Boolean)? = null,
+    ): Int {
         val cfg = settings.snapshot()
         val wallets = AccountMode.select(cfg, store)
         var okCount = 0
         for ((i, w) in wallets.withIndex()) {
-            val done = faucetEngine.singleClaim(w)
+            if (shouldStop?.invoke() == true) {
+                LogHub.info("refill-all dihentikan (stop) pada ${i}/${wallets.size}")
+                break
+            }
+            val done = faucetEngine.singleClaim(w, shouldStop = shouldStop)
             if (done) okCount++
             onEach(i + 1, wallets.size, w.address, done)
             kotlinx.coroutines.delay(cfg.agentFaucetMinIntervalSec * 1000L)

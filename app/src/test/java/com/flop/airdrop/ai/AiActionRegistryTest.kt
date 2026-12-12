@@ -188,18 +188,18 @@ class AiActionRegistryTest {
 
     @Test
     fun `claim_faucet satu wallet address spesifik`() = runBlocking {
-        coEvery { faucet.singleClaim(any<Wallet>()) } returns true
+        coEvery { faucet.singleClaim(any<Wallet>(), any(), any()) } returns true
         val res = registry.execute("claim_faucet", """{"wallet_address":"${wallets[0].address}"}""")
-        coVerify(exactly = 1) { faucet.singleClaim(wallets[0]) }
+        coVerify(exactly = 1) { faucet.singleClaim(wallets[0], any(), any()) }
         assertTrue(res.contains("1 sukses"))
     }
 
     @Test
     fun `claim_faucet manual mode pakai wallet aktif`() = runBlocking {
         coEvery { settings.snapshot() } returns AppSettings.Snapshot(accountMode = "manual", activeWalletAddress = wallets[1].address)
-        coEvery { faucet.singleClaim(any<Wallet>()) } returns true
+        coEvery { faucet.singleClaim(any<Wallet>(), any(), any()) } returns true
         val res = registry.execute("claim_faucet", "{}")
-        coVerify(exactly = 1) { faucet.singleClaim(wallets[1]) }
+        coVerify(exactly = 1) { faucet.singleClaim(wallets[1], any(), any()) }
         assertTrue(res.contains("1 sukses"))
     }
 

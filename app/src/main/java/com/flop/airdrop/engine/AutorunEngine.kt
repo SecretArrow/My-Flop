@@ -288,7 +288,7 @@ class AutorunEngine(
 
     private suspend fun phaseBalances() {
         try {
-            val balances = faucetEngine.checkAllBalances { _, _ -> }
+            val balances = faucetEngine.checkAllBalances(onProgress = { _, _ -> })
             val total = balances.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum()
             LogHub.summary("AUTORUN saldo: ${balances.size} wallet, total %.4f FLOP".format(total))
         } catch (e: CancellationException) {
@@ -527,7 +527,7 @@ class AutorunEngine(
                 )
                 return
             }
-            val vouchers = faucetEngine.checkAllVouchers { _, _ -> }
+            val vouchers = faucetEngine.checkAllVouchers(onProgress = { _, _ -> })
             LogHub.summary("AUTORUN voucher: ${vouchers.size} wallet, total %.4f FLOP".format(vouchers.values.sum()))
         } catch (e: CancellationException) {
             throw e

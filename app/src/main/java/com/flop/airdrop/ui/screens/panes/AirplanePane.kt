@@ -9,11 +9,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
@@ -35,6 +34,7 @@ import androidx.compose.material3.FilterChip
  * (adb_root / accessibility / manual), kalibrasi tile, batas rotasi per jam,
  * status service a11y (baca runCatching), dan tombol tes rotasi.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AirplanePane(onExit: () -> Unit) {
     val context = LocalContext.current
@@ -65,14 +65,14 @@ fun AirplanePane(onExit: () -> Unit) {
 
                 if (cfg.airplaneEnabled) {
                     Text("Metode toggle Mode Pesawat:", style = MaterialTheme.typography.labelMedium)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    // FlowRow: chip wrap ke baris baru di layar sempit (v1.5)
+                    androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         listOf(
                             "manual" to "Manual",
                             "accessibility" to "Accessibility",
-                            "adb_root" to "ADB Root",
+                            "adb_root" to "Root (ADB)",
                         ).forEach { (value, label) ->
                             androidx.compose.material3.FilterChip(
                                 selected = cfg.airplaneMethod == value,
@@ -81,6 +81,11 @@ fun AirplanePane(onExit: () -> Unit) {
                             )
                         }
                     }
+                    HintText(
+                        "Root: otomatis penuh (butuh akses root). Accessibility: app men-tap " +
+                            "ikon pesawat di quick settings. Manual: Anda toggle sendiri, app " +
+                            "mendeteksi koneksi & lanjut otomatis.",
+                    )
                     when (cfg.airplaneMethod) {
                         "manual" -> MonoText(
                             "Manual: saat rotasi dibutuhkan, app menampilkan notifikasi + banner — " +
@@ -93,8 +98,10 @@ fun AirplanePane(onExit: () -> Unit) {
                                 "Aktifkan service \"FLOP Airplane Toggle\" di Settings Android > Accessibility dulu.",
                                 maxLines = 5,
                             )
-                            // Status a11y — dibaca runCatching (Settings.Secure bisa gagal di beberapa ROM).
-                            val a11yOn = remember { runCatching { AirplaneAccessibilityService.isEnabled(context) }.getOrDefault(false) }
+                            // Status a11y reaktif — dibaca ulang tiap metode/aktifitas berubah.
+                            val a11yOn = androidx.compose.runtime.remember(cfg.airplaneMethod, rotatorState.rotating) {
+                                runCatching { AirplaneAccessibilityService.isEnabled(context) }.getOrDefault(false)
+                            }
                             Text(
                                 if (a11yOn) "Service accessibility: AKTIF ✓"
                                 else "Service accessibility: BELUM AKTIF — tap untuk membuka pengaturan",
@@ -107,7 +114,7 @@ fun AirplanePane(onExit: () -> Unit) {
                             )
                         }
                         "adb_root" -> MonoText(
-                            "ADB Root: butuh ponsel root — app menjalankan settings put global " +
+                            "Root (ADB): butuh ponsel root — app menjalankan settings put global " +
                                 "airplane_mode_on via su. Untuk non-root, pilih Manual/Accessibility.",
                             maxLines = 4,
                         )

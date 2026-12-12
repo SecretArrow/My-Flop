@@ -59,6 +59,24 @@ class ManualOps(
 
     private val mutex = Mutex()
 
+    /** v1.5: stop kooperatif — flag diperiksa semua operasi manual di titik aman. */
+    private val stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Minta stop operasi manual yang sedang berjalan (faucet/refill semua
+     * wallet, cek saldo, belanja/recovery). Operasi berhenti di titik aman
+     * berikutnya (antar wallet / antar attempt); hasil parsial tetap
+     * dipublikasikan. Flag otomatis di-clear saat operasi baru mulai.
+     */
+    fun requestStop() {
+        stopFlag.set(true)
+        recovery?.requestStop()
+        LogHub.warn("manual: STOP diminta user — operasi berjalan dihentikan di titik aman")
+    }
+
+    /** True bila stop sedang diminta (untuk UI: tombol Stop tampil saat busy). */
+    fun isStopRequested(): Boolean = stopFlag.get()
+
     /** Dipakai untuk sign transfer (di-inject FlopEngine; hindari circular ctor). */
     var pairProvider: (Wallet) -> KeyPairFlop = {
         throw IllegalStateException("pairProvider belum di-inject")
@@ -66,11 +84,15 @@ class ManualOps(
 
     private suspend fun <T> runOp(kind: String, address: String?, block: suspend () -> T): T {
         mutex.withLock {
+            // clear stop sisa operasi sebelumnya, lalu jalankan
+            stopFlag.set(false)
             _state.value = _state.value.copy(busyKind = kind, busyAddress = address)
             try {
                 return block()
             } finally {
                 _state.value = _state.value.copy(busyKind = null, busyAddress = null)
+                // stop selesai diproses — clear flag supaya toggle Stop tidak "menempel".
+                stopFlag.set(false)
             }
         }
     }
@@ -110,13 +132,19 @@ class ManualOps(
             eligible
         }
         var ok = 0
+        var stopped = false
         for (w in targets) {
-            if (faucet.singleClaim(w)) ok++
+            if (stopFlag.get()) { stopped = true; break }
+            if (faucet.singleClaim(w, shouldStop = { stopFlag.get() })) ok++
         }
         store.saveWallets(all)
         publish(OpResult(
             "faucet", ok > 0,
-            if (ok == targets.size) "Faucet OK: $ok/${targets.size} wallet" else "Faucet selesai: $ok/${targets.size} sukses",
+            when {
+                stopped -> "Faucet dihentikan: $ok/${targets.size} wallet diproses"
+                ok == targets.size -> "Faucet OK: $ok/${targets.size} wallet"
+                else -> "Faucet selesai: $ok/${targets.size} sukses"
+            },
             detail = targets.joinToString("\n") { "#${it.id}: ${it.faucetStatus ?: "-"}" },
             txHash = targets.firstOrNull { it.faucetTxHash != null }?.faucetTxHash,
         ))
@@ -188,24 +216,36 @@ class ManualOps(
             if (w == null) {
                 return@runOp publish(OpResult("refill", false, "wallet tidak ditemukan"))
             }
-            val done = faucet.singleClaim(w)
+            val done = faucet.singleClaim(w, shouldStop = { stopFlag.get() })
             publish(OpResult(
                 "refill", done,
                 if (done) "Refill wallet #${w.id} OK" else "Refill wallet #${w.id} gagal (lihat Logs)",
                 txHash = w.faucetTxHash,
             ))
         } else {
-            val okCount = agent.refillAll { _, _, _, _ -> }
+            val okCount = agent.refillAll({ _, _, _, _ -> }, shouldStop = { stopFlag.get() })
             val total = AccountMode.select(cfg, store).size
-            publish(OpResult("refill", okCount > 0, "Refill selesai: $okCount/$total wallet sukses"))
+            val stopped = stopFlag.get()
+            publish(OpResult(
+                "refill", okCount > 0,
+                when {
+                    stopped -> "Refill dihentikan: $okCount/$total wallet diproses"
+                    else -> "Refill selesai: $okCount/$total wallet sukses"
+                },
+            ))
         }
     }
 
     // ============ BALANCES (tombol "Refresh Saldo") ============
 
     suspend fun refreshBalances(): OpResult = runOp("balances", null) {
-        val result = faucet.checkAllBalances { _, _ -> }
+        val result = faucet.checkAllBalances({ _, _ -> }, shouldStop = { stopFlag.get() })
         val total = result.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum()
-        publish(OpResult("balances", true, "Saldo di-refresh: %.4f FLOP total".format(total)))
+        val stopped = stopFlag.get()
+        publish(OpResult(
+            "balances", true,
+            if (stopped) "Cek saldo dihentikan: %.4f FLOP (parsial)".format(total)
+            else "Saldo di-refresh: %.4f FLOP total".format(total),
+        ))
     }
 }
