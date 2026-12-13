@@ -5,7 +5,7 @@ kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo
 dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
 **AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
 
-- **Versi:** 1.5.2 (versionCode 9) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Versi:** 1.5.3 (versionCode 10) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
 - **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
 
 ## Fitur
@@ -40,6 +40,8 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 
 | 24 | **Layout tombol dirapikan + checkbox tugas** (v1.5.2) | Tab Worker: semua tombol (Start/Pause/Resume/Stop/Reset/Battery) kini ber-ikon dalam FlowRow yang wrap rapi — memperbaiki tombol yang melar/terpotong. Section baru "Tugas yang Dikerjakan": centang Request faucet, Belanjakan FLOP, Refill, Recovery, Cek voucher, Cek saldo — yang tidak dicentang dilewati siklus autorun/worker. |
 | 25 | **Notifikasi realtime** (v1.5.2) | LogHub kini memancarkan event realtime (SharedFlow); service menampilkan notifikasi live untuk klaim OK / belanja sukses / klaim gagal / worker error / auto-restart — proses background terlihat berjalan terus walau layar mati (anti-spam 5 detik per kategori). Loop pemulihan otomatis ikut menghormati centang tugas Recovery. |
+
+| 26 | **Filter log per tugas** (v1.5.3) | Tab Logs: baris filter baru — REQ FAUCET, BELANJA FLOP, RECOVERY, REFILL, SETUP (+ LAINNYA) — tiap chip menampilkan jumlah barisnya; bisa digabung dengan filter tag yang lama. Kategori dipetakan dari pola pesan log (LogHub.categoryOf), murni & teruji unit. |
 
 ## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
 

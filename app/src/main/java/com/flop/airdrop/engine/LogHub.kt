@@ -22,6 +22,13 @@ object LogHub {
 
     enum class Tag { OK, FAIL, SIGN, NET, BUSY, RETRY, COOLDOWN, INFO, SUMMARY, PENDING, WARN, TX }
 
+    /**
+     * v1.5.3: kategori TUGAS untuk baris filter kedua di tab Logs. Satu
+     * baris log dipetakan ke kategori tugasnya (lihat [categoryOf]);
+     * OTHER = baris di luar tugas (worker core, AI, airplane, dll).
+     */
+    enum class LogCategory { FAUCET, BELANJA, RECOVERY, REFILL, SETUP, OTHER }
+
     data class LogEntry(
         val time: Long,
         val tag: Tag,
@@ -29,6 +36,55 @@ object LogHub {
     ) {
         val timeText: String = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(time))
         val line: String get() = "[$timeText] [${tag.name}] $message"
+
+        /** Kategori tugas baris ini (v1.5.3 — filter kategori di Logs). */
+        val category: LogCategory get() = categoryOf(message)
+    }
+
+    /**
+     * Kategorisasi murni dari pola pesan — tidak menyentuh engine, mudah
+     * diuji unit. Urutan pengecekan PENTING: REFILL sebelum FAUCET (pesan
+     * refill juga menyebut "klaim"), TX/RECOVERY sebelum BELANJA (verifikasi
+     * tx belanja adalah jalur pemulihan).
+     */
+    fun categoryOf(message: String): LogCategory {
+        val m = message
+        return when {
+            // --- SETUP: bootstrap app, pembuatan wallet/DID, reset state, start/stop worker
+            m.contains("wallet siap") || m.contains("DID #") ||
+                m.contains("run_state di-reset") ||
+                m.startsWith("AUTORUN start") || m.startsWith("AUTORUN stop") ||
+                m.startsWith("AUTORUN nonaktif") || m.startsWith("AUTORUN menunggu wallet") ||
+                m.startsWith("worker START") || m.contains("proxy dimuat") ||
+                m.contains("cek ulang tiap 30s") -> LogCategory.SETUP
+
+            // --- REFILL: klaim ulang saat saldo rendah (fase refill / starter / manual)
+            m.startsWith("AUTORUN refill") || m.contains("fase refill") ||
+                m.startsWith("refill-all") || m.startsWith("starter #") ||
+                m.contains("refill ok tx=") -> LogCategory.REFILL
+
+            // --- RECOVERY: verifikasi & pemulihan belanja gagal + jurnal + loop recovery
+            m.startsWith("TX #") || m.contains("recovery") || m.contains("RECOVERY") ||
+                m.contains("fase voucher error") -> LogCategory.RECOVERY
+
+            // --- BELANJA: sesi spend ke miner, drain, offer, hasil belanja manual
+            m.startsWith("sesi #") || m.startsWith("sesi ") ||
+                m.startsWith("AUTORUN spend") || m.contains("fase spend") ||
+                m.startsWith("auto-spend") || m.startsWith("drain") ||
+                m.contains("offer") || m.contains("miner ") ||
+                m.startsWith("session-offers") ||
+                (m.contains("belanja") && !m.contains("perlu perhatian")) -> LogCategory.BELANJA
+
+            // --- FAUCET: klaim harian per wallet, fase faucet, cek saldo/voucher, siklus
+            m.startsWith("AUTORUN faucet") || m.contains("fase faucet") ||
+                m.startsWith("AUTORUN saldo") || m.startsWith("AUTORUN voucher") ||
+                m.startsWith("AUTORUN siklus") ||
+                m.contains("klaim") || m.startsWith("#") ||
+                m.startsWith("cek saldo") || m.startsWith("cek voucher") ||
+                m.startsWith("saldo:") || m.startsWith("voucher:") -> LogCategory.FAUCET
+
+            else -> LogCategory.OTHER
+        }
     }
 
     private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
