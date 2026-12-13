@@ -5,7 +5,7 @@ kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo
 dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
 **AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
 
-- **Versi:** 1.8.1 (versionCode 15) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Versi:** 1.8.2 (versionCode 16) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
 - **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
 
 ## Fitur
@@ -49,6 +49,8 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 | 30 | **Kompatibilitas SDK flop-labs** (v1.8.0) | Profil chain app kini **MIRROR paket resmi `@flop-labs/sdk`** (npm): `FlopChainProfiles.kt` memuat profil jaringan devnet/testnet/mainnet/local (RPC, gateway, broker, faucet, genesisPolicy, expectedGenesisHash), SS58=42, decimals=18, symbol FLOP, SLIP44=354 — pin versi `0.17.1`. EndpointPane: **preset chips jaringan resmi** (satu klik isi RPC+faucet). **CI sentinel `SDK-Compat Sentinel`**: cek npm tiap Senin 07:00 UTC — bila ada SDK baru, **issue otomatis** dibuat agar profil chain diperbarui (workflow `sdk-compat.yml`); test `ChainProfilesTest` (9 asersi) mengunci mirror. |
 | 31 | **Tampilan: tema & kepadatan UI** (v1.8.0) | Settings > **Tampilan**: tema **Gelap / Terang / Ikut Sistem** (live, tanpa restart — FlopTheme membaca DataStore reactive) + kepadatan info **Minimalis / Standart / Detail**. Minimalis menyembunyikan subjudul, hint, statistik sekunder (Dashboard, Wallets, Worker, Logs); Detail menampilkan nilai mentah (alamat penuh, hash penuh, presisi penuh); Standart = tampilan lama persis. |
 | 32 | **Guard anti double-spend di Recovery** (v1.8.1) | Audit fitur recovery menemukan risiko nyata: entri `needs_review`/`submitted` (tx-nya **sudah terkirim**) ikut di-re-spend oleh `retryEntry`/`retryAllPending` — padahal tx app memakai **era immortal** (0x00, tidak pernah kedaluwarsa di chain) sehingga tx lama bisa mendarat kapan saja → jumlah sama dibayar **2×**. Fix: entri yang punya `txHash` **hanya diverifikasi ulang on-chain, tidak pernah di-re-spend**; status dibaca ulang di dalam mutex (guard race antar operasi); re-spend hanya untuk entri pending/failed yang belum pernah submit. Melindungi semua jalur otomatis (startup, fase recovery AUTORUN, service tiap 5 menit, tombol pane). 5 test regresi baru (`RecoveryDoubleSpendGuardTest`). |
+
+| 33 | **Paritas klasifikasi faucet 503 + CI lint** (v1.8.2) | Hasil audit 10 domain (10 subagent) terhadap kode referensi testnet: 503 dengan body `{"reason":"faucet_busy","retryAfterSeconds":N}` (tanpa field `refusal`/code, sering tanpa header Retry-After) kini dibaca benar → klasifikasi **BUSY** (delay 5s, honor `retryAfterSeconds` body; header Retry-After diutamakan) — dulu salah kelas **PENDING** (delay 60s, counter salah). Paritas `main.js` (reason body + header OR body.retryAfterSeconds). 5 test baru `FaucetBusyBodyTest` — total **296/296** hijau. CI: `lintDebug` kini dijalankan bersama test+build dalam **satu invokasi Gradle** (hemat cold start); e2e.yml 3 invokasi → 1; autofix: label `ci-failed` dibuat otomatis bila belum ada + **guard anti-duplikat issue** per commit; sdk-compat: tambah `contents: read` (tanpa ini checkout repo private gagal). |
 
 ## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
 
@@ -185,6 +187,7 @@ pilih model. Mendukung function-calling penuh (tool-loop hingga `aiMaxToolSteps`
 |---|---|
 | `CryptoParityTest` (17) | Parity keyring sr25519 + mnemonic dengan `@polkadot/keyring` |
 | `ProxyAndFaucetTest` (23) | Faucet client, sign payload, proxy pool, RPC decode |
+| `FaucetBusyBodyTest` (5, v1.8.2) | Regresi klasifikasi 503: body `reason:faucet_busy` → BUSY + `retryAfterSeconds` body (header diutamakan); `grant_pending` tetap PENDING |
 | `FaucetFlowE2eTest` | E2E sign→claim→classify via MockWebServer |
 | `AutorunEngineTest` (7) | Loop AUTORUN: wallet kosong, siklus penuh, mode manual, stop/start |
 | `AutorunModeE2eTest` | Siklus automatic vs manual dengan virtual time |

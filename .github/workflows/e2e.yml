@@ -43,21 +43,21 @@ jobs:
       - name: Point sdk.dir ke Android SDK CI
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-      # Filter per fitur — gagal cepat, log jelas per grup
-      - name: E2E — Faucet & Crypto parity
+      # v1.8.2: 3 invokasi Gradle digabung jadi 1 (hemat 2 cold start);
+      # filter diperluas: + AutorunStateDriven, AccountModeSelected,
+      # WorkerPlanner, FaucetBusyBodyTest (regresi v1.8.2).
+      - name: E2E — semua grup fitur (1 invokasi Gradle)
         run: gradle testDebugUnitTest --console=plain --stacktrace
           --tests "com.flop.airdrop.CryptoParityTest"
           --tests "com.flop.airdrop.ProxyAndFaucetTest"
           --tests "com.flop.airdrop.FaucetFlowE2eTest"
-
-      - name: E2E — Autorun & AccountMode
-        run: gradle testDebugUnitTest --console=plain --stacktrace
+          --tests "com.flop.airdrop.FaucetBusyBodyTest"
           --tests "com.flop.airdrop.AutorunEngineTest"
           --tests "com.flop.airdrop.AutorunModeE2eTest"
+          --tests "com.flop.airdrop.AutorunStateDrivenTest"
           --tests "com.flop.airdrop.AccountModeE2eTest"
-
-      - name: E2E — AI (OpenCode Serve, OpenRouter, Orchestrator, Registry)
-        run: gradle testDebugUnitTest --console=plain --stacktrace
+          --tests "com.flop.airdrop.AccountModeSelectedTest"
+          --tests "com.flop.airdrop.WorkerPlannerTest"
           --tests "com.flop.airdrop.ai.*"
 
       - name: Upload laporan E2E saat gagal

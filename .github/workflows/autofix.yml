@@ -55,7 +55,6 @@ jobs:
           set -euo pipefail
           {
             echo "summary<<SUMMARY_EOF"
-            find app/build/reports/tests -name "*.html" -exec grep -l "failed" {} \; >/dev/null 2>&1 || true
             find app/build/test-results/testDebugUnitTest -name "*.xml" 2>/dev/null | while read -r f; do
               fails=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
               name=$(grep -o 'name="[^"]*"' "$f" | head -1)
@@ -72,9 +71,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # v1.8.2: pastikan label ci-failed ada (gh tidak membuat label otomatis)
+          gh api "repos/$GITHUB_REPOSITORY/labels/ci-failed" >/dev/null 2>&1 \
+            || gh api -X POST "repos/$GITHUB_REPOSITORY/labels" \
+                 -f name=ci-failed -f color=D73A4A \
+                 -f description="CI gagal — perlu perbaikan" >/dev/null
+          # v1.8.2: anti-duplikat — skip bila issue commit ini masih terbuka
+          TITLE="🔴 CI gagal di commit ${{ github.sha }}"
+          if gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+               --json title --jq '.[].title' | grep -qxF "$TITLE"; then
+            echo "Issue untuk commit ini sudah terbuka — skip."
+            exit 0
+          fi
           gh issue create \
             --repo "$GITHUB_REPOSITORY" \
-            --title "🔴 CI gagal di commit ${{ github.sha }}" \
+            --title "$TITLE" \
             --label ci-failed \
             --body "Unit test gagal di push ke main.
           **Commit:** ${{ github.sha }}

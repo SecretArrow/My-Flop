@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  contents: read   # v1.8.2: wajib — tanpa ini checkout repo private gagal
   issues: write
 
 concurrency:

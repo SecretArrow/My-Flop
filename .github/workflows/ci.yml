@@ -43,11 +43,10 @@ jobs:
       - name: Point sdk.dir ke Android SDK CI
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-      - name: Unit Test (40+ test)
-        run: gradle testDebugUnitTest --console=plain --stacktrace
-
-      - name: Build Debug APK
-        run: gradle assembleDebug --console=plain
+      # v1.8.2: lint + test + build dalam SATU invokasi Gradle — hemat
+      # cold start (daemon off). lintDebug memakai AGP lint default.
+      - name: Lint + Unit Test (296) + Build Debug — 1 invokasi
+        run: gradle lintDebug testDebugUnitTest assembleDebug --console=plain --stacktrace
 
       - name: Upload APK artifact
         if: success()

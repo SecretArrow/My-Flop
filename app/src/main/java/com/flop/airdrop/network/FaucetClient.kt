@@ -81,12 +81,20 @@ class FaucetClient(
         val tx = obj["txHash"]?.toString()?.trim('"')
             ?: obj["tx"]?.toString()?.trim('"')
             ?: obj["hash"]?.toString()?.trim('"')
-        val refusal = obj["refusal"]?.toString()?.trim('"')
-            ?: obj["code"]?.toString()?.trim('"')
         val reason = obj["reason"]?.toString()?.trim('"')
             ?: obj["message"]?.toString()?.trim('"')
             ?: obj["error"]?.toString()?.trim('"')
+        // v1.8.2: server testnet mengirim 503 dengan body {"reason":"faucet_busy"}
+        // TANPA field refusal/code — baca reason sebagai refusal supaya tidak
+        // salah klasifikasi PENDING (delay 60s) padahal seharusnya BUSY (5s).
+        // Paritas referensi main.js:5920-5922 (reason body + retryAfterSeconds).
+        val refusal = obj["refusal"]?.toString()?.trim('"')
+            ?: obj["code"]?.toString()?.trim('"')
+            ?: if (reason == "faucet_busy") "faucet_busy" else null
+        // v1.8.2: retryAfterSeconds di body dibaca sebagai fallback header
+        // (referensi main.js:5922: header OR body.retryAfterSeconds).
         val retryAfter = res.retryAfter?.toLongOrNull()
+            ?: obj["retryAfterSeconds"]?.toString()?.trim('"')?.toLongOrNull()
 
         return when {
             res.code == 200 && tx != null -> ClaimResult(200, ok = true, txHash = tx, body = res.body)
