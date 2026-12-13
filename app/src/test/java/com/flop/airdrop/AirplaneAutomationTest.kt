@@ -183,9 +183,16 @@ class AirplaneAutomationTest {
         )
         coEvery { settings.snapshot() } returns cfg
         var ipNow = ipBefore
+        // Rotasi nyata selalu menghasilkan IP BARU tiap siklus: mock ini
+        // mengganti IP bergantian (A→B→A→B…) setiap onIpRotated dipanggil,
+        // supaya rotasi ke-2 tidak "IP tidak berubah" (spesifikasi IP-Guard).
+        var flip = false
         coEvery { ipGuard.currentIp(any()) } answers { ipNow }
-        // onIpRotated dipanggil rotator setelah OFF — IP berubah.
-        coEvery { ipGuard.onIpRotated() } answers { ipNow = ipAfter; Unit }
+        coEvery { ipGuard.onIpRotated() } answers {
+            flip = !flip
+            ipNow = if (flip) (ipAfter ?: "9.9.9.9") else (ipBefore ?: "1.2.3.4")
+            Unit
+        }
         val context = mockk<android.content.Context>(relaxed = true)
         return AirplaneModeRotator(
             appContext = context,
