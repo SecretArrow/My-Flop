@@ -162,14 +162,14 @@ class ProxyEngineRoutingTest {
         runBlocking {
             val net = mockk<FlopNetwork>(relaxed = true)
             val rpcArgs = java.util.concurrent.ConcurrentHashMap<String, ProxySpec?>()
-            coEvery { net.rpc(any(), any(), any<ProxySpec?>()) } answers {
+            coEvery { net.rpc(any(), any(), any()) } answers {
                 rpcArgs[firstArg()] = arg(2)
                 FlopNetwork.RpcResult(result = "\"0x12\"")
             }
-            coEvery { net.freeBalance(any(), any<ProxySpec?>()) } answers {
+            coEvery { net.freeBalance(any(), any()) } answers {
                 FlopNetwork.RpcResult(result = "\"0x1234\"")
             }
-            coEvery { net.httpJson(any(), any(), any(), any(), any<ProxySpec?>(), any()) } answers {
+            coEvery { net.httpJson(any(), any(), any(), any(), any(), any()) } answers {
                 seenProxy["C-http"] = arg(4)
                 HttpResult(200, "{}")
             }
@@ -204,8 +204,8 @@ class ProxyEngineRoutingTest {
                 val (coord, settingsCoord) = coordinatorOf(dir, "wallet_index")
                 // TransferEngine mock yang merekam proxy param terakhir.
                 val transfer = mockk<TransferEngine>()
-                coEvery { transfer.spend(any(), any(), any(), any(), any<ProxySpec?>()) } answers {
-                    seenProxy["D"] = arg<ProxySpec?>(4)
+                coEvery { transfer.spend(any(), any(), any(), any<ProxySpec?>(), any()) } answers {
+                    seenProxy["D"] = arg(3)
                     TransferEngine.TransferResult(ok = true, txHash = "0xrc", spentFlop = 1.0, balanceBefore = 2.0, balanceAfter = 1.0)
                 }
                 val journal = com.flop.airdrop.data.SpendJournal(
@@ -233,7 +233,7 @@ class ProxyEngineRoutingTest {
         runBlocking {
             val settings = mockk<AppSettings>()
             coEvery { settings.snapshot() } returns AppSettings.Snapshot(
-                useProxy = true, maxRetryAttempts = 1, requestTimeoutSec = 5)
+                useProxy = true, maxRetryAttempts = 1, requestTimeoutSec = 5.0)
             val store = mockk<JsonStore>(relaxed = true)
             // pool legacy: engine hanya reloadProxies() saat dipanggil
             every { store.loadProxyLines() } returns emptyList()

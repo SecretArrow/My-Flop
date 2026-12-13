@@ -137,7 +137,7 @@ class ManualOpsStopTest {
         val journal = com.flop.airdrop.data.SpendJournal(mockk(relaxed = true))
         val transfer = mockk<TransferEngine>()
         var stopAsked = false
-        coEvery { transfer.spend(any(), any(), any(), any()) } coAnswers {
+        coEvery { transfer.spend(any(), any(), any(), any(), any()) } coAnswers {
             // tahan sampai stop diminta lewat shouldStop recovery
             while (!stopAsked) delay(5)
             throw RecoveryEngine.StopRequestedException()
@@ -169,7 +169,7 @@ class ManualOpsStopTest {
             .forEach { journal.update(it) }
         val transfer = mockk<TransferEngine>()
         val stopFlag = AtomicBoolean(false)
-        coEvery { transfer.spend(any(), any(), any(), any()) } coAnswers {
+        coEvery { transfer.spend(any(), any(), any(), any(), any()) } coAnswers {
             if (stopFlag.get()) throw RecoveryEngine.StopRequestedException()
             TransferEngine.TransferResult(false, error = "timeout") // transient → retry loop
         }

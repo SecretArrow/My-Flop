@@ -56,7 +56,7 @@ class ManualOpsTest {
         val transfer = mockk<TransferEngine>()
         coEvery { transfer.liveBalanceFlop(any()) } returns 0.0
         if (spendResult != null) {
-            coEvery { transfer.spend(any(), any(), any(), any()) } returns spendResult
+            coEvery { transfer.spend(any(), any(), any(), any(), any()) } returns spendResult
         }
         return ManualOps(settings, store, faucet, agent, transfer, mockk(relaxed = true))
     }

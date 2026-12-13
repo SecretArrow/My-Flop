@@ -40,7 +40,7 @@ class RecoveryDoubleSpendGuardTest {
     /** Transfer mock: catat jumlah pemanggilan spend() (hitung tx terkirim). */
     private fun transferMock(spendCount: java.util.concurrent.atomic.AtomicInteger) =
         mockk<TransferEngine>().also {
-            coEvery { it.spend(any(), any(), any(), any()) } coAnswers {
+            coEvery { it.spend(any(), any(), any(), any(), any()) } coAnswers {
                 spendCount.incrementAndGet()
                 TransferEngine.TransferResult(
                     ok = true,
