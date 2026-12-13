@@ -17,6 +17,7 @@ import com.flop.airdrop.network.ProxyActivity
 import com.flop.airdrop.network.ProxyCoordinator
 import com.flop.airdrop.network.ProxyRouter
 import com.flop.airdrop.network.ProxySpec
+import com.flop.airdrop.network.RpcResult
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -164,10 +165,10 @@ class ProxyEngineRoutingTest {
             val rpcArgs = java.util.concurrent.ConcurrentHashMap<String, ProxySpec?>()
             coEvery { net.rpc(any(), any(), any()) } answers {
                 rpcArgs[firstArg()] = arg(2)
-                FlopNetwork.RpcResult(result = "\"0x12\"")
+                RpcResult(result = "\"0x12\"")
             }
             coEvery { net.freeBalance(any(), any()) } answers {
-                FlopNetwork.RpcResult(result = "\"0x1234\"")
+                RpcResult(result = "\"0x1234\"")
             }
             coEvery { net.httpJson(any(), any(), any(), any(), any(), any()) } answers {
                 seenProxy["C-http"] = arg(4)
@@ -185,7 +186,7 @@ class ProxyEngineRoutingTest {
             // spend: planSpend (freeBalance) + runtime + genesis + nonce + submit — semua harus terima proxy
             val res = transfer.spend(wallet1, wallet1.address, 0.0, px) { mockk(relaxed = true) }
             // engine mock relaxed: hasil mungkin ok/gagal — inti: rpc dipanggil dgn proxy
-            assertTrue("rpc runtime menerima proxy spend", "state_getRuntimeVersion" in rpcArgs)
+            assertTrue("rpc runtime menerima proxy spend", rpcArgs.containsKey("state_getRuntimeVersion"))
             assertEquals("proxy spend diteruskan ke rpc", px, rpcArgs["state_getRuntimeVersion"])
             assertEquals(px, rpcArgs["state_getBlockHash"])
             assertEquals(px, rpcArgs["system_accountNextIndex"])
@@ -204,7 +205,7 @@ class ProxyEngineRoutingTest {
                 val (coord, settingsCoord) = coordinatorOf(dir, "wallet_index")
                 // TransferEngine mock yang merekam proxy param terakhir.
                 val transfer = mockk<TransferEngine>()
-                coEvery { transfer.spend(any(), any(), any(), any<ProxySpec?>(), any()) } answers {
+                coEvery { transfer.spend(any(), any(), any(), any(), any()) } answers {
                     seenProxy["D"] = arg(3)
                     TransferEngine.TransferResult(ok = true, txHash = "0xrc", spentFlop = 1.0, balanceBefore = 2.0, balanceAfter = 1.0)
                 }
