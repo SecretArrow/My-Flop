@@ -27,13 +27,16 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +52,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.flop.airdrop.FlopApp
+import com.flop.airdrop.data.AccountMode
+import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.data.FileGateway
 import com.flop.airdrop.data.Wallet
 import com.flop.airdrop.data.WalletIo
@@ -69,6 +74,11 @@ import kotlinx.coroutines.withContext
  * export/import ke penyimpanan lokal (Downloads/FLOP-Airdrop) + kartu status
  * izin penyimpanan. Semua feedback inline via StatusBanner (tanpa
  * snackbar/toast/dialog); semua file IO di Dispatchers.IO.
+ *
+ * v1.5.4: pusat pemilihan wallet yang diproses (mode akun + centang /
+ * radio) kini DI SINI — sebelumnya di Dashboard. Config reactive via
+ * snapshotFlow (centang langsung terlihat), tombol aksi FlowRow agar
+ * tidak terpotong di layar sempit.
  */
 @Composable
 fun WalletsScreen() {
@@ -82,6 +92,17 @@ fun WalletsScreen() {
     var importText by remember { mutableStateOf("") }
     var showImport by remember { mutableStateOf(false) }
     var fullAccess by remember { mutableStateOf(FileGateway.isFullStorageAccess(context)) }
+
+    // v1.5.4: config REACTIVE — snapshotFlow dari DataStore, bukan
+    // runBlocking{snapshot()} sekali di composition (penyebab utama fitur
+    // pilih wallet "tidak berfungsi": klik checkbox menulis ke DataStore
+    // tapi UI tak pernah recompose, jadi centang tak muncul & tombol
+    // terlihat mati). Sekarang setiap set*() langsung tercermin di UI.
+    var cfg by remember { mutableStateOf(AppSettings.Snapshot()) }
+    LaunchedEffect(Unit) {
+        engine.settings.snapshotFlow.collect { cfg = it }
+    }
+    val selected: Set<String> = cfg.selectedWalletAddresses
 
     // Refresh status izin setiap kali screen jadi aktif lagi (kembali dari
     // Settings "All files access" tidak memicu recompose apa pun).
@@ -326,21 +347,76 @@ fun WalletsScreen() {
         // -------------------------------------------------------------
 
         // -------------------------------------------------------------
-        // Bar aksi cepat wallet (v1.5.1) — ikon: pilih semua / kosongkan /
-        // balik pilihan untuk mode "Pilih Sendiri", + generate & DID.
+        // Mode akun & pilihan wallet (v1.5.4 — dipindah dari Dashboard ke
+        // sini sesuai permintaan user: fitur menandai wallet milik tab
+        // Wallets). Config kini reactive (snapshotFlow), jadi centang /
+        // radio / chips langsung tercermin tanpa reload.
+        // -------------------------------------------------------------
+        item {
+            SectionCard("Wallet yang Diproses") {
+                MonoText(
+                    "Pilih wallet mana yang boleh diproses faucet, belanja, refill, " +
+                        "dan worker — semua fitur mengikuti mode ini.",
+                    maxLines = 2,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        AccountMode.AUTOMATIC to "Semua Wallet",
+                        AccountMode.MANUAL to "Satu Wallet",
+                        AccountMode.SELECTED to "Pilih Sendiri",
+                    ).forEach { (value, label) ->
+                        FilterChip(
+                            selected = cfg.accountMode == value,
+                            onClick = { scope.launch { engine.settings.setAccountMode(value) } },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                        )
+                    }
+                }
+                when (cfg.accountMode) {
+                    AccountMode.AUTOMATIC ->
+                        MonoText("Mode Automatic — semua wallet diproses.", maxLines = 2)
+                    AccountMode.MANUAL -> {
+                        if (wallets.isEmpty()) {
+                            MonoText("Belum ada wallet — generate di bawah dulu.", maxLines = 2)
+                        } else {
+                            MonoText(
+                                "Mode Satu Wallet — ketuk wallet untuk menjadikannya aktif " +
+                                    "(${if (cfg.activeWalletAddress.isBlank()) "belum dipilih" else cfg.activeWalletAddress.take(16) + "…"}):",
+                                maxLines = 2,
+                            )
+                        }
+                    }
+                    AccountMode.SELECTED -> {
+                        if (wallets.isEmpty()) {
+                            MonoText("Belum ada wallet — generate di bawah dulu.", maxLines = 2)
+                        } else {
+                            MonoText(
+                                "Mode Pilih Sendiri — centang wallet yang ingin diproses " +
+                                    "(${selected.size}/${wallets.size} terpilih):",
+                                maxLines = 2,
+                            )
+                        }
+                    }
+                    else -> MonoText("mode tidak dikenal: ${cfg.accountMode}", maxLines = 2)
+                }
+            }
+        }
+
+        // -------------------------------------------------------------
+        // Bar aksi cepat wallet — ikon: pilih semua / kosongkan / balik
+        // pilihan (aktif saat mode "Pilih Sendiri") + generate & DID.
+        // v1.5.4: FlowRow (bukan Row) agar tombol tidak terpotong di layar
+        // sempit — perbaikan layout "Kosongkan" yang clamp di kanan.
         // -------------------------------------------------------------
         item {
             SectionCard("Aksi Wallet") {
-                val cfgNow = app.engine.settings.let { s ->
-                    // baca ringan via snapshotFlow terakhir — cukup mode + set terpilih
-                    runCatching { kotlinx.coroutines.runBlocking { s.snapshot() } }.getOrNull()
-                }
-                val selected: Set<String> = cfgNow?.selectedWalletAddresses ?: emptySet()
-                val inSelectedMode = cfgNow?.accountMode == com.flop.airdrop.data.AccountMode.SELECTED
-
-                Row(
+                val inSelectedMode = cfg.accountMode == AccountMode.SELECTED
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     IconActionButton(
                         icon = Icons.Filled.SelectAll,
@@ -349,7 +425,7 @@ fun WalletsScreen() {
                         enabled = !busy && wallets.isNotEmpty() && inSelectedMode,
                     ) {
                         scope.launch {
-                            engine.settings.setAccountMode(com.flop.airdrop.data.AccountMode.SELECTED)
+                            engine.settings.setAccountMode(AccountMode.SELECTED)
                             engine.settings.setSelectedWalletAddresses(wallets.map { it.address }.toSet())
                         }
                     }
@@ -373,28 +449,30 @@ fun WalletsScreen() {
                         }
                     }
                 }
-                if (!inSelectedMode) {
+                if (!inSelectedMode && cfg.accountMode != AccountMode.MANUAL) {
                     MonoText(
-                        "Tombol pilihan aktif setelah mode \"Pilih Sendiri\" dipilih di Dashboard " +
-                            "(mode saat ini: ${cfgNow?.accountMode ?: "?"}).",
+                        "Tombol pilihan aktif setelah mode \"Pilih Sendiri\" dipilih di atas.",
                         maxLines = 2,
                     )
-                } else {
+                } else if (inSelectedMode) {
                     MonoText("${selected.size}/${wallets.size} wallet terpilih untuk diproses", maxLines = 1)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Button(onClick = {
                         busy = true
                         scope.launch(Dispatchers.IO) {
                             try {
-                                val cfg = engine.settings.snapshot()
+                                val cfgSnap = engine.settings.snapshot()
                                 engine.walletManager.ensureWallets(
-                                    targetCount = cfg.walletCount,
-                                    oneSeedPerWallet = cfg.oneSeedPerWallet,
-                                    masterMnemonic = cfg.masterMnemonic.ifBlank { null },
-                                    didAutogen = cfg.didAutogen,
-                                    didStorePrivateKey = cfg.didStorePrivateKey,
-                                    backup = cfg.backupOnOverwrite,
+                                    targetCount = cfgSnap.walletCount,
+                                    oneSeedPerWallet = cfgSnap.oneSeedPerWallet,
+                                    masterMnemonic = cfgSnap.masterMnemonic.ifBlank { null },
+                                    didAutogen = cfgSnap.didAutogen,
+                                    didStorePrivateKey = cfgSnap.didStorePrivateKey,
+                                    backup = cfgSnap.backupOnOverwrite,
                                 )
                                 withContext(Dispatchers.Main) {
                                     banner = BannerKind.SUCCESS to "Wallet siap (${engine.store.loadWallets().size} total)"
@@ -442,16 +520,16 @@ fun WalletsScreen() {
         }
 
         // -------------------------------------------------------------
-        // Daftar wallet — FlopListRow + FlopBadge status faucet v1.3.0
-        // v1.5.1: baris bisa diketuk untuk toggle pilihan (mode Pilih Sendiri)
-        // + checkbox di trailing.
+        // Daftar wallet — FlopListRow + FlopBadge status faucet v1.3.0.
+        // v1.5.4: radio (mode Satu) / checkbox (mode Pilih Sendiri) kini
+        // REACTIVE — state dari cfg snapshotFlow, klik baris/checkbox
+        // menulis ke DataStore dan UI langsung memperbarui centang.
         // -------------------------------------------------------------
-        val cfgNow = runCatching { kotlinx.coroutines.runBlocking { app.engine.settings.snapshot() } }.getOrNull()
-        val selectedSet: Set<String> = cfgNow?.selectedWalletAddresses ?: emptySet()
-        val selectMode = cfgNow?.accountMode == com.flop.airdrop.data.AccountMode.SELECTED
+        val selectMode = cfg.accountMode == AccountMode.SELECTED
+        val manualMode = cfg.accountMode == AccountMode.MANUAL
         items(wallets, key = { it.id }) { w ->
             val okStatus = w.faucetStatus == "success"
-            val checked = w.address in selectedSet
+            val checked = w.address in selected
             FlopListRow(
                 leading = Icons.Filled.AccountBalanceWallet,
                 title = "#${w.id} ${w.address}",
@@ -463,10 +541,17 @@ fun WalletsScreen() {
                                 checked = checked,
                                 onCheckedChange = { want ->
                                     scope.launch {
-                                        val cur = app.engine.settings.snapshot().selectedWalletAddresses
-                                        val next = if (want) cur + w.address else cur - w.address
-                                        app.engine.settings.setSelectedWalletAddresses(next)
+                                        val next = if (want) selected + w.address else selected - w.address
+                                        engine.settings.setSelectedWalletAddresses(next)
                                     }
+                                },
+                            )
+                        }
+                        if (manualMode) {
+                            RadioButton(
+                                selected = w.address == cfg.activeWalletAddress,
+                                onClick = {
+                                    scope.launch { engine.settings.setActiveWalletAddress(w.address) }
                                 },
                             )
                         }
@@ -476,11 +561,12 @@ fun WalletsScreen() {
                 onClick = if (selectMode) {
                     {
                         scope.launch {
-                            val cur = app.engine.settings.snapshot().selectedWalletAddresses
-                            val next = if (checked) cur - w.address else cur + w.address
-                            app.engine.settings.setSelectedWalletAddresses(next)
+                            val next = if (checked) selected - w.address else selected + w.address
+                            engine.settings.setSelectedWalletAddresses(next)
                         }
                     }
+                } else if (manualMode) {
+                    { scope.launch { engine.settings.setActiveWalletAddress(w.address) } }
                 } else null,
             )
         }
