@@ -45,7 +45,7 @@ class ManualOpsTest {
         every { store.saveWallets(any(), any()) } returns Unit
 
         val faucet = mockk<FaucetEngine>()
-        coEvery { faucet.singleClaim(any(), any(), any()) } returns claimOk
+        coEvery { faucet.singleClaim(any(), any(), any(), any()) } returns claimOk
         coEvery { faucet.checkAllBalances(any(), any()) } answers {
             balances.entries.associate { (k, v) -> k to BalanceEntry(k, null, v) }
         }

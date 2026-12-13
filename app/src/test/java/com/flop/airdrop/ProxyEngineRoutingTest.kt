@@ -67,6 +67,11 @@ class ProxyEngineRoutingTest {
         val settings = settingsWith(mode, *lines)
         val store = mockk<JsonStore>().also {
             every { it.dir } returns dir
+            every { it.proxyFileFor(any()) } answers {
+                java.io.File(dir, when (arg<String>(0).lowercase()) {
+                    "faucet" -> "proxy.txt"; else -> "proxy_${arg<String>(0).lowercase()}.txt"
+                })
+            }
             every { it.loadProxyLinesFor(any()) } answers {
                 val f = java.io.File(dir, when (arg<String>(0).lowercase()) {
                     "faucet" -> "proxy.txt"; else -> "proxy_${arg<String>(0).lowercase()}.txt"
@@ -168,7 +173,8 @@ class ProxyEngineRoutingTest {
                 RpcResult(result = "\"0x12\"", error = null)
             }
             coEvery { net.freeBalance(any(), any()) } answers {
-                RpcResult(result = "\"0x1234\"", error = null)
+                // saldo besar (wei 0x1234 = 4660) — cek reserve planSpend lolos
+                RpcResult(result = "\"0x12345678901234\"", error = null)
             }
             coEvery { net.httpJson(any(), any(), any(), any(), any(), any()) } answers {
                 seenProxy["C-http"] = arg(4)
@@ -183,8 +189,8 @@ class ProxyEngineRoutingTest {
             val transfer = TransferEngine(settings, store, net, lease)
 
             val px = ProxySpec("r", "http", "spend-proxy-9", 8080, null, null)
-            // spend: planSpend (freeBalance) + runtime + genesis + nonce + submit — semua harus terima proxy
-            val res = transfer.spend(wallet1, wallet1.address, 0.0, px) { mockk(relaxed = true) }
+            // dest BEDA dari sumber (planSpend menolak dest==sumber) + saldo besar:
+            val res = transfer.spend(wallet1, wallet2.address, 0.5, px) { mockk(relaxed = true) }
             // engine mock relaxed: hasil mungkin ok/gagal — inti: rpc dipanggil dgn proxy
             assertTrue("rpc runtime menerima proxy spend", rpcArgs.containsKey("state_getRuntimeVersion"))
             assertEquals("proxy spend diteruskan ke rpc", px, rpcArgs["state_getRuntimeVersion"])
@@ -209,8 +215,9 @@ class ProxyEngineRoutingTest {
                     seenProxy["D"] = arg(3)
                     TransferEngine.TransferResult(ok = true, txHash = "0xrc", spentFlop = 1.0, balanceBefore = 2.0, balanceAfter = 1.0)
                 }
-                val journal = com.flop.airdrop.data.SpendJournal(
-                    mockk { every { dir } returns dir })
+                val jstore = mockk<JsonStore>()
+                every { jstore.dir } returns dir
+                val journal = com.flop.airdrop.data.SpendJournal(jstore)
                 val pairProvider: suspend (Int) -> Pair<Wallet, String>? = { id ->
                     when (id) { 1 -> wallet1 to "mnemonic-x"; else -> null }
                 }

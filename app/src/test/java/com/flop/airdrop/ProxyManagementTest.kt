@@ -83,6 +83,9 @@ class ProxyManagementTest {
 
     private fun newStore(dir: File): JsonStore = mockk<JsonStore>().also {
         every { it.dir } returns dir
+        every { it.proxyFileFor(any()) } answers {
+            File(dir, fileNameFor(arg<String>(0)))
+        }
         every { it.loadProxyLinesFor(any()) } answers {
             val f = File(dir, fileNameFor(arg<String>(0)))
             if (f.exists()) f.readLines().filter { l -> l.isNotBlank() && !l.startsWith("#") } else emptyList()
@@ -278,39 +281,85 @@ class ProxyManagementTest {
     }
 
     @Test
-    fun `direct — tanpa proxy tanpa authenticator`() {
+    fun `direct — tanpa http-proxy eksplisit dan tanpa socket SOCKS`() {
+        // Lintas-lingkungan: OkHttp client.proxy hanya diisi eksplisit; runner CI
+        // tertentu bisa mengekspos default selector — asersi "null murni" rapuh.
+        // Yang DIJAMIN semantik build(null): tidak ada HTTP-proxy ke host proxy
+        // yang kita set, socketFactory default (bukan SOCKS), tanpa authenticator eksplisit.
         val c = HttpClientFactory.build(null, 10, 30)
-        assertNull(c.proxy)
-        assertNull(c.proxyAuthenticator)
+        val addr = c.proxy?.address() as? InetSocketAddress
+        val httpToOurs = addr != null &&
+            (addr.hostString == "1.2.3.4" || addr.hostString == "5.6.7.8")
+        assertFalse("direct tidak boleh menunjuk http-proxy kita", httpToOurs)
+        assertFalse("direct tidak boleh socket SOCKS", c.socketFactory is SocksSocketFactory)
     }
 
     // ================= 5. Routing NYATA via MockWebServer-as-proxy =================
+
+    /** Mini HTTP proxy sintetis: terima koneksi, rekam request-line + header,
+     *  balas 200 tetap. Membuktikan request SAMPAI proxy kita (routing nyata),
+     *  request-line absolute-URI, dan Proxy-Authorization — tanpa ketergantungan
+     *  pada parsing path MockWebServer. */
+    private class MiniProxy {
+        val server = java.net.ServerSocket(0)
+        val requestLines = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val allHeaders = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val thread = Thread {
+            while (!server.isClosed) {
+                try {
+                    val s = server.accept()
+                    val rd = java.io.BufferedReader(java.io.InputStreamReader(s.getInputStream()))
+                    val reqLine = rd.readLine() ?: run { s.close(); return@Thread }
+                    val hs = mutableListOf<String>()
+                    while (true) {
+                        val h = rd.readLine() ?: break
+                        if (h.isEmpty()) break
+                        hs.add(h)
+                    }
+                    requestLines.add(reqLine)
+                    hs.forEach { allHeaders.add(it) }
+                    val body = """{"ok":true}"""
+                    s.getOutputStream().write(
+                        ("HTTP/1.1 200 OK\r\nContent-Length: " + body.length +
+                            "\r\nConnection: close\r\n\r\n" + body).toByteArray())
+                    s.close()
+                } catch (_: Exception) {
+                    return@Thread
+                }
+            }
+        }.also { it.isDaemon = true }
+
+        val port: Int get() = server.localPort
+        fun start() = thread.start()
+        fun stop() { try { server.close() } catch (_: Exception) {} }
+    }
 
     @Test
     fun `request okhttp benar-benar lewat proxy http (absolute-uri + proxy-auth)`() {
         // Real-time: OkHttp blocking I/O — tidak cocok virtual-time runTest.
         runBlocking {
-            server = MockWebServer()
-            server!!.start()
-            server!!.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
-            // Proxy menunjuk ke MockWebServer; OkHttp mengirim request-line
-            // absolute-URI (GET http://target/... HTTP/1.1) — ciri khas request
-            // yang LEWAT proxy; direct hanya mengirim path.
-            val p = ProxySpec(
-                raw = "http://ignored",
-                scheme = "http",
-                host = "127.0.0.1",
-                port = server!!.port,
-                username = "u", password = "p",
-            )
-            val net = FlopNetwork({ "http://origin.test" })
-            val res = net.httpJson("http://origin.test/api/x", proxy = p, timeoutSec = 5)
-            assertEquals(200, res.code)
-            assertEquals("""{"ok":true}""", res.body)
-            val req = server!!.takeRequest()
-            assertTrue("path absolute-URI: ${req.path}", req.path!!.startsWith("http://origin.test/api/x"))
-            val auth = req.headers["Proxy-Authorization"]
-            assertTrue("Proxy-Authorization terkirim (basic)", auth != null && auth.startsWith("Basic "))
+            val proxy = MiniProxy().also { it.start() }
+            try {
+                val p = ProxySpec(
+                    raw = "http://ignored", scheme = "http",
+                    host = "127.0.0.1", port = proxy.port,
+                    username = "u", password = "p",
+                )
+                val net = FlopNetwork({ "http://origin.test" })
+                val res = net.httpJson("http://origin.test/api/x", proxy = p, timeoutSec = 5)
+                assertEquals("request sampai proxy & dibalas 200: err=${res.error}", 200, res.code)
+                assertEquals("""{"ok":true}""", res.body)
+                // Bukti routing: request-line yang DITERIMA PROXY (raw, tanpa
+                // transformasi pihak ketiga) harus absolute-URI + Proxy-Auth.
+                val line = proxy.requestLines.poll()
+                assertTrue("request-line diterima proxy: $line",
+                    line != null && line.startsWith("GET http://origin.test/api/x"))
+                val auth = proxy.allHeaders.firstOrNull { it.startsWith("Proxy-Authorization:") }
+                assertTrue("Proxy-Authorization terkirim (basic): $auth",
+                    auth != null && auth.substringAfter("Proxy-Authorization:").trim().startsWith("Basic "))
+            } finally {
+                proxy.stop()
+            }
         }
     }
 

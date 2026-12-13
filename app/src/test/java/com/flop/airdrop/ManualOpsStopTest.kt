@@ -54,7 +54,7 @@ class ManualOpsStopTest {
         every { store.saveWallets(any(), any()) } returns Unit
 
         val faucet = mockk<FaucetEngine>()
-        coEvery { faucet.singleClaim(any(), any(), any()) } coAnswers {
+        coEvery { faucet.singleClaim(any(), any(), any(), any()) } coAnswers {
             delay(claimDelayMs) // beri waktu requestStop dipanggil
             true
         }
