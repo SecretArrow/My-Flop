@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Overlay v29+: enforceNavigationBarContrast hanya ada di API 29+.
+     Atribut di-merge otomatis oleh framework ke Theme.Flop (values/ dan
+     values-night/) — perangkat API 26-28 mengabaikannya sama sekali. -->
+<resources>
+    <style name="Theme.Flop">
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+</resources>
