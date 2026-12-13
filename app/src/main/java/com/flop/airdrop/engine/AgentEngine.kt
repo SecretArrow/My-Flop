@@ -36,6 +36,8 @@ class AgentEngine(
     private val walletManager: WalletManager,
     private val network: FlopNetwork,
     private val faucetEngine: FaucetEngine,
+    /** v1.9: lease koordinasi network (null = test lama tanpa lease). */
+    private val lease: NetworkLease? = null,
 ) {
     /**
      * Hook sesi compute (v1.4 participant tracking): dipanggil saat sesi
@@ -83,51 +85,55 @@ class AgentEngine(
 
     // ================= Offers =================
 
-    suspend fun fetchOffers(proxy: ProxySpec? = null): List<Offer> {
-        val res = network.fetchSessionOffers(proxy)
-        if (res.code != 200) {
-            LogHub.net("session-offers http ${res.code}")
-            return emptyList()
+    suspend fun fetchOffers(proxy: ProxySpec? = null): List<Offer> =
+        lease.withNetworkOrDirect("offers") {
+            val res = network.fetchSessionOffers(proxy)
+            if (res.code != 200) {
+                LogHub.net("session-offers http ${res.code}")
+                return@withNetworkOrDirect emptyList()
+            }
+            parseOffers(res.body)
         }
-        return try {
-            // Format live flopmesh: {"data":[{"offer":{...}}]} — objek nyata
-            // nested di bawah key "offer"; elemen langsung juga didukung.
-            val root = json.parseToJsonElement(res.body).jsonObject
-            val arr = (root["data"] as? kotlinx.serialization.json.JsonArray)
-                ?: (root as? kotlinx.serialization.json.JsonArray)
-                ?: kotlinx.serialization.json.JsonArray(emptyList())
-            arr.mapNotNull { el ->
-                val o = (el as? JsonObject)?.get("offer") as? JsonObject
-                    ?: el as? JsonObject ?: return@mapNotNull null
-                val minEscrowRaw = o["minEscrow"]?.jsonPrimitive?.content
-                    ?: o["minEscrowFlop"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                // minEscrow live berupa wei-string ("580000000000000000")
-                // → konversi ke FLOP (18 decimals) bila nilainya sangat besar.
-                val minEscrow = minEscrowRaw.toDoubleOrNull()
-                    ?: minEscrowRaw.toBigDecimalOrNull()?.let {
-                        // nilai > 1e12 dianggap wei (18 desimal) → FLOP
-                        if (it > java.math.BigDecimal(1e12)) {
-                            it.divide(java.math.BigDecimal.TEN.pow(18)).toDouble()
-                        } else it.toDouble()
-                    } ?: return@mapNotNull null
-                Offer(
-                    id = o["id"]?.jsonPrimitive?.content ?: UUID.randomUUID().toString(),
-                    miner = o["miner"]?.jsonPrimitive?.content
-                        ?: o["minerAddress"]?.jsonPrimitive?.content ?: "?",
-                    minEscrow = minEscrow,
-                    maxDurationSec = o["maxDuration"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toInt()
-                        ?: o["maxDurationSec"]?.jsonPrimitive?.content?.toIntOrNull() ?: 900,
-                    routable = o["routable"]?.toString()?.toBoolean() ?: true,
-                    capacityFits = o["capacityHint"]?.toString()?.let { it.toIntOrNull()?.let { n -> n > 0 } }
-                        ?: o["capacityFits"]?.toString()?.toBoolean() ?: true,
-                    expiresAt = o["expiresAt"]?.jsonPrimitive?.content ?: o["expiry"]?.jsonPrimitive?.content,
-                    raw = o,
-                )
-            }.filter { it.routable && it.capacityFits }
-        } catch (e: Exception) {
-            LogHub.net("parse offers: ${e.message}")
-            emptyList()
-        }
+
+    /** Parse body offers (murni, tanpa network) — dipisah agar testabel. */
+    private fun parseOffers(body: String): List<Offer> = try {
+        // Format live flopmesh: {"data":[{"offer":{...}}]} — objek nyata
+        // nested di bawah key "offer"; elemen langsung juga didukung.
+        val root = json.parseToJsonElement(body).jsonObject
+        val arr = (root["data"] as? kotlinx.serialization.json.JsonArray)
+            ?: (root as? kotlinx.serialization.json.JsonArray)
+            ?: kotlinx.serialization.json.JsonArray(emptyList())
+        arr.mapNotNull { el ->
+            val o = (el as? JsonObject)?.get("offer") as? JsonObject
+                ?: el as? JsonObject ?: return@mapNotNull null
+            val minEscrowRaw = o["minEscrow"]?.jsonPrimitive?.content
+                ?: o["minEscrowFlop"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            // minEscrow live berupa wei-string ("580000000000000000")
+            // → konversi ke FLOP (18 decimals) bila nilainya sangat besar.
+            val minEscrow = minEscrowRaw.toDoubleOrNull()
+                ?: minEscrowRaw.toBigDecimalOrNull()?.let {
+                    // nilai > 1e12 dianggap wei (18 desimal) → FLOP
+                    if (it > java.math.BigDecimal(1e12)) {
+                        it.divide(java.math.BigDecimal.TEN.pow(18)).toDouble()
+                    } else it.toDouble()
+                } ?: return@mapNotNull null
+            Offer(
+                id = o["id"]?.jsonPrimitive?.content ?: UUID.randomUUID().toString(),
+                miner = o["miner"]?.jsonPrimitive?.content
+                    ?: o["minerAddress"]?.jsonPrimitive?.content ?: "?",
+                minEscrow = minEscrow,
+                maxDurationSec = o["maxDuration"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toInt()
+                    ?: o["maxDurationSec"]?.jsonPrimitive?.content?.toIntOrNull() ?: 900,
+                routable = o["routable"]?.toString()?.toBoolean() ?: true,
+                capacityFits = o["capacityHint"]?.toString()?.let { it.toIntOrNull()?.let { n -> n > 0 } }
+                    ?: o["capacityFits"]?.toString()?.toBoolean() ?: true,
+                expiresAt = o["expiresAt"]?.jsonPrimitive?.content ?: o["expiry"]?.jsonPrimitive?.content,
+                raw = o,
+            )
+        }.filter { it.routable && it.capacityFits }
+    } catch (e: Exception) {
+        LogHub.net("parse offers: ${e.message}")
+        emptyList()
     }
 
     fun offerUsable(o: Offer, cfg: AppSettings.Snapshot): Boolean {
@@ -166,14 +172,14 @@ class AgentEngine(
         return items
     }
 
-    suspend fun liveBalanceFlop(address: String): Double {
-        val res = network.freeBalance(address)
-        if (res.result != null) {
-            val raw = network.decodeFreeBalance(res.result) ?: return 0.0
-            return network.formatUnits(raw).toDoubleOrNull() ?: 0.0
+    suspend fun liveBalanceFlop(address: String): Double =
+        lease.withNetworkOrDirect("balance:$address") {
+            val res = network.freeBalance(address)
+            if (res.result != null) {
+                val raw = network.decodeFreeBalance(res.result) ?: return@withNetworkOrDirect 0.0
+                network.formatUnits(raw).toDoubleOrNull() ?: 0.0
+            } else 0.0
         }
-        return 0.0
-    }
 
     /** Dynamic spend: min(cap, saldo - reserve) dan >= max(minFlop, minEscrow). */
     fun computeSpend(balanceFlop: Double, minEscrow: Double?, cfg: AppSettings.Snapshot): Double? {
@@ -200,14 +206,15 @@ class AgentEngine(
         // Verifikasi voucher sebelum
         val before = voucherFlop(w.address)
 
-        // 1) open compute channel — pada testnet publik gateway enroll 404;
-        //    jalankan inference request via flopmesh compute API bila tersedia.
-        val inferRes = network.httpJson(
-            "${FlopNetwork.FLOPMESH_URL}/api/session",
-            "POST",
-            """{"address":"${w.address}","offerId":"${offer.id}","maxFlop":${item.spendFlop},"model":"${cfg.agentModel}","prompt":"$prompt"}""",
-            headers = mapOf("Content-Type" to "application/json"),
-        )
+        // v1.9: inference POST dalam lease atom — jangan diputus rotasi pesawat.
+        val inferRes = lease.withNetworkOrDirect("session:$runId") {
+            network.httpJson(
+                "${FlopNetwork.FLOPMESH_URL}/api/session",
+                "POST",
+                """{"address":"${w.address}","offerId":"${offer.id}","maxFlop":${item.spendFlop},"model":"${cfg.agentModel}","prompt":"$prompt"}""",
+                headers = mapOf("Content-Type" to "application/json"),
+            )
+        }
 
         if (inferRes.code == 404 || inferRes.code == 501) {
             val msg = "gateway sesi testnet tidak tersedia (http ${inferRes.code}) — sesi dicatat pending"
@@ -239,16 +246,17 @@ class AgentEngine(
         return SessionResult(ok, if (ok) "verified" else "unverified", delta, null)
     }
 
-    suspend fun voucherFlop(address: String): Double? {
-        val res = network.fetchVoucherSummary(address)
-        if (res.code != 200) return null
-        return try {
-            val obj = json.parseToJsonElement(res.body).jsonObject
-            val summary = obj["summary"] as? JsonObject
-            summary?.get("agentVouchers")?.jsonPrimitive?.content?.toDoubleOrNull()
-                ?: summary?.get("freeFlop")?.jsonPrimitive?.content?.toDoubleOrNull()
-        } catch (e: Exception) { null }
-    }
+    suspend fun voucherFlop(address: String): Double? =
+        lease.withNetworkOrDirect("voucher:$address") {
+            val res = network.fetchVoucherSummary(address)
+            if (res.code != 200) return@withNetworkOrDirect null
+            try {
+                val obj = json.parseToJsonElement(res.body).jsonObject
+                val summary = obj["summary"] as? JsonObject
+                summary?.get("agentVouchers")?.jsonPrimitive?.content?.toDoubleOrNull()
+                    ?: summary?.get("freeFlop")?.jsonPrimitive?.content?.toDoubleOrNull()
+            } catch (e: Exception) { null }
+        }
 
     // ================= Starter spend =================
 

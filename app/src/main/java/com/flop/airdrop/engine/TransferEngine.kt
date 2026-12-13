@@ -29,6 +29,8 @@ class TransferEngine(
     private val settings: AppSettings,
     private val store: JsonStore,
     private val network: FlopNetwork,
+    /** v1.9: lease koordinasi network (null = test lama tanpa lease). */
+    private val lease: NetworkLease? = null,
 ) {
 
     data class TransferResult(
@@ -132,12 +134,13 @@ class TransferEngine(
     }
 
     /** Saldo live via RPC freeBalance (null-safe). */
-    suspend fun liveBalanceFlop(address: String): Double {
-        val res = network.freeBalance(address)
-        if (res.result == null) return 0.0
-        val raw = network.decodeFreeBalance(res.result) ?: return 0.0
-        return network.formatUnits(raw).toDoubleOrNull() ?: 0.0
-    }
+    suspend fun liveBalanceFlop(address: String): Double =
+        lease.withNetworkOrDirect("balance:$address") {
+            val res = network.freeBalance(address)
+            if (res.result == null) return@withNetworkOrDirect 0.0
+            val raw = network.decodeFreeBalance(res.result) ?: return@withNetworkOrDirect 0.0
+            network.formatUnits(raw).toDoubleOrNull() ?: 0.0
+        }
 
     /**
      * SPEND — kirim `amountFlop` dari wallet ke destAddress.
@@ -153,8 +156,7 @@ class TransferEngine(
         destAddress: String,
         amountFlop: Double,
         pairProvider: (Wallet) -> KeyPairFlop,
-    ): TransferResult {
-        val plan = planSpend(wallet, destAddress, amountFlop).getOrElse { e ->
+    ): TransferResult {        val plan = planSpend(wallet, destAddress, amountFlop).getOrElse { e ->
             return TransferResult(false, error = e.message)
         }
         val pair = try {
@@ -163,6 +165,18 @@ class TransferEngine(
             return TransferResult(false, error = "pair error: ${e.message}")
         }
 
+        // v1.9: seluruh jalur network tx (runtime→nonce→sign→submit→verifikasi)
+        // dalam SATU lease atom — rotasi pesawat menunggu tx tuntas sepenuhnya.
+        return lease.withNetworkOrDirect("spend:${wallet.address.take(8)}") {
+            spendAtomic(plan, pair)
+        }
+    }
+
+    /**
+     * Inti spend dalam lease (dipanggil [spend]). Semua langkah 1-6 di sini;
+     * jangan panggil dari luar — gunakan [spend] agar lease menyatu.
+     */
+    private suspend fun spendAtomic(plan: SpendPlan, pair: KeyPairFlop): TransferResult {
         // 1) runtime info & nonce
         val rpcRv = network.rpc("state_getRuntimeVersion", emptyList())
         if (rpcRv.result == null) return TransferResult(false, error = "runtime version: ${rpcRv.error}")
@@ -227,7 +241,7 @@ class TransferEngine(
         var after = plan.balanceFlop
         for (i in 1..10) {
             delay(3000)
-            after = liveBalanceFlop(wallet.address)
+            after = liveBalanceFlop(plan.wallet.address)
             if (after < plan.balanceFlop - plan.amountFlop * 0.5) break
             val destBal = liveBalanceFlop(plan.destAddress)
             if (destBal >= plan.amountFlop * 0.999) break

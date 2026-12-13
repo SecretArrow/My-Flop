@@ -1,52 +1,138 @@
 package com.flop.airdrop.engine
 
-import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
-import android.graphics.Path
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.provider.Settings
 import com.flop.airdrop.data.AppSettings
+import com.flop.airdrop.network.FlopNetwork
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * AIRPLANE MODE ROTATOR — ganti IP dengan on/off Mode Pesawat (fitur on/off
- * di Settings; metode: ADB root / Accessibility / manual oleh pengguna /
- * "auto" — di-resolve saat rotasi: root bila ada, lalu a11y bila aktif,
- * else manual).
- * Service a11y-nya sendiri ada di service/AirplaneAccessibilityService.kt.
+ * NETWORK LEASE (v1.9) — koordinasi "jangan ganggu tugas network berjalan".
+ *
+ * Aturan:
+ *  - [withNetwork] dipanggil engine di sekitar SETIAP operasi network-atom
+ *    (klaim faucet, submit tx, sesi miner, cek saldo, …). Selama blok berjalan,
+ *    operasi dihitung aktif.
+ *  - Sebelum rotasi pesawat ON, rotator memanggil [barrier]: menunggu semua
+ *    operasi aktif selesai (dengan timeout), lalu memasang [hold] — operasi
+ *    network BARU menunggu hingga rotasi selesai → tidak ada transaksi yang
+ *    diputus di tengah jalan, dan tidak ada dua perintah ON/OFF berbarengan.
+ *  - [releaseHold] dipanggil rotator di finally — operasi yang menunggu
+ *    melanjutkan sendiri (network sudah pulih saat itu).
+ *
+ * Poll-based (interval [pollMs]) supaya sederhana + bisa dipercepat di test.
+ */
+class NetworkLease(private val pollMs: Long = 100) {
+
+    private val mutex = Mutex()
+    private var active = 0
+    private var hold = false
+    private var waiterCount = 0
+
+    /** Jalankan blok sebagai satu operasi network-atom (jangan diputus rotasi). */
+    suspend fun <T> withNetwork(task: String, block: suspend () -> T): T {
+        // Bila rotasi sedang berlangsung (hold), tunggu sampai selesai.
+        while (true) {
+            val mustWait = mutex.withLock {
+                if (hold) true else { active++; false }
+            }
+            if (!mustWait) break
+            waiterCount++
+            try { delay(pollMs) } finally { waiterCount-- }
+        }
+        try {
+            return block()
+        } finally {
+            mutex.withLock { active-- }
+        }
+    }
+
+    /**
+     * Menunggu semua operasi aktif selesai, lalu memasang hold ATOMIK
+     * dengan suksesnya penungguan (tidak ada operasi baru lolos di antara).
+     * Return false bila timeout — rotator memutuskan lanjut/gagal.
+     */
+    suspend fun barrier(timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(0)
+        while (true) {
+            val ok = mutex.withLock {
+                if (active == 0 && !hold) { hold = true; true } else false
+            }
+            if (ok) return true
+            if (System.currentTimeMillis() >= deadline) return false
+            delay(pollMs)
+        }
+    }
+
+    /** Lepas hold (rotasi selesai — operasi menunggu melanjutkan). */
+    suspend fun releaseHold() {
+        mutex.withLock { hold = false }
+    }
+
+    /** Diagnostik: jumlah operasi aktif + penunggu. */
+    fun snapshot(): LeaseSnapshot = LeaseSnapshot(
+        activeTasks = mutex.tryLock().let { locked ->
+            if (locked) { try { active } finally { mutex.unlock() } } else -1
+        },
+        holdActive = hold,
+    )
+
+    data class LeaseSnapshot(val activeTasks: Int, val holdActive: Boolean)
+}
+
+/**
+ * AIRPLANE MODE ROTATOR v1.9 — mesin status terpusat otomasi Mode Pesawat.
+ *
+ * Arsitektur:
+ *  - TRANSPORT (root/a11y/manual) via [AirplaneTransport] — masing-masing
+ *    memverifikasi state nyata (Settings.Global), bukan exit code/asumsi.
+ *  - LEASE [NetworkLease] — barrier sebelum ON; jangan ganggu tx berjalan.
+ *  - SINGLE-FLIGHT [opMutex] — satu perintah ON/OFF pada satu waktu; perintah
+ *    ganda/ganda-urut di tolak jujur ("sudah ada operasi berjalan").
+ *  - FASE eksplisit ([Phase]) — setiap transisi dilog + dipublikasikan ke UI.
+ *  - RETRY per perintah toggle (airplaneRetryMax), TIMEOUT total per operasi
+ *    (airplaneOpTimeoutSec, diterapkan via withTimeoutOrNull).
+ *  - RESTORE: bila gagal/cancel di tengah dan pesawat masih ON, best-effort
+ *    mengembalikan OFF (NonCancellable) supaya network tidak tertinggal putus.
+ *  - Verifikasi IP: setelah OFF + network pulih, IP dibaca ulang; root/a11y
+ *    mensyaratkan IP berubah; manual dianggap selesai saat cycle selesai.
+ *
+ * API lama dipertahankan: [rotateOnce] (AutorunEngine), [state] (Dashboard),
+ * [openAccessibilitySettings]/[openAirplaneSettings] (PermissionsPane).
  */
 class AirplaneModeRotator(
     private val appContext: Context,
     private val settings: AppSettings,
-    private val network: com.flop.airdrop.network.FlopNetwork,
+    private val network: FlopNetwork,
     private val ipGuard: IpGuard,
     private val scope: CoroutineScope,
+    /** Lease network bersama dengan engine lain (dibuat FlopEngine). */
+    val lease: NetworkLease = NetworkLease(),
+    /** Transport override (unit test); null → transport Android asli. */
+    private val transports: List<AirplaneTransport>? = null,
+    /** Override online-check untuk unit test JVM (null = ConnectivityManager). */
+    private val onlineCheck: (() -> Boolean)? = null,
 ) {
 
-    enum class Method {
-        ADB_ROOT, ACCESSIBILITY, MANUAL;
-
-        /** Label tampilan untuk UI (Indonesia). */
-        fun displayName(): String = when (this) {
-            ADB_ROOT -> "Root (su)"
-            ACCESSIBILITY -> "Accessibility"
-            MANUAL -> "Manual"
-        }
+    enum class Phase {
+        IDLE, WAITING_QUIET, TOGGLING_ON, HOLDING_ON, TOGGLING_OFF,
+        WAITING_ONLINE, VERIFYING_IP, RESTORING, DONE, FAILED,
     }
 
     data class Rotation(
         val seq: Int,
-        val reason: String,       // wallet/task yang minta
+        val reason: String,
         val startedAtMs: Long,
         val finishedAtMs: Long? = null,
         val ipBefore: String? = null,
@@ -54,275 +140,347 @@ class AirplaneModeRotator(
         val ok: Boolean = false,
         val methodUsed: String = "",
         val error: String? = null,
+        val phases: List<String> = emptyList(),
     )
 
     data class RotatorState(
         val enabled: Boolean = false,
-        val method: Method = Method.MANUAL,
+        val method: AirplaneMethod = AirplaneMethod.MANUAL,
+        val methodLabel: String = "manual",
         val rotating: Boolean = false,
         val waitingManual: Boolean = false,
+        val phase: Phase = Phase.IDLE,
         val rotations: List<Rotation> = emptyList(),
         val lastRotation: Rotation? = null,
         val ipNow: String? = null,
-        /** Banner instruksi untuk UI (mode MANUAL): "Mode Pesawat ON sekarang…" */
+        val airplaneNow: AirplaneState = AirplaneState.UNKNOWN,
         val manualInstruction: String? = null,
+        val lastError: String? = null,
+        /** Metode yang tersedia live (untuk UI — hanya tawarkan yang didukung). */
+        val available: Map<AirplaneMethod, Boolean> = emptyMap(),
     )
 
     private val _state = MutableStateFlow(RotatorState())
     val state: StateFlow<RotatorState> = _state.asStateFlow()
 
-    private val mutex = Mutex()
-    private val seqCounter = java.util.concurrent.atomic.AtomicInteger(0)
+    private val opMutex = Mutex()
+    private val seqCounter = AtomicInteger(0)
+    private val phaseLog = mutableListOf<String>()
 
-    companion object {
-        /** Tunggu setelah pesawat ON (network benar-benar putus). */
-        const val SETTLE_ON_MS = 6_000L
-        /** Tunggu setelah pesawat OFF (network nyala + IP baru terbit). */
-        const val SETTLE_OFF_MS = 12_000L
-        /** Timeout menunggu user manual toggle (menit). */
-        const val MANUAL_TIMEOUT_MS = 3 * 60_000L
-        /** Settling IP-check attempts. */
-        const val IP_VERIFY_TRIES = 10
+    /** Transport aktif (lazy): root → a11y → manual; override utk test. */
+    private val rootT: AirplaneTransport by lazy {
+        transports?.firstOrNull { it.method == AirplaneMethod.ROOT } ?: RootShellTransport(appContext)
+    }
+    private val a11yT: AirplaneTransport by lazy {
+        transports?.firstOrNull { it.method == AirplaneMethod.ACCESSIBILITY }
+            ?: AccessibilityTransport(appContext)
+    }
+    private val manualT: AirplaneTransport by lazy {
+        transports?.firstOrNull { it.method == AirplaneMethod.MANUAL } ?: ManualTransport(appContext) { t, x ->
+            notifyManualInstruction(t, x)
+        }
     }
 
-    // ================= Eksekusi rotasi =================
+    // ================= Eksekusi =================
 
     /**
-     * Satu siklus penuh: ON → tunggu → OFF → tunggu → verifikasi IP baru.
-     * Return Rotation (sukses bila IP berubah ATAU metode manual selesai).
+     * Satu siklus penuh: barrier → ON → hold → OFF → tunggu online → verifikasi
+     * IP. Single-flight: bila sudah ada operasi berjalan, return gagal jujur.
      */
-    suspend fun rotateOnce(reason: String): Rotation = mutex.withLock {
+    suspend fun rotateOnce(reason: String): Rotation = opMutex.withLock {
         val cfg = settings.snapshot()
-        // Parsing metode dari konfigurasi (string) — "auto" di-resolve saat runtime:
-        // root bila tersedia, lalu accessibility bila service aktif, kalau tidak manual.
-        val rawMethod = cfg.airplaneMethod.lowercase().trim()
-        val method: Method
-        val methodUsedLabel: String
-        when (rawMethod) {
-            "adb_root", "adb", "root" -> { method = Method.ADB_ROOT; methodUsedLabel = Method.ADB_ROOT.name }
-            "accessibility", "a11y" -> { method = Method.ACCESSIBILITY; methodUsedLabel = Method.ACCESSIBILITY.name }
-            "manual" -> { method = Method.MANUAL; methodUsedLabel = Method.MANUAL.name }
-            "auto" -> {
-                method = resolveAutoMethod()
-                methodUsedLabel = "AUTO→${method.name}"
-                LogHub.info("airplane: metode auto di-resolve → ${method.name}")
-            }
-            else -> {
-                method = Method.MANUAL
-                methodUsedLabel = "MANUAL"
-                LogHub.warn("airplane: metode tidak dikenal \"$rawMethod\" — fallback manual")
-            }
-        }
+        val label = cfg.airplaneMethod.lowercase().trim()
+        val chain = resolveChain(label)
         val seq = seqCounter.incrementAndGet()
-        val ipBefore = ipGuard.currentIp(force = true)
-        var r = Rotation(seq, reason, System.currentTimeMillis(), ipBefore = ipBefore, methodUsed = methodUsedLabel)
+        phaseLog.clear()
+        val ipBefore = readPublicIpSafe()
+        var r = Rotation(seq, reason, System.currentTimeMillis(), ipBefore = ipBefore,
+            methodUsed = chain.joinToString("→") { it.method.name })
 
-        LogHub.info("airplane[$seq]: mulai rotasi — alasan: $reason (metode $method)")
-
-        if (method == Method.MANUAL) {
-            // --- MANUAL: minta user toggle, tunggu online kembali ---
-            _state.value = _state.value.copy(
-                rotating = true, waitingManual = true,
-                manualInstruction = "MODE PESAWAT: ON-kan sekarang, tunggu 5 detik, lalu OFF-kan. App lanjut otomatis setelah online.",
+        setPhase(Phase.WAITING_QUIET, seq, "menunggu tugas network selesai (lease)")
+        pushState(
+            _state.value.copy(
+                rotating = true, waitingManual = false, phase = Phase.WAITING_QUIET,
+                method = chain.first().method, methodLabel = label, lastError = null,
             )
-            notifyManualInstruction("Mode Pesawat diperlukan",
-                "Untuk tugas: $reason.\nNyalakan Mode Pesawat, tunggu ±5 detik, matikan. App mendeteksi otomatis.")
-            try {
-                val back = awaitNetworkBack(MANUAL_TIMEOUT_MS)
-                if (back) {
-                    ipGuard.onIpRotated()
-                    val ipAfter = ipGuard.currentIp(force = true)
-                    r = r.copy(finishedAtMs = System.currentTimeMillis(), ipAfter = ipAfter, ok = true)
-                    LogHub.ok("airplane[$seq]: manual selesai — IP ${ipBefore ?: "?"} → ${ipAfter ?: "?"}")
-                } else {
-                    r = r.copy(finishedAtMs = System.currentTimeMillis(), ok = false,
-                        error = "timeout menunggu manual toggle")
-                    LogHub.fail("airplane[$seq]: user tidak menyelesaikan toggle (timeout)")
-                }
-            } finally {
-                _state.value = _state.value.copy(
-                    rotating = false, waitingManual = false, manualInstruction = null)
+        )
+        try {
+            if (tooManyRecentRotations(cfg)) {
+                fail(r, "batas ${cfg.airplaneMaxRotationsPerHour}/jam tercapai"); return@withLock r
             }
-        } else {
-            // --- ADB_ROOT / ACCESSIBILITY: app melakukan toggle sendiri ---
-            _state.value = _state.value.copy(rotating = true, waitingManual = false)
-            try {
-                // batas rotasi per jam
-                if (tooManyRecentRotations(cfg)) {
-                    r = r.copy(finishedAtMs = System.currentTimeMillis(), ok = false,
-                        error = "batas ${cfg.airplaneMaxRotationsPerHour}/jam tercapai")
-                    LogHub.warn("airplane[$seq]: skip — batas per jam tercapai")
-                } else {
-                    val toggled = when (method) {
-                        Method.ADB_ROOT -> toggleAdbRoot(true)
-                        Method.ACCESSIBILITY -> toggleAccessibility(true)
-                        else -> false
-                    }
-                    if (!toggled) {
-                        r = r.copy(finishedAtMs = System.currentTimeMillis(), ok = false,
-                            error = "toggle ON gagal (metode ${method.name} tidak tersedia?)")
-                        LogHub.fail("airplane[$seq]: toggle ON gagal — fallback manual?")
-                    } else {
-                        delay(SETTLE_ON_MS)
-                        val off = when (method) {
-                            Method.ADB_ROOT -> toggleAdbRoot(false)
-                            Method.ACCESSIBILITY -> toggleAccessibility(false)
-                            else -> false
-                        }
-                        if (!off) {
-                            r = r.copy(finishedAtMs = System.currentTimeMillis(), ok = false,
-                                error = "toggle OFF gagal — IP mungkin tidak berubah")
-                            LogHub.fail("airplane[$seq]: toggle OFF gagal")
-                        } else {
-                            // tunggu network kembali
-                            awaitNetworkBack(30_000L)
-                            delay(SETTLE_OFF_MS)
-                            ipGuard.onIpRotated()
-                            val ipAfter = ipGuard.currentIp(force = true)
-                            val changed = ipAfter != null && ipAfter != ipBefore
-                            r = r.copy(finishedAtMs = System.currentTimeMillis(),
-                                ipAfter = ipAfter, ok = changed,
-                                error = if (changed) null else "IP tidak berubah (${ipBefore} → $ipAfter)")
-                            if (changed) LogHub.ok("airplane[$seq]: IP $ipBefore → $ipAfter ✓")
-                            else LogHub.warn("airplane[$seq]: IP TIDAK berubah ($ipBefore → $ipAfter)")
-                        }
-                    }
-                }
-            } finally {
-                _state.value = _state.value.copy(rotating = false, waitingManual = false)
+            val totalTimeoutMs = cfg.airplaneOpTimeoutSec * 1000L + 60_000L
+            val result = withTimeoutOrNull(totalTimeoutMs) {
+                runCycle(cfg, chain, seq, reason, ipBefore)
             }
+            r = result ?: r.copy(
+                finishedAtMs = System.currentTimeMillis(), ok = false,
+                error = "timeout operasi ${cfg.airplaneOpTimeoutSec}s+60s (lease/toggle/tunggu online)",
+            )
+            if (result == null) fail(r, r.error ?: "timeout")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Job dibatalkan dari luar: best-effort restore OFF, non-cancelable.
+            restoreOffBestEffort(chain, seq)
+            pushState(_state.value.copy(rotating = false, waitingManual = false,
+                phase = Phase.FAILED, lastError = "dibatalkan: ${e.message ?: "cancel"}"))
+            throw e
+        } catch (e: Exception) {
+            fail(r, "error: ${e.message ?: e.javaClass.simpleName}")
+            restoreOffBestEffort(chain, seq)
+        } finally {
+            lease.releaseHold()
+            finishState(r)
+        }
+        return@withLock r
+    }
+
+    /**
+     * Inti siklus (dipanggil dalam opMutex, dalam withTimeoutOrNull).
+     * Mengembalikan Rotation final; melempar pada kegagalan biasa tidak —
+     * semua kegagalan jadi Rotation.ok=false supaya pemanggil bisa fallback.
+     */
+    private suspend fun runCycle(
+        cfg: AppSettings.Snapshot,
+        chain: List<AirplaneTransport>,
+        seq: Int,
+        reason: String,
+        ipBefore: String?,
+    ): Rotation {
+        var r = Rotation(seq, reason, System.currentTimeMillis(), ipBefore = ipBefore,
+            methodUsed = chain.joinToString("→") { it.method.name })
+
+        // 0) barrier: tunggu tugas network selesai (jangan putus tx aktif).
+        val barrierMs = cfg.airplaneOpTimeoutSec * 1000L / 2
+        if (!lease.barrier(barrierMs)) {
+            return failResult(r, "masih ada tugas network berjalan setelah ${barrierMs / 1000}s — dibatalkan demi aman")
+        }
+        if (manualInChain(chain)) {
+            pushState(_state.value.copy(
+                waitingManual = true,
+                manualInstruction = "MODE PESAWAT: nyalakan, tunggu ${cfg.airplaneSettleOnSec}s, lalu matikan — app lanjut otomatis.",
+            ))
         }
 
-        _state.value = _state.value.copy(
-            rotations = (_state.value.rotations + r).takeLast(20),
-            lastRotation = r,
-            ipNow = r.ipAfter ?: _state.value.ipNow,
+        // 1) ON (dengan retry per perintah).
+        setPhase(Phase.TOGGLING_ON, seq, "meminta ON")
+        val onOutcome = applyWithRetry(chain, true, cfg)
+        if (!onOutcome.success) {
+            return failResult(r, "ON gagal: ${onOutcome.error}")
+        }
+        // 2) hold ON sesuai settle.
+        setPhase(Phase.HOLDING_ON, seq, "tahan ON ${cfg.airplaneSettleOnSec}s")
+        delay(cfg.airplaneSettleOnSec * 1000L)
+
+        // 3) OFF (dengan retry).
+        setPhase(Phase.TOGGLING_OFF, seq, "meminta OFF")
+        val offOutcome = applyWithRetry(chain, false, cfg)
+        if (!offOutcome.success) {
+            // gagal OFF → network putus: best-effort restore, lalu gagal jujur.
+            restoreOffBestEffort(chain, seq)
+            return failResult(r, "OFF gagal: ${offOutcome.error} (restore dicoba)")
+        }
+
+        // 4) tunggu network kembali.
+        setPhase(Phase.WAITING_ONLINE, seq, "menunggu koneksi kembali")
+        val online = awaitNetworkBack(cfg.airplaneSettleOffSec * 1000L + 30_000L)
+        if (!online) {
+            return failResult(r, "network belum kembali ${cfg.airplaneSettleOffSec}s+30s setelah OFF")
+        }
+        delay(cfg.airplaneSettleOffSec * 1000L)
+
+        // 5) verifikasi IP.
+        setPhase(Phase.VERIFYING_IP, seq, "verifikasi IP baru")
+        ipGuard.onIpRotated()
+        val ipAfter = readPublicIpSafe()
+        val changed = ipAfter != null && ipAfter != ipBefore
+        val manualOnly = chain.all { it.method == AirplaneMethod.MANUAL }
+        r = r.copy(
+            finishedAtMs = System.currentTimeMillis(), ipAfter = ipAfter,
+            ok = if (manualOnly) true else changed,
+            error = if (changed || manualOnly) null
+            else "IP tidak berubah (${ipBefore ?: "?"} → ${ipAfter ?: "?"})",
         )
+        if (r.ok) {
+            setPhase(Phase.DONE, seq, "IP ${ipBefore ?: "?"} → ${ipAfter ?: "?"} ✓")
+            LogHub.ok("airplane[$seq]: rotasi selesai — IP ${ipBefore ?: "?"} → ${ipAfter ?: "?"} (${chain.last().method.name})")
+        } else {
+            setPhase(Phase.FAILED, seq, "IP tidak berubah")
+            LogHub.warn("airplane[$seq]: siklus selesai tapi IP tidak berubah (${ipBefore} → ${ipAfter})")
+        }
         return r
     }
 
-    // ================= Metode toggle =================
-
-    /** ADB/root: `su -c settings put global airplane_mode_on X` + broadcast. */
-    private fun toggleAdbRoot(on: Boolean): Boolean = try {
-        val v = if (on) "1" else "0"
-        val cmds = listOf(
-            arrayOf("su", "-c", "settings put global airplane_mode_on $v"),
-            arrayOf("su", "-c", "am broadcast -a android.intent.action.AIRPLANE_MODE " +
-                "--ez state ${if (on) "true" else "false"}"),
-        )
-        var ok = false
-        for (cmd in cmds) {
-            val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
-            val out = p.inputStream.readBytes().decodeToString().trim()
-            p.waitFor()
-            if (p.exitValue() == 0) ok = true
-            LogHub.info("airplane adb: `${cmd.joinToString(" ").takeLast(60)}` → exit ${p.exitValue()} $out".take(140))
-        }
-        ok
-    } catch (e: Exception) {
-        LogHub.fail("airplane adb root: ${e.message}")
-        false
-    }
-
-    /** Accessibility: buka quick settings lalu dispatch gesture tap. */
-    private suspend fun toggleAccessibility(on: Boolean): Boolean {
-        val svc = com.flop.airdrop.service.AirplaneAccessibilityService.instance ?: run {
-            LogHub.warn("airplane a11y: service belum aktif — aktifkan di Settings Android > Accessibility")
-            return false
-        }
-        return try {
-            // 1) buka panel quick settings (global action)
-            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
-            delay(1200)
-            // 2) gesture tap pada koordinat ikon pesawat — default perkiraan
-            //    baris pertama quick settings; user bisa kalibrasi via settings.
-            val cfg = settings.snapshot()
-            val x = cfg.airplaneTileX
-            val y = cfg.airplaneTileY
-            val path = Path().apply { moveTo(x.toFloat(), y.toFloat()); lineTo(x.toFloat() + 2f, y.toFloat() + 2f) }
-            val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0, 48))
-                .build()
-            val dispatched = svc.dispatchGesture(gesture, null, null)
-            delay(600)
-            // 3) tutup panel (back)
-            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-            dispatched
-        } catch (e: Exception) {
-            LogHub.fail("airplane a11y gesture: ${e.message}")
-            false
-        }
-    }
-
-    // ================= Helpers =================
-
-    /**
-     * Deteksi ketersediaan root — pendekatan file-exists (cepat, non-blocking,
-     * aman dipanggil dari UI thread): binary su harus ada di salah satu lokasi
-     * standar. Tidak menjamin su bisa memberi grant (itu baru terlihat saat
-     * eksekusi), tapi cukup untuk indikator ketersediaan di UI.
-     */
-    fun isRootAvailable(): Boolean = try {
-        File("/system/bin/su").exists() ||
-            File("/system/xbin/su").exists() ||
-            File("/sbin/su").exists() ||
-            File("/system/sbin/su").exists()
-    } catch (e: Exception) {
-        false
-    }
-
-    /**
-     * Deteksi service accessibility toggle pesawat aktif/tidak — diteruskan ke
-     * [com.flop.airdrop.service.AirplaneAccessibilityService.isEnabled].
-     */
-    fun isA11yAvailable(context: Context): Boolean = try {
-        com.flop.airdrop.service.AirplaneAccessibilityService.isEnabled(context)
-    } catch (e: Exception) {
-        false
-    }
-
-    /**
-     * Resolve "auto" → metode nyata saat runtime: root bila binary su ada,
-     * lain accessibility bila service live, else manual. Urutan: root paling
-     * andal (tanpa UI), lalu a11y, terakhir manual oleh user.
-     */
-    private fun resolveAutoMethod(): Method {
-        if (isRootAvailable()) return Method.ADB_ROOT
-        if (com.flop.airdrop.service.AirplaneAccessibilityService.instance != null) return Method.ACCESSIBILITY
-        return Method.MANUAL
-    }
-
-    private suspend fun awaitNetworkBack(timeoutMs: Long): Boolean {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return true
-        val deadline = System.currentTimeMillis() + timeoutMs
-        // tunggu offline dulu (bila sangat cepat, lewati)
-        var sawOffline = false
-        while (System.currentTimeMillis() < deadline) {
-            val online = isOnline(cm)
-            if (!online) sawOffline = true
-            if (sawOffline && online) return true
-            if (online && !sawOffline) {
-                // mungkin belum sempat offline — anggap online OK untuk manual mode
-                if (timeoutMs > 60_000) return true
+    /** Terapkan ON/OFF via chain: coba transport berikutnya bila gagal. */
+    private suspend fun applyWithRetry(
+        chain: List<AirplaneTransport>,
+        on: Boolean,
+        cfg: AppSettings.Snapshot,
+    ): AirplaneTransport.ApplyOutcome {
+        var last: AirplaneTransport.ApplyOutcome? = null
+        for (t in chain) {
+            if (!t.probe()) continue
+            val attempts = 1 + cfg.airplaneRetryMax.coerceAtLeast(0)
+            for (a in 1..attempts) {
+                val out = t.apply(on, cfg.airplaneOpTimeoutSec * 1000L / 2)
+                if (out.success) {
+                    LogHub.info("airplane: ${if (on) "ON" else "OFF"} via ${t.method.name}" +
+                        (if (out.noOp) " (no-op — state sudah sesuai)" else "") +
+                        (if (a > 1) " [percobaan $a]" else ""))
+                    return out
+                }
+                last = out
+                LogHub.fail("airplane: ${t.method.name} ${if (on) "ON" else "OFF"} gagal " +
+                    "(${a}/${attempts}): ${out.error}")
+                if (a < attempts) delay(400)
             }
-            delay(1000)
         }
-        return isOnline(cm)
+        return last ?: AirplaneTransport.ApplyOutcome(
+            false, AirplaneState.UNKNOWN, "NONE",
+            "tidak ada transport tersedia (root tidak ada, a11y belum aktif, manual timeout?)",
+        )
     }
 
-    private fun isOnline(cm: ConnectivityManager): Boolean = try {
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-        caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    /** Best-effort OFF bila state masih ON (dipakai pada kegagalan/cancel). */
+    private suspend fun restoreOffBestEffort(chain: List<AirplaneTransport>, seq: Int) {
+        val t = chain.firstOrNull { it.probe() } ?: chain.firstOrNull() ?: return
+        val now = t.currentState()
+        if (now != AirplaneState.ON) return
+        setPhase(Phase.RESTORING, seq, "memulihkan OFF setelah kegagalan")
+        withContext(NonCancellable) {
+            try {
+                val out = t.apply(false, 15_000)
+                LogHub.warn("airplane[$seq]: restore OFF ${if (out.success) "OK" else "GAGAL (${out.error})"}")
+            } catch (e: Exception) {
+                LogHub.fail("airplane[$seq]: restore OFF exception: ${e.message}")
+            }
+        }
+    }
+
+    // ================= Chain / state helpers =================
+
+    /**
+     * Resolusi chain dari label metode:
+     *  - "adb_root"/"root"  → [root, a11y?, manual?] — a11y/manual hanya bila
+     *    tersedia (fallback supaya rotasi tetap jalan; dicatat di methodUsed).
+     *  - "accessibility"/"a11y" → [a11y] saja (pilihan eksplisit — gagal jujur).
+     *  - "manual" → [manual].
+     *  - "auto" → [root?, a11y?, manual] — urutan ketersediaan.
+     * Chain eksplisit TIDAK diberi fallback diam-diam: user memilih metodenya.
+     */
+    private suspend fun resolveChain(label: String): List<AirplaneTransport> {
+        val rootOk = rootT.probe()
+        val a11yOk = a11yT.probe()
+        updateAvailability(rootOk, a11yOk)
+        return when (label) {
+            "adb_root", "adb", "root" -> {
+                if (rootOk) listOf(rootT) else emptyList()
+            }
+            "accessibility", "a11y" -> {
+                if (a11yOk) listOf(a11yT) else emptyList()
+            }
+            "manual" -> listOf(manualT)
+            "auto" -> buildList {
+                if (rootOk) add(rootT)
+                if (a11yOk) add(a11yT)
+                add(manualT) // manual selalu tersedia
+            }
+            else -> {
+                LogHub.warn("airplane: metode tidak dikenal \"$label\" — pakai manual")
+                listOf(manualT)
+            }
+        }
+    }
+
+    private fun manualInChain(chain: List<AirplaneTransport>): Boolean =
+        chain.any { it.method == AirplaneMethod.MANUAL }
+
+    private fun updateAvailability(rootOk: Boolean, a11yOk: Boolean) {
+        pushState(_state.value.copy(available = mapOf(
+            AirplaneMethod.ROOT to rootOk,
+            AirplaneMethod.ACCESSIBILITY to a11yOk,
+            AirplaneMethod.MANUAL to true,
+        )))
+    }
+
+    private fun setPhase(p: Phase, seq: Int, note: String) {
+        pushState(_state.value.copy(phase = p))
+        phaseLog += "${p.name}: $note"
+        LogHub.info("airplane[$seq] fase ${p.name} — $note")
+    }
+
+    private fun failResult(r: Rotation, error: String): Rotation {
+        LogHub.fail("airplane[${r.seq}]: $error")
+        return r.copy(finishedAtMs = System.currentTimeMillis(), ok = false, error = error,
+            phases = phaseLog.toList())
+    }
+
+    private fun fail(r: Rotation, error: String?): Rotation {
+        LogHub.fail("airplane[${r.seq}]: ${error ?: "?"}")
+        pushState(_state.value.copy(rotating = false, waitingManual = false,
+            phase = Phase.FAILED, lastError = error))
+    }
+
+    private fun finishState(r: Rotation) {
+        val lastOk = r.ok
+        pushState(_state.value.copy(
+            rotating = false,
+            waitingManual = false,
+            manualInstruction = null,
+            phase = if (lastOk) Phase.DONE else Phase.FAILED,
+            rotations = (_state.value.rotations + r).takeLast(20),
+            lastRotation = r,
+            ipNow = r.ipAfter ?: _state.value.ipNow,
+            airplaneNow = currentStateSafe(),
+            lastError = r.error,
+        ))
+    }
+
+    private fun pushState(s: RotatorState) {
+        _state.value = s.copy(airplaneNow = currentStateSafe())
+    }
+
+    private fun currentStateSafe(): AirplaneState = try {
+        RootShellTransport.readGlobalAirplane(appContext)
     } catch (e: Exception) {
-        true
+        AirplaneState.UNKNOWN
+    }
+
+    private suspend fun readPublicIpSafe(): String? = try {
+        ipGuard.currentIp(force = true)
+    } catch (e: Exception) {
+        null
     }
 
     private fun tooManyRecentRotations(cfg: AppSettings.Snapshot): Boolean {
         if (cfg.airplaneMaxRotationsPerHour <= 0) return false
         val hourAgo = System.currentTimeMillis() - 3_600_000L
         return _state.value.rotations.count { it.startedAtMs > hourAgo } >= cfg.airplaneMaxRotationsPerHour
+    }
+
+    private suspend fun awaitNetworkBack(timeoutMs: Long): Boolean {
+        val check: () -> Boolean = onlineCheck ?: {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
+            if (cm == null) {
+                LogHub.warn("airplane: ConnectivityManager tidak tersedia — anggap online")
+                true
+            } else {
+                isOnline(cm)
+            }
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (check()) return true
+            delay(500)
+        }
+        return check()
+    }
+
+    private fun isOnline(cm: android.net.ConnectivityManager?): Boolean = try {
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    } catch (e: Exception) {
+        false
     }
 
     private fun notifyManualInstruction(title: String, text: String) {
@@ -332,28 +490,93 @@ class AirplaneModeRotator(
             val n = com.flop.airdrop.service.Notifications.statusNotification(appContext, title, text)
             nm.notify(3004, n)
         } catch (e: Exception) {
-            // notification tidak kritikal
+            // notifikasi tidak kritikal
         }
     }
 
-    /** Buka halaman Accessibility Android untuk mengaktifkan service (UI helper). */
-    fun openAccessibilitySettings() {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        appContext.startActivity(intent)
+    // ================= API publik lain (UI / PermissionsPane) =================
+
+    /**
+     * Tes ringan: ON → verifikasi → OFF → verifikasi (tanpa rotasi IP penuh;
+     * tanpa barrier lease — dipakai tombol Tes di Settings supaya user bisa
+     * membuktikan metode bekerja tanpa menunggu tugas network). Tetap
+     * single-flight lewat opMutex + memakai chain metode pilihan user.
+     * Return pasangan (hasil ON, hasil OFF) — dipakai UI menampilkan detail.
+     */
+    suspend fun testToggle(reason: String): Pair<AirplaneTransport.ApplyOutcome, AirplaneTransport.ApplyOutcome> =
+        opMutex.withLock {
+            val cfg = settings.snapshot()
+            val chain = resolveChain(cfg.airplaneMethod.lowercase().trim())
+            val seq = seqCounter.incrementAndGet()
+            LogHub.info("airplane[$seq] TES: ON→OFF ringan ($reason)")
+            val onOut = applyWithRetry(chain, true, cfg)
+            var offOut = onOut
+            if (onOut.success) {
+                delay(1000)
+                offOut = applyWithRetry(chain, false, cfg)
+            }
+            val okBoth = onOut.success && offOut.success
+            if (okBoth) {
+                LogHub.ok("airplane[$seq] TES OK — ON ${onOut.stateAfter.name} lalu OFF ${offOut.stateAfter.name}")
+            } else {
+                LogHub.fail("airplane[$seq] TES GAGAL — ON:${onOut.error ?: (if (onOut.success) "ok" else "?")}" +
+                    " OFF:${offOut.error ?: (if (offOut.success) "ok" else "?")}")
+            }
+            pushState(_state.value.copy(
+                airplaneNow = currentStateSafe(),
+                lastError = if (okBoth) null else "tes: ON=${onOut.error ?: "ok"} OFF=${offOut.error ?: "ok"}",
+            ))
+            onOut to offOut
+        }
+
+    /** a11y real (bukan fake) punya method tambahan serviceEnabledInSettings. */
+    private fun a11yAsReal(): AccessibilityTransport? = a11yT as? AccessibilityTransport
+
+    /** Status a11y live: enabled di Settings (sumber sistem, bukan asumsi). */
+    fun isA11yAvailable(): Boolean = try {
+        a11yAsReal()?.serviceEnabledInSettings()
+            ?: com.flop.airdrop.service.AirplaneAccessibilityService.isEnabled(appContext)
+    } catch (e: Exception) {
+        false
     }
 
-    /** Buka pengaturan airplane mode (manual helper). */
-    fun openAirplaneSettings() {
+    /** Status root (probe nyata `su -c true`; cache). */
+    suspend fun isRootAvailable(): Boolean = rootT.probe()
+
+    /** Buka Settings Android > Accessibility (user mengaktifkan sendiri). */
+    fun openAccessibilitySettings() {
         try {
-            val intent = Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            LogHub.fail("buka accessibility settings: ${e.message}")
+        }
+    }
+
+    /** Buka pengaturan Mode Pesawat (helper manual). */
+    fun openAirplaneSettings() {
+        val intent = try {
+            Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } catch (e: Exception) {
+            null
+        } ?: return
+        try {
             appContext.startActivity(intent)
         } catch (e: Exception) {
-            // fallback wireless settings
-            val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            appContext.startActivity(intent)
+            try {
+                appContext.startActivity(
+                    Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e2: Exception) {
+                LogHub.fail("buka airplane settings: ${e.message}")
+            }
         }
     }
+
+    /** Deskripsi semua transport + lease — dipakai pane Diagnostics. */
+    fun describeAll(): List<String> = listOf(
+        rootT.describe(),
+        a11yT.describe(),
+        manualT.describe(),
+        "Lease network: ${lease.snapshot()}",
+    )
 }

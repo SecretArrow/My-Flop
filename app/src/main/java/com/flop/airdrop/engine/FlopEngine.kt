@@ -61,15 +61,22 @@ class FlopEngine(
 
     val walletManager = WalletManager(store, settings)
 
+    // v1.9: LEASE NETWORK bersama — koordinasi "jangan ganggu tugas network
+    // berjalan" antara rotasi Mode Pesawat dan semua engine. Dibuat SEKALI di
+    // composition root dan dipakai airplane.rotator + faucet + transfer +
+    // agent + minerWatch; barrier rotator menunggu operasi aktif selesai.
+    val networkLease = NetworkLease()
+
     // IP-Guard: 1 IP = 1 wallet (fitur on/off di Settings; skip wallet lain + peringatan).
     val ipGuard = IpGuard(app, settings, network)
 
-    // Rotasi IP via on/off Mode Pesawat (adb_root | accessibility | manual).
-    val airplane = AirplaneModeRotator(app, settings, network, ipGuard, scope)
+    // Rotasi IP via on/off Mode Pesawat (root | accessibility | manual | auto).
+    val airplane = AirplaneModeRotator(app, settings, network, ipGuard, scope, lease = networkLease)
 
-    val faucet = FaucetEngine(app, settings, store, walletManager, network, faucetClient, scope, ipGuard = ipGuard)
-    val agent = AgentEngine(app, settings, store, walletManager, network, faucet)
-    val minerWatch = MinerWatchEngine(app, settings, store, network, agent)
+    val faucet = FaucetEngine(app, settings, store, walletManager, network, faucetClient, scope,
+        ipGuard = ipGuard, lease = networkLease)
+    val agent = AgentEngine(app, settings, store, walletManager, network, faucet, lease = networkLease)
+    val minerWatch = MinerWatchEngine(app, settings, store, network, agent, lease = networkLease)
 
     init {
         // Notifikasi ketika wallet di-SKIP karena IP dipakai wallet lain
@@ -88,7 +95,8 @@ class FlopEngine(
     }
 
     // Fitur "Belanja FLOP": transfer native (transfer_keep_alive) via RPC.
-    val transfer = TransferEngine(settings, store, network)
+    // v1.9: lease diteruskan — spend + liveBalance ikut koordinasi rotasi.
+    val transfer = TransferEngine(settings, store, network, lease = networkLease)
 
     // ===== v1.4.0: RECOVERY (jurnal belanja + auto-retry + verifikasi) =====
     // spendJournal & recovery dibangun SEBELUM manualOps karena belanja

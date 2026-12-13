@@ -47,6 +47,8 @@ class FaucetEngine(
     private val scope: CoroutineScope,
     /** IP-Guard opsional — di-inject FlopEngine (nullable untuk test lama). */
     val ipGuard: IpGuard? = null,
+    /** v1.9: lease koordinasi network — di-inject FlopEngine (null=test lama). */
+    private val lease: NetworkLease? = null,
 ) {
     enum class Status { IDLE, RUNNING, PAUSED, STOPPING, STOPPED }
 
@@ -609,17 +611,24 @@ class FaucetEngine(
                 return false
             }
             attempt++
-            val nonce = faucetClient.canonicalNonce(System.currentTimeMillis())
-            val genesis = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong())
-                ?.get("genesisHash")?.toString()?.trim('"') ?: cfg.genesisHash
-            val sig = try {
-                faucetClient.signClaimPayload(walletManager.pairOf(w), genesis, w.address, nonce)
-            } catch (e: Exception) {
-                LogHub.fail("#${w.id} ${short(w.address)} sign error=${e.message}")
-                return false
-            }
-            val result = faucetClient.claim(w.address, nonce, sig, w.userAgent, proxy, cfg.requestTimeoutSec.toLong())
-            val outcome = faucetClient.classifyOutcome(result)
+            // v1.9: bagian atom klaim (genesis fetch + sign + POST) dibungkus
+            // lease — rotasi pesawat menunggu attempt ini selesai; wait
+            // BUSY/retry di luar lease supaya tidak menahan rotasi lama.
+            val atom = lease.withNetworkOrDirect("faucet-claim#${w.id}") {
+                val nonce = faucetClient.canonicalNonce(System.currentTimeMillis())
+                val genesis = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong())
+                    ?.get("genesisHash")?.toString()?.trim('"') ?: cfg.genesisHash
+                val sig = try {
+                    faucetClient.signClaimPayload(walletManager.pairOf(w), genesis, w.address, nonce)
+                } catch (e: Exception) {
+                    LogHub.fail("#${w.id} ${short(w.address)} sign error=${e.message}")
+                    null
+                } ?: return@withNetworkOrDirect null
+                val res = faucetClient.claim(w.address, nonce, sig, w.userAgent, proxy, cfg.requestTimeoutSec.toLong())
+                faucetClient.classifyOutcome(res) to res
+            } ?: return false
+            val outcome = atom.first
+            val result = atom.second
             when {
                 outcome == "OK" -> {
                     LogHub.ok("#${w.id} ${short(w.address)} refill ok tx=${result.txHash?.let { short(it) }}")
@@ -681,7 +690,9 @@ class FaucetEngine(
                             var attempt = 0
                             var entry = com.flop.airdrop.data.BalanceEntry(w.address)
                             while (attempt <= cfg.balanceRetryAttempts) {
-                                val res = network.freeBalance(w.address)
+                                val res = lease.withNetworkOrDirect("balance:${w.address.take(8)}") {
+                                    network.freeBalance(w.address)
+                                }
                                 if (res.result != null) {
                                     val raw = network.decodeFreeBalance(res.result)
                                     entry = com.flop.airdrop.data.BalanceEntry(
@@ -722,7 +733,9 @@ class FaucetEngine(
                 LogHub.info("cek voucher dihentikan (stop) pada ${i}/${wallets.size}")
                 break
             }
-            val res = network.fetchVoucherSummary(w.address)
+            val res = lease.withNetworkOrDirect("voucher:${w.address.take(8)}") {
+                network.fetchVoucherSummary(w.address)
+            }
             if (res.code == 200 && res.body.isNotEmpty()) {
                 try {
                     val obj = kotlinx.serialization.json.Json.parseToJsonElement(res.body)

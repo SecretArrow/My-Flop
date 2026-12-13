@@ -64,16 +64,26 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- AccessibilityService untuk toggle Mode Pesawat via gesture.
-             v1.7.0 FIX: exported="false" membuat sistem tidak bisa bind →
-             toggle di Settings > Accessibility tidak pernah aktif. Service
-             dengan intent-filter WAJIB exported="true" (tetap aman karena
-             hanya sistem dengan BIND_ACCESSIBILITY_SERVICE yang bisa bind).
-             v1.7: kelas dipindah ke paket service agar bersih. -->
+        <!-- v1.9: AccessibilityService NATIVE untuk toggle Mode Pesawat.
+             Deklarasi lengkap + benar (akar masalah lama v1.6: exported=false
+             → sistem tak bisa bind → service tak pernah muncul/aktif di
+             Settings > Accessibility):
+             - exported=true + permission BIND_ACCESSIBILITY_SERVICE → hanya
+               sistem Android yang boleh bind (aman, bukan dibuka ke app lain).
+             - intent-filter android.accessibilityservice.AccessibilityService
+               → sistem mengenali service ini sebagai accessibility service dan
+               menampilkannya di Settings → Accessibility → Downloaded apps.
+             - meta-data android.accessibilityservice + resource config XML
+               → konfigurasi capability service (gestures + window content).
+             - label "My Flop (Mode Pesawat)" → nama yang user cari di daftar
+               Accessibility; activity AndroidManifest tidak diperlukan lagi.
+             - enableOnBackInvokedCallback & package app com.flop.airdrop: ada
+               di final APK (debug suffix .debug juga tetap ter-register —
+               setiap varian build menghasilkan service ter-install sendiri). -->
         <service
             android:name=".service.AirplaneAccessibilityService"
             android:exported="true"
-            android:label="FLOP Airplane Toggle"
+            android:label="My Flop (Mode Pesawat)"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

@@ -10,6 +10,6 @@
     <string name="notif_action_stop">Stop</string>
     <string name="notif_action_pause">Pause</string>
     <string name="notif_action_resume">Resume</string>
-    <string name="airplane_a11y_desc">Toggle Mode Pesawat via gesture untuk rotasi IP (fitur IP-Guard). Tidak membaca isi layar.</string>
-    <string name="airplane_a11y_summary">Digunakan app untuk menyalakan/mematikan Mode Pesawat otomatis (rotasi IP). Tidak membaca layar.</string>
+    <string name="airplane_a11y_desc">Service aksesibilitas untuk otomasi Mode Pesawat (rotasi IP My Flop). Saat rotasi berjalan, service membuka panel Quick Settings, membaca layout untuk menemukan tile "Airplane mode" (multi-bahasa), lalu men-tap tile tersebut. Tidak pernah menyimpan/mengirim isi layar; tidak melakukan apa pun di luar rotasi.</string>
+    <string name="airplane_a11y_summary">Otomasi toggle Mode Pesawat untuk rotasi IP My Flop. Membaca layout hanya saat rotasi berjalan.</string>
 </resources>

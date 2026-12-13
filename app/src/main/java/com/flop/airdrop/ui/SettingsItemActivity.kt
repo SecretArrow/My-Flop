@@ -41,6 +41,7 @@ class SettingsItemActivity : ComponentActivity() {
         const val PANE_IPGUARD = "ipguard"
         const val PANE_AIRPLANE = "airplane"
         const val PANE_A11Y_GUIDE = "a11y-guide"
+        const val PANE_DIAGNOSTICS = "diagnostics"
         const val PANE_NOTIFICATIONS = "notifications"
         const val PANE_ENDPOINT = "endpoint"
         const val PANE_RECOVERY = "recovery"

@@ -109,6 +109,13 @@ class AppSettings(private val context: Context) {
         val airplaneMaxRotationsPerHour = intPreferencesKey("airplane_max_rotations_per_hour")
         /** IP-guard hanya diberlakukan saat rotasi pesawat aktif (permintaan user). */
         val airplaneOnlyForGuard = booleanPreferencesKey("airplane_only_for_guard")
+        // ===== v1.9: kontrol otomasi Mode Pesawat (retry/timeout/recovery) =====
+        val airplaneRetryMax = intPreferencesKey("airplane_retry_max")
+        val airplaneOpTimeoutSec = intPreferencesKey("airplane_op_timeout_sec")
+        val airplaneAutoRecover = booleanPreferencesKey("airplane_auto_recover")
+        val airplaneSettleOnSec = intPreferencesKey("airplane_settle_on_sec")
+        val airplaneSettleOffSec = intPreferencesKey("airplane_settle_off_sec")
+        val airplaneManualTimeoutSec = intPreferencesKey("airplane_manual_timeout_sec")
         // ===== Tambahan v1.4 (Settings per-item / 15 pane) =====
         /** Flag "URL RPC pernah diedit user" — mencegah update otomatis menimpa. */
         val rpcUrlUserSet = booleanPreferencesKey("rpc_url_user_set")
@@ -233,6 +240,18 @@ class AppSettings(private val context: Context) {
         val airplaneMaxRotationsPerHour: Int = 6,
         /** "Hindari IP sama utk wallet berbeda" hanya berlaku saat mode pesawat aktif. */
         val airplaneOnlyForGuard: Boolean = true,
+        /** v1.9: retry maksimum per perintah toggle (root/a11y/manual); 0 = tanpa retry. */
+        val airplaneRetryMax: Int = 2,
+        /** v1.9: timeout total satu operasi pesawat (detik), termasuk menunggu lease network. */
+        val airplaneOpTimeoutSec: Int = 90,
+        /** v1.9: bila operasi gagal di tengah, pastikan pesawat kembali OFF (restore). */
+        val airplaneAutoRecover: Boolean = true,
+        /** v1.9: durasi tahan pesawat ON (detik) sebelum dimatikan lagi. */
+        val airplaneSettleOnSec: Int = 6,
+        /** v1.9: durasi tunggu koneksi kembali setelah OFF (detik). */
+        val airplaneSettleOffSec: Int = 12,
+        /** v1.9: timeout menunggu user men-toggle manual (detik). */
+        val airplaneManualTimeoutSec: Int = 180,
         // ===== Tambahan v1.4 (Settings per-item / 15 pane) =====
         /** URL RPC pernah diedit user — update otomatis tidak menimpa. */
         val rpcUrlUserSet: Boolean = false,
@@ -342,6 +361,12 @@ class AppSettings(private val context: Context) {
             airplaneTileY = p[Keys.airplaneTileY] ?: 140.0,
             airplaneMaxRotationsPerHour = p[Keys.airplaneMaxRotationsPerHour] ?: 6,
             airplaneOnlyForGuard = p[Keys.airplaneOnlyForGuard] ?: true,
+            airplaneRetryMax = p[Keys.airplaneRetryMax] ?: 2,
+            airplaneOpTimeoutSec = p[Keys.airplaneOpTimeoutSec] ?: 90,
+            airplaneAutoRecover = p[Keys.airplaneAutoRecover] ?: true,
+            airplaneSettleOnSec = p[Keys.airplaneSettleOnSec] ?: 6,
+            airplaneSettleOffSec = p[Keys.airplaneSettleOffSec] ?: 12,
+            airplaneManualTimeoutSec = p[Keys.airplaneManualTimeoutSec] ?: 180,
             rpcUrlUserSet = p[Keys.rpcUrlUserSet] ?: false,
             aiUrlUserSet = p[Keys.aiUrlUserSet] ?: false,
             autoGatewayEnabled = p[Keys.autoGatewayEnabled] ?: true,
@@ -414,6 +439,12 @@ class AppSettings(private val context: Context) {
     suspend fun setAirplaneTileY(v: Double) = set(Keys.airplaneTileY, v)
     suspend fun setAirplaneMaxRotationsPerHour(v: Int) = set(Keys.airplaneMaxRotationsPerHour, v)
     suspend fun setAirplaneOnlyForGuard(v: Boolean) = set(Keys.airplaneOnlyForGuard, v)
+    suspend fun setAirplaneRetryMax(v: Int) = set(Keys.airplaneRetryMax, v)
+    suspend fun setAirplaneOpTimeoutSec(v: Int) = set(Keys.airplaneOpTimeoutSec, v)
+    suspend fun setAirplaneAutoRecover(v: Boolean) = set(Keys.airplaneAutoRecover, v)
+    suspend fun setAirplaneSettleOnSec(v: Int) = set(Keys.airplaneSettleOnSec, v)
+    suspend fun setAirplaneSettleOffSec(v: Int) = set(Keys.airplaneSettleOffSec, v)
+    suspend fun setAirplaneManualTimeoutSec(v: Int) = set(Keys.airplaneManualTimeoutSec, v)
 
     // ===== Setter tambahan v1.4 (Settings per-item / 15 pane) =====
     /** Toggle auto-generate DID saat wallet dibuat (kunci did_autogen v1.3.0). */

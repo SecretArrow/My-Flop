@@ -54,7 +54,11 @@ class MinerWatchEngine(
     private val store: JsonStore,
     private val network: FlopNetwork,
     private val agent: AgentEngine,
+    /** v1.9: lease koordinasi network — dipakai fetchMinerCatalog (null=test). */
+    private val lease: NetworkLease? = null,
 ) {
+    // v1.9: catalog fetch + agent calls dikoordinasikan lewat lease yang sama
+    // dengan engine lain (AgentEngine sudah lease-aware di method-nya).
     enum class MinerState { KOSONG, BUSY, OFFLINE, UNKNOWN }
 
     data class MinerInfo(
@@ -206,7 +210,9 @@ class MinerWatchEngine(
         val now = System.currentTimeMillis()
 
         // 1) Katalog (parse defensif: null = gagal/tidak terbaca) + offers usable
-        val catRes = network.fetchMinerCatalog(null)
+        val catRes = lease.withNetworkOrDirect("miner-catalog") {
+            network.fetchMinerCatalog(null)
+        }
         val catalog = if (catRes.code == 200) parseCatalog(catRes.body) else null
         val usable = try {
             agent.fetchOffers(null).filter { agent.offerUsable(it, cfg) }
