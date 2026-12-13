@@ -126,8 +126,11 @@ fun MinersScreen() {
             DebouncedNumberField(
                 label = "Spend per sesi (FLOP)",
                 value = cfg.minerAutoSpendFlop.toString(),
+                decimal = true,
                 onCommit = {
-                    it.toDoubleOrNull()?.let { v -> edit { setMinerAutoSpendFlop(v.coerceAtLeast(0.0)) } }
+                    it.replace(',', '.').toDoubleOrNull()?.let { v ->
+                        edit { setMinerAutoSpendFlop(v.coerceAtLeast(0.0)) }
+                    }
                 },
             )
             DebouncedNumberField(

@@ -69,6 +69,17 @@ class IpGuard(
     private val serializer = MapSerializer(String.serializer(), Assignment.serializer())
     private val mutex = Mutex()
 
+    companion object {
+        /**
+         * Gate murni "guard diberlakukan?" (v1.7.1, open-for-test): guard aktif
+         * bila ipGuardEnabled DAN (airplaneOnlyForGuard == false ATAU pesawat
+         * aktif). Sebelumnya airplaneOnlyForGuard tersimpan + ada UI tapi tidak
+         * pernah dibaca engine — kini acquire/release/statusLine memakai gate ini.
+         */
+        fun guardActive(cfg: AppSettings.Snapshot): Boolean =
+            cfg.ipGuardEnabled && (!cfg.airplaneOnlyForGuard || cfg.airplaneEnabled)
+    }
+
     /** Window assignment: setelah sekian ms, IP dianggap bebas untuk wallet lain. */
     private val staleMs: Long get() {
         // default 10 menit; bisa diperluas via settings nanti
@@ -110,10 +121,14 @@ class IpGuard(
      * Cek + reservasi IP untuk wallet & task. Return true = BOLEH jalan di IP
      * sekarang; false = IP sedang dipakai wallet lain → wallet ini harus SKIP
      * (peringatan sudah di-log & state.blocked diisi untuk notifikasi).
+     *
+     * v1.7.1: kini menghormati setting airplane_only_for_guard — bila true
+     * (default) guard hanya diberlakukan saat rotasi pesawat aktif; bila
+     * false, guard berlaku selalu (perilaku lama) sesuai toggle di IpGuardPane.
      */
     suspend fun acquire(walletAddress: String, task: String): Boolean = mutex.withLock {
         val cfg = settings.snapshot()
-        if (!cfg.ipGuardEnabled) {
+        if (!guardActive(cfg)) {
             _state.value = _state.value.copy(enabled = false)
             return true
         }
@@ -162,7 +177,7 @@ class IpGuard(
 
     /** Lepas reservasi IP (setelah tugas tuntas). */
     suspend fun release(walletAddress: String, task: String? = null) = mutex.withLock {
-        if (!settings.snapshot().ipGuardEnabled) return
+        if (!guardActive(settings.snapshot())) return
         val map = load()
         val ip = map.entries.find {
             it.value.address == walletAddress && (task == null || it.value.task == task)
@@ -189,7 +204,7 @@ class IpGuard(
     /** IP sama dengan pemilik sekarang? (untuk UI di Settings). */
     suspend fun statusLine(): String {
         val cfg = settings.snapshot()
-        if (!cfg.ipGuardEnabled) return "IP-Guard OFF"
+        if (!guardActive(cfg)) return "IP-Guard OFF"
         val ip = currentIp()
         val map = load()
         val owner = map.entries.find { it.value.ip == ip }?.value

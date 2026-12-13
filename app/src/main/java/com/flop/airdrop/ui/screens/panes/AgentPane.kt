@@ -3,6 +3,7 @@ package com.flop.airdrop.ui.screens.panes
 import androidx.compose.runtime.Composable
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.DebouncedNumberField
+import com.flop.airdrop.ui.components.FlopSwitchRow
 import com.flop.airdrop.ui.components.MonoText
 import com.flop.airdrop.ui.components.SectionCard
 import com.flop.airdrop.ui.components.StatusBanner
@@ -36,19 +37,24 @@ fun AgentPane(onExit: () -> Unit) {
                     it.toIntOrNull()?.let { v -> state.edit { setAgentRepeatSec(v.coerceIn(0, 2_592_000)) } }
                 }
                 HintText(
-                    "0 = tanpa repetisi otomatis. Default 86400 (sekali sehari). Sesi agent " +
-                        "mengulang belanja FLOP + refill tiap interval ini bila saldo memenuhi.",
+                    "0 = tanpa jeda antar ronde drain (belanja beruntun, perilaku lama). " +
+                        "Default 86400 (sekali sehari) dipakai sebagai jeda antar ronde " +
+                        "pembelian otomatis miner-watch (agent_repeat_sec).",
                 )
             }
         }
 
         item {
             SectionCard("Batas Belanja") {
-                DebouncedNumberField("Cap escrow maksimum (FLOP)", cfg.agentMaxFlopCap.toString()) {
-                    it.toDoubleOrNull()?.let { v -> state.edit { setAgentMaxFlopCap(v.coerceIn(0.1, 100.0)) } }
+                DebouncedNumberField("Cap escrow maksimum (FLOP)", cfg.agentMaxFlopCap.toString(), decimal = true) {
+                    it.replace(',', '.').toDoubleOrNull()?.let { v ->
+                        state.edit { setAgentMaxFlopCap(v.coerceIn(0.1, 100.0)) }
+                    }
                 }
-                DebouncedNumberField("Spend minimum (FLOP)", cfg.agentMinFlop.toString()) {
-                    it.toDoubleOrNull()?.let { v -> state.edit { setAgentMinFlop(v.coerceIn(0.0, 100.0)) } }
+                DebouncedNumberField("Spend minimum (FLOP)", cfg.agentMinFlop.toString(), decimal = true) {
+                    it.replace(',', '.').toDoubleOrNull()?.let { v ->
+                        state.edit { setAgentMinFlop(v.coerceIn(0.0, 100.0)) }
+                    }
                 }
                 HintText(
                     "Default 0.5 FLOP (v1.5) — wallet low-balance tetap bisa belanja saat ada " +
@@ -66,18 +72,27 @@ fun AgentPane(onExit: () -> Unit) {
         }
 
         item {
-            SectionCard("Faucet & Verifikasi (read-only)") {
+            SectionCard("Faucet & Verifikasi") {
                 HintText(
-                    "Nilai ini dikelola engine sesi agent (dipakai refill antar-sesi) dan " +
-                        "ditampilkan sebagai informasi:",
+                    "Nilai ini dibaca engine sesi agent saat starter sweep / verifikasi voucher:",
                 )
-                MonoText("retry faucet refill: ${cfg.agentFaucetRetries}x", maxLines = 1)
-                MonoText("delay antar retry: ${cfg.agentFaucetMinIntervalSec}s (min)", maxLines = 1)
-                MonoText("verify tries: ${cfg.agentVerifyTries}x tiap ${cfg.agentVerifyDelaySec}s", maxLines = 1)
-                MonoText(
-                    "refill sebelum sesi: ${if (cfg.agentRefillBeforeSession) "aktif" else "nonaktif"}",
-                    maxLines = 1,
-                )
+                FlopSwitchRow(
+                    title = "Refill setelah starter spend",
+                    subtitle = "Klaim faucet ulang otomatis setelah sesi starter sukses.",
+                    checked = cfg.agentRefillBeforeSession,
+                ) { state.edit { setAgentRefillBeforeSession(it) } }
+                DebouncedNumberField("Retry faucet refill (x)", cfg.agentFaucetRetries.toString()) {
+                    it.toIntOrNull()?.let { v -> state.edit { setAgentFaucetRetries(v.coerceIn(1, 20)) } }
+                }
+                DebouncedNumberField("Delay antar retry (detik, minimum)", cfg.agentFaucetMinIntervalSec.toString()) {
+                    it.toIntOrNull()?.let { v -> state.edit { setAgentFaucetMinIntervalSec(v.coerceIn(0, 3600)) } }
+                }
+                DebouncedNumberField("Verify tries (x)", cfg.agentVerifyTries.toString()) {
+                    it.toIntOrNull()?.let { v -> state.edit { setAgentVerifyTries(v.coerceIn(1, 30)) } }
+                }
+                DebouncedNumberField("Delay verifikasi (detik)", cfg.agentVerifyDelaySec.toString()) {
+                    it.toIntOrNull()?.let { v -> state.edit { setAgentVerifyDelaySec(v.coerceIn(1, 120)) } }
+                }
             }
         }
     }

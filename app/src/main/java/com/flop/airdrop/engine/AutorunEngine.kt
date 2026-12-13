@@ -723,7 +723,10 @@ class AutorunEngine(
         // kerjakan wallet ini; selesai → pemakaian IP dicatat & siklus lanjut.
         // Bila rotasi nonaktif / gagal → wallet di-SKIP dengan peringatan
         // (permintaan: "beri peringatan dan tak usah dikerjakan").
-        if (ipGuard != null && cfg.ipGuardEnabled) {
+        // v1.7.1: gate lengkap (ipGuardEnabled + airplaneOnlyForGuard) dihitung
+        // DI DALAM IpGuard.acquire — tidak lagi pre-check di sini supaya rotasi
+        // hanya dipicu KEBUTUHAN guard bila flag "hanya saat pesawat" aktif.
+        if (ipGuard != null) {
             var allowed = ipGuard.acquire(w.address, "faucet")
             if (!allowed) {
                 if (cfg.airplaneEnabled && airplane != null) {

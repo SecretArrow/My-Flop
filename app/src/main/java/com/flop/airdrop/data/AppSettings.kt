@@ -407,6 +407,18 @@ class AppSettings(private val context: Context) {
     /** Interval repetisi sesi agent (detik) — kunci agent_repeat_sec sudah ada
      *  di v1.3.0 tanpa setter; kini diekspos untuk AgentPane. */
     suspend fun setAgentRepeatSec(v: Int) = set(Keys.agentRepeatSec, v)
+    // v1.7.1: setter untuk kunci agent v1.3.0 yang sebelumnya tidak diekspos
+    // (AgentPane kini editable — engine sudah membaca nilainya).
+    /** Verify tries sesi agent (polling voucher). */
+    suspend fun setAgentVerifyTries(v: Int) = set(Keys.agentVerifyTries, v)
+    /** Delay antar polling verifikasi voucher (detik). */
+    suspend fun setAgentVerifyDelaySec(v: Int) = set(Keys.agentVerifyDelaySec, v)
+    /** Refill otomatis setelah starter spend (starter sweep AgentEngine). */
+    suspend fun setAgentRefillBeforeSession(v: Boolean) = set(Keys.agentRefillBeforeSession, v)
+    /** Jeda minimum antar klaim faucet refill (detik). */
+    suspend fun setAgentFaucetMinIntervalSec(v: Int) = set(Keys.agentFaucetMinIntervalSec, v)
+    /** Retry klaim faucet refill. */
+    suspend fun setAgentFaucetRetries(v: Int) = set(Keys.agentFaucetRetries, v)
     /** Flag URL RPC diedit user — AutoGateway tidak boleh menimpa. */
     suspend fun setRpcUrlUserSet(v: Boolean) = set(Keys.rpcUrlUserSet, v)
     /** URL RPC aktif — dipakai AutoGateway (switchRpc/ensureDefaults). */

@@ -47,16 +47,18 @@ fun ParticipantsSettingsPane(onExit: () -> Unit) {
                 DebouncedNumberField(
                     "Target klaim harian (FLOP)",
                     cfg.participantDailyTargetFlop.toString(),
+                    decimal = true,
                 ) {
-                    it.toDoubleOrNull()?.let { v ->
+                    it.replace(',', '.').toDoubleOrNull()?.let { v ->
                         state.edit { setParticipantDailyTargetFlop(v.coerceIn(0.0, 10_000.0)) }
                     }
                 }
                 DebouncedNumberField(
                     "Saldo minimum partisipan (FLOP)",
                     cfg.minParticipantBalanceFlop.toString(),
+                    decimal = true,
                 ) {
-                    it.toDoubleOrNull()?.let { v ->
+                    it.replace(',', '.').toDoubleOrNull()?.let { v ->
                         state.edit { setMinParticipantBalanceFlop(v.coerceIn(0.0, 10_000.0)) }
                     }
                 }

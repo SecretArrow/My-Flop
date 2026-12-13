@@ -7,15 +7,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.flop.airdrop.FlopApp
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.FlopBadge
 import com.flop.airdrop.ui.components.MonoText
 import com.flop.airdrop.ui.components.SectionCard
 import com.flop.airdrop.ui.components.StatusBanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,12 +31,75 @@ import androidx.compose.material3.OutlinedButton
  * RPC URL kini bisa diedit (set flag rpcUrlUserSet — kunci baru v1.4 agar
  * auto-normalisasi tidak menimpa), faucet URL read-only info, timeout, dan
  * genesis hash.
+ *
+ * v1.7.1: tombol "Tes koneksi" per endpoint — RPC dites POST
+ * chain_getBlockHash (padanan health-check AutoGatewayEngine) + faucet
+ * dites GET /chain; latensi & hasil ditampilkan inline.
  */
 @Composable
 fun EndpointPane(onExit: () -> Unit) {
     val state = rememberPaneState()
     val cfg = state.cfg ?: return
+    val scope = rememberCoroutineScope()
+    val engine = FlopApp.instance.engine
     var banner by remember { mutableStateOf<Pair<BannerKind, String>?>(null) }
+    var busyTest by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+
+    /** Health-check ringan RPC: POST chain_getBlockHash (pola AutoGateway). */
+    suspend fun tesRpc(url: String): Pair<Boolean, Long> = withContext(Dispatchers.IO) {
+        val t0 = System.currentTimeMillis()
+        val res = try {
+            engine.network.httpJson(
+                url, "POST",
+                """{"jsonrpc":"2.0","id":1,"method":"chain_getBlockHash","params":["0"]}""",
+                mapOf("Content-Type" to "application/json"),
+                timeoutSec = 10,
+            )
+        } catch (_: Exception) {
+            null
+        }
+        val lat = System.currentTimeMillis() - t0
+        (res != null && res.code == 200 && res.body.contains("\"result\"")) to lat
+    }
+
+    /** Health-check ringan faucet: GET /chain (endpoint metadata publik). */
+    suspend fun tesFaucet(url: String): Pair<Boolean, Long> = withContext(Dispatchers.IO) {
+        val t0 = System.currentTimeMillis()
+        val res = try {
+            engine.network.httpJson("${url.trimEnd('/')}/chain", "GET", timeoutSec = 10)
+        } catch (_: Exception) {
+            null
+        }
+        val lat = System.currentTimeMillis() - t0
+        (res != null && res.code == 200) to lat
+    }
+
+    fun jalankanTes(rpc: Boolean) {
+        if (busyTest) return
+        busyTest = true
+        testResult = null
+        scope.launch {
+            try {
+                val hasil = if (rpc) tesRpc(cfg.rpcUrl.trim()) else tesFaucet(cfg.faucetUrl)
+                val label = if (rpc) "RPC ${cfg.rpcUrl.trim()}" else "faucet ${cfg.faucetUrl.trim()}"
+                testResult = if (hasil.first) {
+                    "SEHAT — $label merespons (${hasil.second} ms)"
+                } else {
+                    "GAGAL — $label tidak merespons (cek URL/jaringan; ${hasil.second} ms)"
+                }
+                banner = if (hasil.first) {
+                    BannerKind.SUCCESS to "tes $label: sehat (${hasil.second} ms)"
+                } else {
+                    BannerKind.ERROR to "tes $label: gagal — periksa URL & koneksi internet"
+                }
+            } catch (e: Exception) {
+                banner = BannerKind.ERROR to "tes gagal: ${e.message ?: e::class.java.simpleName}"
+            } finally {
+                busyTest = false
+            }
+        }
+    }
 
     PaneScaffold(
         header = "Endpoint & Jaringan",
@@ -55,7 +123,7 @@ fun EndpointPane(onExit: () -> Unit) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                androidx.compose.material3.OutlinedButton(onClick = {
+                OutlinedButton(onClick = {
                     val cleaned = rpcText.trim()
                     if (cleaned.isBlank()) {
                         banner = BannerKind.WARN to "URL kosong — RPC tidak diubah."
@@ -67,6 +135,10 @@ fun EndpointPane(onExit: () -> Unit) {
                         banner = BannerKind.SUCCESS to "RPC disimpan & ditandai \"diedit user\"."
                     }
                 }) { Text("Simpan RPC URL") }
+                OutlinedButton(
+                    onClick = { jalankanTes(rpc = true) },
+                    enabled = !busyTest && cfg.rpcUrl.isNotBlank(),
+                ) { Text(if (busyTest) "Menguji…" else "Tes koneksi RPC") }
                 if (cfg.rpcUrlUserSet) {
                     HintText("URL ini ditandai \"diedit user\" — gateway otomatis tidak akan menimpanya.")
                 } else {
@@ -76,19 +148,28 @@ fun EndpointPane(onExit: () -> Unit) {
         }
 
         item {
-            SectionCard("Faucet (read-only)") {
+            SectionCard("Faucet") {
                 HintText(
                     "Endpoint faucet dipakai FaucetClient untuk klaim starter/refill. " +
                         "URL-nya dikelola app; lihat log Worker untuk response terbaru.",
                 )
                 MonoText("faucet: ${cfg.faucetUrl}")
+                OutlinedButton(
+                    onClick = { jalankanTes(rpc = false) },
+                    enabled = !busyTest && cfg.faucetUrl.isNotBlank(),
+                ) { Text(if (busyTest) "Menguji…" else "Tes koneksi faucet") }
                 MonoText("flopmesh: https://flopmesh.com")
                 MonoText("genesis: ${cfg.genesisHash.take(18)}…", maxLines = 1)
             }
         }
 
         item {
-            SectionCard("Timeout & Keandalan") {
+            SectionCard("Hasil Tes & Keandalan") {
+                testResult?.let {
+                    val sehat = it.startsWith("SEHAT")
+                    FlopBadge(if (sehat) "SEHAT" else "GAGAL", ok = sehat)
+                    Spacer(Modifier.height(6.dp))
+                }
                 MonoText("timeout request: ${cfg.requestTimeoutSec}s", maxLines = 1)
                 MonoText("delay antar request: ${cfg.requestDelaySec}s", maxLines = 1)
                 MonoText("retry backoff: ${cfg.retryBackoffSec}s (max ${cfg.maxRetryAttempts}x)", maxLines = 1)

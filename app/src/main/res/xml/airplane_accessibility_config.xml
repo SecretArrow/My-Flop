@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Konfigurasi AccessibilityService FLOP: hanya untuk gesture toggle
-     Mode Pesawat (quick settings). Tidak membaca layar / teks apa pun. -->
+     Mode Pesawat (quick settings). Tidak membaca layar / teks apa pun.
+     v1.8: typeWindowsChanged agar service menerima event panel quick
+     settings; summary + settingsActivity agar halaman service di
+     Settings > Accessibility tampil lengkap & tombol Pengaturan membuka app. -->
 <accessibility-service
     xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="false"
     android:description="@string/airplane_a11y_desc"
-    android:notificationTimeout="100" />
+    android:summary="@string/airplane_a11y_summary"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.flop.airdrop.ui.SettingsItemActivity" />

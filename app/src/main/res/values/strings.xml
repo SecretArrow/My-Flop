@@ -11,4 +11,5 @@
     <string name="notif_action_pause">Pause</string>
     <string name="notif_action_resume">Resume</string>
     <string name="airplane_a11y_desc">Toggle Mode Pesawat via gesture untuk rotasi IP (fitur IP-Guard). Tidak membaca isi layar.</string>
+    <string name="airplane_a11y_summary">Digunakan app untuk menyalakan/mematikan Mode Pesawat otomatis (rotasi IP). Tidak membaca layar.</string>
 </resources>

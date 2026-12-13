@@ -210,7 +210,9 @@ class FlopWorkerService : Service() {
                 var prevFree = -1
                 engine.minerWatch.status.collect { ws ->
                     val cfg = engine.settings.snapshot()
-                    if (cfg.minerNotifyOnFree && ws.freeCount > 0 && ws.freeCount != prevFree) {
+                    if (cfg.minerNotifyOnFree && cfg.notificationsEnabled &&
+                        ws.freeCount > 0 && ws.freeCount != prevFree
+                    ) {
                         prevFree = ws.freeCount
                         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
                         nm.notify(
@@ -225,11 +227,18 @@ class FlopWorkerService : Service() {
                 }
             }
 
-            // (c) Event faucet: batch selesai → status; kritis → critical.
+            // (c) Event faucet: batch selesai → status (bila notifyBatchSummary
+            //     aktif); kritis → critical (bila notifyCritical aktif). Keduanya
+            //     tunduk master toggle notificationsEnabled (v1.7.1 — sebelumnya
+            //     setting tersimpan tapi tidak pernah dibaca service).
             launch {
                 for (ev in engine.faucet.events) {
+                    // v1.7.1: baca setting aman — kegagalan baca DataStore tidak
+                    // boleh mematikan collector event (fallback: kirim notifikasi).
+                    val cfg = runCatching { engine.settings.snapshot() }.getOrNull()
                     when (ev) {
                         is FaucetEngine.Event.BatchDone -> {
+                            if (cfg != null && (!cfg.notificationsEnabled || !cfg.notifyBatchSummary)) continue
                             val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
                             val s = ev.summary
                             nm.notify(
@@ -243,6 +252,7 @@ class FlopWorkerService : Service() {
                             )
                         }
                         is FaucetEngine.Event.Critical -> {
+                            if (cfg != null && (!cfg.notificationsEnabled || !cfg.notifyCritical)) continue
                             val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
                             nm.notify(
                                 Notifications.ID_CRITICAL,
@@ -473,6 +483,11 @@ class FlopWorkerService : Service() {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         val lastByCat = HashMap<String, Long>()
         LogHub.events.collect { e ->
+            // v1.7.1: master toggle notifikasi dihormati — matikan = tidak ada
+            // notifikasi realtime sama sekali.
+            if (!(application as FlopApp).engine.settings.snapshot().notificationsEnabled) {
+                return@collect
+            }
             val cat = when {
                 e.message.contains("klaim OK") -> "claim_ok"
                 e.message.contains("sesi OK") || e.message.contains("auto-drain OK") -> "spend_ok"
@@ -519,8 +534,15 @@ class FlopWorkerService : Service() {
                 initialized = true
                 return@collect
             }
+            // v1.7.1: hasil sukses butuh notificationsEnabled+notifyBatchSummary;
+            // hasil gagal butuh notificationsEnabled+notifyCritical (selaras
+            // dengan makna channel STATUS/CRITICAL di NotificationsPane).
+            val cfg = app.engine.settings.snapshot()
             for (r in st.history) {
                 if (r.atMs > (lastSeen[r.kind] ?: 0L)) {
+                    if (!cfg.notificationsEnabled) continue
+                    if (r.ok && !cfg.notifyBatchSummary) continue
+                    if (!r.ok && !cfg.notifyCritical) continue
                     lastSeen[r.kind] = r.atMs
                     nm.notify(
                         Notifications.ID_MANUAL + manualNotifCounter.getAndIncrement() % 50,
@@ -551,6 +573,9 @@ class FlopWorkerService : Service() {
                 initialized = true
                 return@collect
             }
+            // v1.7.1: notifikasi jurnal tunduk master toggle + channel ringkasan.
+            val cfg = app.engine.settings.snapshot()
+            if (!cfg.notificationsEnabled || !cfg.notifyBatchSummary) return@collect
             for (e in list) {
                 if (e.id in seen) continue
                 if (e.status == SpendJournal.STATUS_FAILED || e.status == SpendJournal.STATUS_NEEDS_REVIEW) {

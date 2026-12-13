@@ -420,6 +420,16 @@ class MinerWatchEngine(
                     break
                 }
 
+                // v1.7.1: jeda antar ronde drain memakai agent_repeat_sec
+                // (kunci v1.3.0 "interval repetisi sesi agent" yang sebelumnya
+                // tidak pernah dibaca engine) — 0 = langsung lanjut (perilaku
+                // lama); nilai besar mencegah sesi beruntun terlalu rapat.
+                val repeatPauseSec = cfg.agentRepeatSec
+                if (repeatPauseSec > 0 && repeatPauseSec < 86_400) {
+                    LogHub.info("drain: jeda ronde $repeatPauseSec s (agent_repeat_sec)")
+                    delay(repeatPauseSec * 1000L)
+                }
+
                 // Ambil ULANG offers untuk ronde berikutnya (re-check real-time).
                 val fresh = try {
                     agent.fetchOffers(null).filter { agent.offerUsable(it, cfg) }

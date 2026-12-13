@@ -64,7 +64,7 @@ fun AutorunPane(onExit: () -> Unit) {
                 DebouncedNumberField("Delay antar request (detik)", cfg.requestDelaySec.toString()) {
                     it.toDoubleOrNull()?.let { v -> state.edit { setRequestDelaySec(v.coerceIn(0.0, 60.0)) } }
                 }
-                DebouncedNumberField("Rounds per wallet (0 = cap harian)", cfg.faucetMaxRounds.toString()) {
+                DebouncedNumberField("Rounds per wallet (0 = 1 round)", cfg.faucetMaxRounds.toString()) {
                     it.toIntOrNull()?.let { v -> state.edit { setFaucetMaxRounds(v.coerceIn(0, 10)) } }
                 }
                 FlopSwitchRow("Loop berkelanjutan", null, cfg.loop) {

@@ -2,12 +2,14 @@ package com.flop.airdrop.ui.screens.panes
 
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.DebouncedNumberField
@@ -17,6 +19,7 @@ import com.flop.airdrop.ui.components.SectionCard
 import com.flop.airdrop.ui.components.StatusBanner
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.unit.dp
 
 /**
@@ -65,6 +68,32 @@ fun WalletPane(onExit: () -> Unit) {
                     "Kosong = mode satu seed per wallet. Master mnemonic dipakai untuk " +
                         "derivasi hard-junction (master//N) — jangan bagikan ke siapa pun.",
                 )
+                // v1.7.1: field edit — sebelumnya hanya bisa dilihat/disalin,
+                // tidak ada cara mengatur master mnemonic dari UI (fitur
+                // "derivasi master//N" diiklankan toggle tapi tak terpakai).
+                var mnemonicText by remember(cfg.masterMnemonic) { mutableStateOf(cfg.masterMnemonic) }
+                OutlinedTextField(
+                    value = mnemonicText,
+                    onValueChange = { mnemonicText = it },
+                    label = { Text("Master mnemonic (12/24 kata, opsional)") },
+                    singleLine = false,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(onClick = {
+                    val cleaned = mnemonicText.trim()
+                    if (cleaned.isBlank()) {
+                        state.edit { setMasterMnemonic("") }
+                        banner = BannerKind.INFO to "master mnemonic dikosongkan — kembali ke mode satu seed per wallet."
+                    } else {
+                        val words = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
+                        if (words.size != 12 && words.size != 24) {
+                            banner = BannerKind.WARN to "mnemonic harus 12 atau 24 kata (terdeteksi ${words.size})."
+                        } else {
+                            state.edit { setMasterMnemonic(cleaned) }
+                            banner = BannerKind.SUCCESS to "master mnemonic disimpan — wallet baru (saat one-seed OFF) diturunkan dari mnemonic ini."
+                        }
+                    }
+                }) { Text("Simpan master mnemonic") }
                 if (showMnemonic) {
                     MonoText(cfg.masterMnemonic.ifBlank { "(kosong — belum diatur)" }, maxLines = 4)
                     Row(

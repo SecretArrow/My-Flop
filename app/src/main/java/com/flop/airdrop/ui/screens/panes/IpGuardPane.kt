@@ -51,7 +51,9 @@ fun IpGuardPane(onExit: () -> Unit) {
                 )
                 FlopSwitchRow(
                     title = "Hanya saat Mode Pesawat aktif",
-                    subtitle = "Guard diberlakukan hanya ketika rotasi pesawat menyala.",
+                    subtitle = "Guard diberlakukan hanya ketika rotasi pesawat menyala. " +
+                        (if (cfg.airplaneEnabled) "Sekarang: pesawat AKTIF — guard berjalan."
+                        else "Sekarang: pesawat nonaktif — guard dilepas."),
                     checked = cfg.airplaneOnlyForGuard,
                 ) { state.edit { setAirplaneOnlyForGuard(it) } }
             }
@@ -59,10 +61,20 @@ fun IpGuardPane(onExit: () -> Unit) {
 
         item {
             SectionCard("Status Live") {
+                // v1.7.1: status gate dari snapshot setting (sinkron dengan
+                // IpGuard.guardActive) — tidak lagi bergantung acquire terakhir.
+                val gateOn = cfg.ipGuardEnabled &&
+                    (!cfg.airplaneOnlyForGuard || cfg.airplaneEnabled)
                 FlopBadge(
-                    if (guardState.enabled) "GUARD AKTIF" else "GUARD NONAKTIF",
-                    ok = guardState.enabled,
+                    if (gateOn) "GUARD AKTIF" else "GUARD NONAKTIF",
+                    ok = gateOn,
                 )
+                if (cfg.airplaneOnlyForGuard && !cfg.airplaneEnabled) {
+                    HintText(
+                        "Guard dilepas sementara: flag \"hanya saat Mode Pesawat\" aktif " +
+                            "tetapi rotasi pesawat belum dinyalakan (pane Mode Pesawat).",
+                    )
+                }
                 Spacer(
                     Modifier.height(6.dp)
                 )

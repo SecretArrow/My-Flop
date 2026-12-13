@@ -64,11 +64,15 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- AccessibilityService untuk toggle Mode Pesawat via gesture
-             (user harus mengaktifkan manual di Settings > Accessibility). -->
+        <!-- AccessibilityService untuk toggle Mode Pesawat via gesture.
+             v1.7.0 FIX: exported="false" membuat sistem tidak bisa bind →
+             toggle di Settings > Accessibility tidak pernah aktif. Service
+             dengan intent-filter WAJIB exported="true" (tetap aman karena
+             hanya sistem dengan BIND_ACCESSIBILITY_SERVICE yang bisa bind).
+             v1.7: kelas dipindah ke paket service agar bersih. -->
         <service
-            android:name=".engine.AirplaneAccessibilityService"
-            android:exported="false"
+            android:name=".service.AirplaneAccessibilityService"
+            android:exported="true"
             android:label="FLOP Airplane Toggle"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

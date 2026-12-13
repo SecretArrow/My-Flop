@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Accessibility
 import androidx.compose.material.icons.filled.AirplanemodeActive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudDone
@@ -91,6 +92,10 @@ fun SettingsScreen(onOpenPane: ((String) -> Unit)? = null) {
         HubItem(
             SettingsItemActivity.PANE_AIRPLANE, "Mode Pesawat",
             "Rotasi IP otomatis: adb / accessibility / manual", Icons.Filled.AirplanemodeActive,
+        ),
+        HubItem(
+            SettingsItemActivity.PANE_A11Y_GUIDE, "Panduan Aksesibilitas",
+            "Langkah aktifkan service toggle Mode Pesawat", Icons.Filled.Accessibility,
         ),
         HubItem(
             SettingsItemActivity.PANE_NOTIFICATIONS, "Notifikasi",

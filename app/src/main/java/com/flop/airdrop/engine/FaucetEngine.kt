@@ -477,9 +477,14 @@ class FaucetEngine(
                         }
                         if (outcome == "NET") proxyPool?.markBad(proxy)
                         proxy = if (cfg.useProxy) proxyPool?.next() else null
+                        // v1.7.1: delay retry generik kini memakai auto_retry_delay_sec
+                        // (kunci v1.3.0 yang sebelumnya tidak pernah dibaca engine);
+                        // retry_backoff_sec tetap berlaku utk backoff eksponensial NET.
                         val retrySec = result.retryAfterSec?.coerceAtMost(90L)
                             ?: when (outcome) {
-                                "BUSY" -> 5L; "COOLDOWN" -> 60L; "PENDING" -> 60L; else -> cfg.retryBackoffSec.toLong()
+                                "BUSY" -> 5L; "COOLDOWN" -> 60L; "PENDING" -> 60L
+                                "NET" -> (cfg.retryBackoffSec.toLong().coerceAtLeast(1L)) * attempt
+                                else -> cfg.autoRetryDelaySec.toLong().coerceAtLeast(1L)
                             }
                         if (!cfg.autoRetryUntilSuccess || attempt >= maxAttempts) {
                             st.pending = true; st.http = result.httpCode; st.reason = result.refusal
@@ -585,9 +590,11 @@ class FaucetEngine(
             return false
         }
         val cfg = settings.snapshot()
-        // IP-Guard untuk klaim tunggal (manual/autorun): IP dipakai wallet lain
-        // → peringatan + skip (rotasi pesawat ditangani pemanggil/Autorun).
-        if (ipGuard != null && cfg.ipGuardEnabled) {
+        // IP-Guard untuk klaim tunggal (manual/autorun): gate "guard aktif?"
+        // (ipGuardEnabled + airplaneOnlyForGuard) dihitung DI DALAM IpGuard.
+        // acquire → IP dipakai wallet lain → peringatan + skip (rotasi
+        // pesawat ditangani pemanggil/Autorun).
+        if (ipGuard != null) {
             val allowed = ipGuard.acquire(w.address, "faucet")
             if (!allowed) {
                 LogHub.warn("#${w.id} ${short(w.address)} klaim diblokir IP-Guard — ${ipGuard.state.value.lastBlockedReason ?: "IP dipakai wallet lain"}")

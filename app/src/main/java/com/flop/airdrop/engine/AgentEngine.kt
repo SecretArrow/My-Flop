@@ -255,6 +255,10 @@ class AgentEngine(
     /**
      * Starter: wallet saldo kecil yang belum pernah spend — sesi minEscrow
      * termurah lalu auto-refill (spec 04 §5).
+     *
+     * v1.7.1: auto-refill kini benar-benar menjalankan klaim faucet (dulu
+     * hanya log) dan menghormati setting agent_refill_before_session /
+     * agent_faucet_retries (kunci v1.3.0 yang sebelumnya tidak dibaca).
      */
     suspend fun runStarterSweep(onEach: suspend (Int, Int, String) -> Unit): Int {
         val cfg = settings.snapshot()
@@ -273,10 +277,20 @@ class AgentEngine(
             val item = PlanItem(w, balance, cheapest.minEscrow, cheapest, "planned")
             val res = runSession(item, "starter spend")
             if (res.ok || res.status == "unverified") {
-                // auto-refill setelah spend
-                val refill = faucetEngine.let { eng ->
-                    LogHub.info("starter #${w.id}: refill otomatis")
-                    1 // refill path: claim faucet engine sudah handle
+                // v1.7.1: refill setelah starter spend — jalankan klaim faucet
+                // nyata (agent_refill_before_session ON, default) dengan retry
+                // sesuai agent_faucet_retries; OFF = hanya catat.
+                if (cfg.agentRefillBeforeSession) {
+                    LogHub.info("starter #${w.id}: refill otomatis (${cfg.agentFaucetRetries}x)")
+                    val refilled = faucetEngine.singleClaim(
+                        w,
+                        maxAttempts = cfg.agentFaucetRetries.coerceAtLeast(1),
+                    )
+                    LogHub.info(
+                        "starter #${w.id}: refill ${if (refilled) "OK" else "gagal/queued"}"
+                    )
+                } else {
+                    LogHub.info("starter #${w.id}: refill dilewati (agent_refill_before_session nonaktif)")
                 }
                 count++
             }

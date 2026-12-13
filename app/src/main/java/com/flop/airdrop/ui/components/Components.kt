@@ -371,16 +371,27 @@ fun NumberField(label: String, value: String, onCommit: (String) -> Unit) {
  * TextField angka dengan DEBOUNCE 600ms: onCommit hanya dipanggil 600ms
  * setelah ketikan terakhir (LaunchedEffect + snapshotFlow debounce), lalu
  * hanya bila isi berbeda dari nilai terakhir yang dikomit.
+ *
+ * v1.7.1: [decimal] true memakai KeyboardType.Decimal (field FLOP seperti
+ * "Cap escrow maksimum 9.9" kini bisa diketik titik/koma — sebelumnya
+ * keyboard Number membloknya sehingga nilai desimal tak bisa diedit).
  */
 @OptIn(FlowPreview::class)
 @Composable
-fun DebouncedNumberField(label: String, value: String, onCommit: (String) -> Unit) {
+fun DebouncedNumberField(
+    label: String,
+    value: String,
+    decimal: Boolean = false,
+    onCommit: (String) -> Unit,
+) {
     var text by remember(value) { mutableStateOf(value) }
     OutlinedTextField(
         value = text,
         onValueChange = { text = it },
         label = { Text(label) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number
+        ),
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )

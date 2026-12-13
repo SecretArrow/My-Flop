@@ -2,56 +2,28 @@ package com.flop.airdrop.engine
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.wifi.WifiManager
-import android.os.Build
 import android.provider.Settings
-import android.text.TextUtils
 import com.flop.airdrop.data.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 /**
  * AIRPLANE MODE ROTATOR — ganti IP dengan on/off Mode Pesawat (fitur on/off
- * di Settings; metode: ADB root / Accessibility / manual oleh pengguna).
- *
- * Alur sesuai permintaan:
- *  1. Tugas untuk wallet A berjalan di IP-1 (mis. klaim faucet).
- *  2. Ada tugas wallet B yang butuh IP berbeda → engine MENAHAN tugas wallet B
- *     (deferred), lalu:
- *       a. nyalakan Mode Pesawat (put airplane ON)  → koneksi putus, IP lepas
- *       b. tunggu [SETTLE_ON_MS], matikan Mode Pesawat (OFF)  → koneksi baru,
- *          operator memberi IP baru (biasanya berbeda)
- *       c. tunggu [SETTLE_OFF_MS] + verifikasi IP benar-benar berubah
- *  3. Jalankan tugas wallet B di IP baru; setelah selesai → kembali rotasi
- *     bila ada tugas wallet lain menunggu, atau lanjut pekerjaan sebelumnya.
- *
- * Metode toggle (urut prioritas, dipilih user di Settings):
- *  - ADB_ROOT   : shell "settings put global airplane_mode_on 1/0" + broadcast
- *                 (butuh root + adb wifi; untuk ponsel root via adb shell).
- *  - ACCESSIBILITY: pakai AccessibilityService global action / gesture —
- *                 user harus aktifkan service di Settings Android; app
- *                 membuka panel quick settings lalu gesture tap ikon pesawat
- *                 (posisi ikon disetel user atau auto-detect).
- *  - MANUAL     : app hanya MENUNJUKKAN notifikasi + banner instruksi
- *                 "Nyalakan/matikan Mode Pesawat sekarang"; user toggle
- *                 sendiri; app mendeteksi koneksi hilang/kembali via
- *                 ConnectivityManager dan lanjut otomatis saat online.
- *
- * Semua rotasi di-guard mutex (satu rotasi pada satu waktu) + batas jumlah
- * per jam (airplaneMaxRotationsPerHour) supaya tidak dianggap kasar oleh OS.
+ * di Settings; metode: ADB root / Accessibility / manual oleh pengguna /
+ * "auto" — di-resolve saat rotasi: root bila ada, lalu a11y bila aktif,
+ * else manual).
+ * Service a11y-nya sendiri ada di service/AirplaneAccessibilityService.kt.
  */
 class AirplaneModeRotator(
     private val appContext: Context,
@@ -61,7 +33,16 @@ class AirplaneModeRotator(
     private val scope: CoroutineScope,
 ) {
 
-    enum class Method { ADB_ROOT, ACCESSIBILITY, MANUAL }
+    enum class Method {
+        ADB_ROOT, ACCESSIBILITY, MANUAL;
+
+        /** Label tampilan untuk UI (Indonesia). */
+        fun displayName(): String = when (this) {
+            ADB_ROOT -> "Root (su)"
+            ACCESSIBILITY -> "Accessibility"
+            MANUAL -> "Manual"
+        }
+    }
 
     data class Rotation(
         val seq: Int,
@@ -112,14 +93,29 @@ class AirplaneModeRotator(
      */
     suspend fun rotateOnce(reason: String): Rotation = mutex.withLock {
         val cfg = settings.snapshot()
-        val method = when (cfg.airplaneMethod.lowercase()) {
-            "adb_root", "adb", "root" -> Method.ADB_ROOT
-            "accessibility", "a11y" -> Method.ACCESSIBILITY
-            else -> Method.MANUAL
+        // Parsing metode dari konfigurasi (string) — "auto" di-resolve saat runtime:
+        // root bila tersedia, lalu accessibility bila service aktif, kalau tidak manual.
+        val rawMethod = cfg.airplaneMethod.lowercase().trim()
+        val method: Method
+        val methodUsedLabel: String
+        when (rawMethod) {
+            "adb_root", "adb", "root" -> { method = Method.ADB_ROOT; methodUsedLabel = Method.ADB_ROOT.name }
+            "accessibility", "a11y" -> { method = Method.ACCESSIBILITY; methodUsedLabel = Method.ACCESSIBILITY.name }
+            "manual" -> { method = Method.MANUAL; methodUsedLabel = Method.MANUAL.name }
+            "auto" -> {
+                method = resolveAutoMethod()
+                methodUsedLabel = "AUTO→${method.name}"
+                LogHub.info("airplane: metode auto di-resolve → ${method.name}")
+            }
+            else -> {
+                method = Method.MANUAL
+                methodUsedLabel = "MANUAL"
+                LogHub.warn("airplane: metode tidak dikenal \"$rawMethod\" — fallback manual")
+            }
         }
         val seq = seqCounter.incrementAndGet()
         val ipBefore = ipGuard.currentIp(force = true)
-        var r = Rotation(seq, reason, System.currentTimeMillis(), ipBefore = ipBefore, methodUsed = method.name)
+        var r = Rotation(seq, reason, System.currentTimeMillis(), ipBefore = ipBefore, methodUsed = methodUsedLabel)
 
         LogHub.info("airplane[$seq]: mulai rotasi — alasan: $reason (metode $method)")
 
@@ -230,18 +226,18 @@ class AirplaneModeRotator(
     }
 
     /** Accessibility: buka quick settings lalu dispatch gesture tap. */
-    private fun toggleAccessibility(on: Boolean): Boolean {
-        val svc = AirplaneAccessibilityService.instance ?: run {
+    private suspend fun toggleAccessibility(on: Boolean): Boolean {
+        val svc = com.flop.airdrop.service.AirplaneAccessibilityService.instance ?: run {
             LogHub.warn("airplane a11y: service belum aktif — aktifkan di Settings Android > Accessibility")
             return false
         }
         return try {
             // 1) buka panel quick settings (global action)
             svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
-            Thread.sleep(1200)
+            delay(1200)
             // 2) gesture tap pada koordinat ikon pesawat — default perkiraan
             //    baris pertama quick settings; user bisa kalibrasi via settings.
-            val cfg = kotlinx.coroutines.runBlocking { settings.snapshot() }
+            val cfg = settings.snapshot()
             val x = cfg.airplaneTileX
             val y = cfg.airplaneTileY
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()); lineTo(x.toFloat() + 2f, y.toFloat() + 2f) }
@@ -249,7 +245,7 @@ class AirplaneModeRotator(
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 48))
                 .build()
             val dispatched = svc.dispatchGesture(gesture, null, null)
-            Thread.sleep(600)
+            delay(600)
             // 3) tutup panel (back)
             svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             dispatched
@@ -260,6 +256,42 @@ class AirplaneModeRotator(
     }
 
     // ================= Helpers =================
+
+    /**
+     * Deteksi ketersediaan root — pendekatan file-exists (cepat, non-blocking,
+     * aman dipanggil dari UI thread): binary su harus ada di salah satu lokasi
+     * standar. Tidak menjamin su bisa memberi grant (itu baru terlihat saat
+     * eksekusi), tapi cukup untuk indikator ketersediaan di UI.
+     */
+    fun isRootAvailable(): Boolean = try {
+        File("/system/bin/su").exists() ||
+            File("/system/xbin/su").exists() ||
+            File("/sbin/su").exists() ||
+            File("/system/sbin/su").exists()
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Deteksi service accessibility toggle pesawat aktif/tidak — diteruskan ke
+     * [com.flop.airdrop.service.AirplaneAccessibilityService.isEnabled].
+     */
+    fun isA11yAvailable(context: Context): Boolean = try {
+        com.flop.airdrop.service.AirplaneAccessibilityService.isEnabled(context)
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Resolve "auto" → metode nyata saat runtime: root bila binary su ada,
+     * lain accessibility bila service live, else manual. Urutan: root paling
+     * andal (tanpa UI), lalu a11y, terakhir manual oleh user.
+     */
+    private fun resolveAutoMethod(): Method {
+        if (isRootAvailable()) return Method.ADB_ROOT
+        if (com.flop.airdrop.service.AirplaneAccessibilityService.instance != null) return Method.ACCESSIBILITY
+        return Method.MANUAL
+    }
 
     private suspend fun awaitNetworkBack(timeoutMs: Long): Boolean {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -322,48 +354,6 @@ class AirplaneModeRotator(
             val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             appContext.startActivity(intent)
-        }
-    }
-}
-
-/**
- * AccessibilityService untuk toggle Mode Pesawat via gesture.
- * User harus mengaktifkan manualmente di Settings > Accessibility.
- * Didaftarkan di manifest dengan permission BIND_ACCESSIBILITY_SERVICE.
- */
-class AirplaneAccessibilityService : AccessibilityService() {
-
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        instance = this
-        LogHub.ok("a11y service terhubung — toggle pesawat via gesture siap")
-    }
-
-    override fun onAccessibilityEvent(event: android.view.accessibility.AccessibilityEvent?) {}
-    override fun onInterrupt() {}
-
-    override fun onDestroy() {
-        instance = null
-        super.onDestroy()
-    }
-
-    companion object {
-        @Volatile
-        var instance: AirplaneAccessibilityService? = null
-
-        /** Cek service aktif (untuk UI). */
-        fun isEnabled(context: Context): Boolean {
-            val expected = ComponentName(context, AirplaneAccessibilityService::class.java)
-            val enabled = Settings.Secure.getString(
-                context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: return false
-            val splitter = TextUtils.SimpleStringSplitter(':')
-            splitter.setString(enabled)
-            for (s in splitter) {
-                if (s.equals(expected.flattenToString(), ignoreCase = true) ||
-                    s.equals(expected.flattenToShortString(), ignoreCase = true)) return true
-            }
-            return false
         }
     }
 }
