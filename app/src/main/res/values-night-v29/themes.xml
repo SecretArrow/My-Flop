@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Overlay API 29+ (malam): salinan lengkap values-night/themes.xml +
+     enforceNavigationBarContrast (API 29+). Diperlukan terpisah dari
+     values-v29 karena qualifier night lebih spesifik untuk perangkat
+     dark mode — tanpa file ini, perangkat 29+ dark mode memakai
+     values-night/ (tanpa atribut) dan bukan values-v29/. -->
+<resources>
+    <style name="Theme.Flop" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowBackground">@color/flop_background_dark</item>
+    </style>
+</resources>

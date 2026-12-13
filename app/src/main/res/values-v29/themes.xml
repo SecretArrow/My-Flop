@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Overlay v29+: enforceNavigationBarContrast hanya ada di API 29+.
-     Atribut di-merge otomatis oleh framework ke Theme.Flop (values/ dan
-     values-night/) — perangkat API 26-28 mengabaikannya sama sekali. -->
+<!-- Overlay API 29+ (siang): values-v29 MENGGANTIKAN (bukan merge) style
+     Theme.Flop pada perangkat 29+, sehingga isi harus salinan lengkap tema
+     dari values/themes.xml + atribut khusus API 29+. parent eksplisit
+     wajib — tanpa parent, AAPT mencari style implicit "Theme" (tidak ada)
+     → error linking resource. Perangkat 26-28 memakai values/themes.xml. -->
 <resources>
-    <style name="Theme.Flop">
+    <style name="Theme.Flop" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
         <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowBackground">@color/flop_background</item>
     </style>
 </resources>
