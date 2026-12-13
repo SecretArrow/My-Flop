@@ -5,7 +5,7 @@ kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo
 dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
 **AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
 
-- **Versi:** 1.5.4 (versionCode 11) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Versi:** 1.6.0 (versionCode 12) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
 - **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
 
 ## Fitur
@@ -44,6 +44,7 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 | 26 | **Filter log per tugas** (v1.5.3) | Tab Logs: baris filter baru — REQ FAUCET, BELANJA FLOP, RECOVERY, REFILL, SETUP (+ LAINNYA) — tiap chip menampilkan jumlah barisnya; bisa digabung dengan filter tag yang lama. Kategori dipetakan dari pola pesan log (LogHub.categoryOf), murni & teruji unit. |
 
 | 27 | **Perbaikan pilih wallet yang diproses** (v1.5.4) | FITUR DIPERBAIKI & DIPINDAH KE TAB WALLETS: config kini reactive via snapshotFlow (dulu runBlocking sekali-compose — penyebab centang tidak muncul & tombol terlihat mati; kini setiap centang langsung terlihat), mode akun (Semua/Satu/Pilih Sendiri) + checkbox/radio + tombol Pilih semua/Kosongkan/Balik kini di tab Wallets, tombol aksi pakai FlowRow (tidak terpotong di layar sempit — perbaikan layout "Kosongkan"), Dashboard hanya menampilkan ringkasan status. |
+| 28 | **Worker state-driven + detail wallet** (v1.6.0) | AUTORUN kini state-driven: faucet retry terus untuk wallet terpilih yang belum punya FLOP (backoff per-wallet `agentFaucetMinIntervalSec`), belanja langsung begitu saldo cocok (poll reaktif 5 detik setelah siklus ada aksi), refill retry harian sampai dapat (status terminal daily_cap/spend_required tidak di-spam), fase RECOVERY baru tiap siklus (`taskRecoveryEnabled`, busy-check aman vs service), semua lewat `WorkerPlanner` murni (claimDecision/nextCycleDelayMs); tab Wallets: tombol **Cek Saldo** & **Cek Voucher** (wallet terpilih), klik baris wallet buka **Activity detail baru** (saldo live, voucher, statistik partisipasi, faucet, riwayat belanja, aksi cepat per wallet); 25 test baru (`WorkerPlannerTest` 19 + `AutorunStateDrivenTest` 6). |
 
 ## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
 

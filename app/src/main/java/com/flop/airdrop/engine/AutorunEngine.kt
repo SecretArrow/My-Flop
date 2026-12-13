@@ -30,40 +30,59 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * AUTORUN (config #2) — orkestrator otomatis yang mengerjakan SEMUA
- * kemungkinan (faucet, spend miner, refill, voucher) setelah ada wallet,
- * dengan log lengkap ke LogHub.
+ * AUTORUN (config #2, v1.6.0 STATE-DRIVEN) — orkestrator otomatis yang
+ * mengerjakan SEMUA kemungkinan (recovery, faucet, spend miner, refill,
+ * voucher) setelah ada wallet, dengan log lengkap ke LogHub.
+ *
+ * Perilaku state-driven (v1.6.0 — keputusan murni di [WorkerPlanner]):
+ *  - FAUCET/REFILL: wallet terpilih yang belum punya FLOP / belum dapat
+ *    refill HARI INI terus dicoba berkala (backoff per address
+ *    agentFaucetMinIntervalSec), TIDAK menunggu jadwal harian; status
+ *    terminal hari ini (daily_cap / spend_required) tetap dihormati.
+ *  - BELANJA: fase spend dievaluasi tiap siklus — begitu ada wallet yang
+ *    saldonya cukup untuk offer, langsung belanjakan.
+ *  - RECOVERY: begitu ada tx yang perlu recovery, dikerjakan SEGERA di
+ *    fase paling awal tiap siklus (bukan hanya loop service 5-menit).
+ *  - POLL REAKTIF: bila siklus tadi menghasilkan aksi, siklus berikutnya
+ *    digenjut singkat ([WorkerPlanner.REACTIVE_POLL_MS], dibatasi interval
+ *    setting) supaya kerja lanjutan dikerjakan segera; bila tak ada kerja,
+ *    tunggu interval penuh.
  *
  * Loop utama (while isActive):
  *  a. Baca snapshot setting; bila !cfg.autorun -> idle 10 detik (log sekali).
  *  b. Wallet eligible via [AccountMode.select]; bila kosong ->
  *     waitingForWallet=true, log "menunggu wallet" tiap ~30 detik.
  *  c. Ada wallet -> jalankan SATU SIKLUS penuh (semua fase).
- *  d. Tunggu cfg.autorunIntervalSec, ulang.
+ *  d. Tunggu [WorkerPlanner.nextCycleDelayMs] (reaktif bila ada aksi),
+ *     ulang.
  *
  * Satu siklus (tiap fase dibungkus try/catch, CancellationException
  * diteruskan — satu fase gagal tidak mematikan siklus):
  *  1. Log "AUTORUN siklus #N mulai — M wallet eligible (mode=...)".
- *  2. SALDO  : faucetEngine.checkAllBalances (paralel internal) ->
+ *  2. RECOVERY (v1.6.0): recovery.retryAllPending bila ada entri jurnal
+ *     yang perlu perhatian & engine tidak sibuk (toggle tugas "Recovery").
+ *  3. SALDO  : faucetEngine.checkAllBalances (paralel internal) ->
  *              LogHub.summary total FLOP.
- *  3. FAUCET : per wallet eligible PARALEL (Semaphore agentConcurrency):
- *              cek saldo live agent.liveBalanceFlop; saldo < agentMinFlop
- *              DAN faucet belum sukses hari ini (w.faucetStatus/f.lastAt)
- *              -> faucetEngine.singleClaim. Antar klaim dijaga interval
- *              agentFaucetMinIntervalSec oleh claim gate internal.
- *  4. SPEND  : bila minerWatchEnabled -> minerWatch.refreshOnce() (sweep +
+ *  4. FAUCET : per wallet eligible PARALEL (Semaphore agentConcurrency):
+ *              keputusan klaim via [WorkerPlanner.claimDecision] (saldo,
+ *              klaim hari ini, status terminal, backoff per address);
+ *              klaim via faucetEngine.singleClaim. Antar klaim dijaga
+ *              interval agentFaucetMinIntervalSec oleh claim gate internal.
+ *  5. SPEND  : bila minerWatchEnabled -> minerWatch.refreshOnce() (sweep +
  *              auto-drain sudah bila minerAutoSpend; counter sukses diambil
  *              dari delta status.autoSpendOkCount); bila minerWatchEnabled
  *              false -> jalankan sesi spend langsung: agent.fetchOffers +
  *              filter offerUsable, satu sesi per wallet yang saldonya cukup
  *              (fase sinkron — drain internal sudah rate-limited).
- *  5. REFILL : per wallet eligible PARALEL (Semaphore agentConcurrency)
- *              yang saldo live < agentMinFlop dan belum diklaim sukses di
- *              fase faucet siklus ini -> faucetEngine.singleClaim.
- *  6. VOUCHER: faucetEngine.checkAllVouchers bila jumlah wallet kecil
+ *  6. REFILL : per wallet eligible PARALEL (Semaphore agentConcurrency),
+ *              keputusan klaim via [WorkerPlanner.claimDecision] — wallet
+ *              yang baru diklaim faucet di siklus ini / sudah sukses hari
+ *              ini / masih dalam backoff per address dilewati.
+ *  7. VOUCHER: faucetEngine.checkAllVouchers bila jumlah wallet kecil
  *              (murah) -> LogHub.summary.
- *  7. LogHub.summary "AUTORUN siklus #N selesai dalam X.Xs —
+ *  8. LogHub.summary "AUTORUN siklus #N selesai dalam X.Xs —
  *     faucet:+A spend:+B refill:+C" + update counter di [AutorunState].
+ *     Siklus mengembalikan jumlah aksi (untuk poll reaktif loop).
  *
  * Mode manual: [AccountMode.select] sudah memfilter — wallet lain TIDAK
  * diproses sama sekali; dicatat dengan log "mode manual — hanya wallet
@@ -83,6 +102,8 @@ class AutorunEngine(
     /** IP-Guard + rotasi pesawat (nullable utk test lama). */
     private val ipGuard: IpGuard? = null,
     private val airplane: AirplaneModeRotator? = null,
+    /** RECOVERY (v1.6.0): dipakai fase recovery tiap siklus (nullable utk test lama). */
+    private val recovery: RecoveryEngine? = null,
 ) {
 
     // ================= Status =================
@@ -109,6 +130,11 @@ class AutorunEngine(
     /** Claim gate: jarak minimal antar klaim faucet (agentFaucetMinIntervalSec). */
     private val claimGate = Mutex()
     private val lastClaimMs = AtomicLong(0)
+
+    /** v1.6.0: backoff per address — epoch-ms attempt klaim terakhir
+     *  (faucet/refill); wallet yang belum pernah dicoba langsung boleh klaim.
+     *  ConcurrentHashMap: faucetOne/refillOne berjalan paralel. */
+    private val lastClaimAttemptMs = ConcurrentHashMap<String, Long>()
 
     private companion object {
         const val DISABLED_POLL_MS = 10_000L
@@ -226,8 +252,20 @@ class AutorunEngine(
 
                 waitingFlag = false
                 pushState()
-                cycleMutex.withLock { runOneCycle(cfg, wallets) }
-                delay(cfg.autorunIntervalSec.coerceAtLeast(1) * 1000L)
+                val actionsThisCycle = cycleMutex.withLock { runOneCycle(cfg, wallets) }
+                // v1.6.0 poll reaktif: siklus tadi menghasilkan aksi (klaim/
+                // spend/recovery) -> genjut singkat supaya kerja lanjutan
+                // dikerjakan SEGERA; idle -> interval penuh.
+                val anyAction = actionsThisCycle > 0
+                val delayMs = WorkerPlanner.nextCycleDelayMs(anyAction, cfg.autorunIntervalSec)
+                if (anyAction) {
+                    LogHub.info(
+                        "AUTORUN: ada kerja — siklus berikutnya ${delayMs / 1000L}s (reaktif)"
+                    )
+                } else {
+                    LogHub.info("AUTORUN: idle — tunggu ${delayMs / 1000L}s")
+                }
+                delay(delayMs)
             }
         } catch (e: CancellationException) {
             LogHub.info("AUTORUN loop dibatalkan")
@@ -242,7 +280,7 @@ class AutorunEngine(
 
     // ================= Satu siklus =================
 
-    private suspend fun runOneCycle(cfg: AppSettings.Snapshot, wallets: List<Wallet>) {
+    private suspend fun runOneCycle(cfg: AppSettings.Snapshot, wallets: List<Wallet>): Int {
         cycleNo += 1
         val n = cycleNo
         val t0 = System.nanoTime()
@@ -266,6 +304,15 @@ class AutorunEngine(
 
         // v1.5.2: centang tugas (checkbox di tab Worker) — fase yang tidak
         // dicentang dilewati dengan log ringkas; siklus tetap utuh.
+        // RECOVERY (v1.6.0) tetap mengikuti taskRecoveryEnabled saja —
+        // setting autoRecoveryLoopEnabled milik loop service 5-menit, tidak
+        // menghalangi fase ini (autorun state-driven mengerjakan tx yang
+        // perlu recovery SEGERA tiap siklus, bukan menunggu jadwal).
+        val recoveryOk = if (!cfg.taskRecoveryEnabled) {
+            LogHub.info("AUTORUN recovery: recovery dilewati (toggle)"); 0
+        } else {
+            phaseRecovery()
+        }
         if (!cfg.taskBalanceCheckEnabled) {
             LogHub.info("AUTORUN fase saldo: dilewati — tugas tidak dicentang")
         } else {
@@ -284,7 +331,7 @@ class AutorunEngine(
         val refillOk = if (!cfg.taskRefillEnabled) {
             LogHub.info("AUTORUN fase refill: dilewati — tugas tidak dicentang"); 0
         } else {
-            phaseRefill(cfg, wallets, claimedThisCycle)
+            phaseRefill(cfg, wallets, claimStates, claimedThisCycle)
         }
         if (!cfg.taskVoucherEnabled) {
             LogHub.info("AUTORUN fase voucher: dilewati — tugas tidak dicentang")
@@ -304,6 +351,43 @@ class AutorunEngine(
         lastSummaryText = summary
         lastCycleAtMs = System.currentTimeMillis()
         pushState()
+        // jumlah aksi siklus ini (dasar poll reaktif loop utama)
+        return recoveryOk + faucetOk + spendOk + refillOk
+    }
+
+    // ================= Fase 1: RECOVERY (v1.6.0) =================
+
+    /**
+     * Recovery tx belanja yang perlu tindak lanjut — dikerjakan SEGERA di
+     * awal tiap siklus (state-driven), bukan hanya loop service 5-menit.
+     * Busy-check [RecoveryEngine.state] mencegah dobel dengan loop service
+     * / operasi manual yang sedang berjalan.
+     */
+    private suspend fun phaseRecovery(): Int {
+        return try {
+            val engine = recovery
+            if (engine == null) {
+                LogHub.info("AUTORUN recovery: engine recovery tidak tersedia — dilewati")
+                return 0
+            }
+            val st = engine.state.value
+            if (st.busy) {
+                LogHub.info("AUTORUN recovery: sedang sibuk (loop service/manual) — dilewati")
+                return 0
+            }
+            if (st.needsAttention <= 0) {
+                LogHub.info("AUTORUN recovery: tidak ada tx perlu perhatian — dilewati")
+                return 0
+            }
+            val ok = engine.retryAllPending(5)
+            LogHub.info("AUTORUN recovery: $ok tx dipulihkan")
+            ok
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogHub.fail("AUTORUN fase recovery error: ${e.message}")
+            0
+        }
     }
 
     // ================= Fase 2: SALDO =================
@@ -360,25 +444,53 @@ class AutorunEngine(
     ) {
         try {
             val balance = agent.liveBalanceFlop(w.address)
-            if (balance >= cfg.agentMinFlop) {
-                LogHub.info(
-                    "AUTORUN faucet #${w.id}: saldo %.2f >= min %.2f — skip"
-                        .format(balance, cfg.agentMinFlop)
-                )
-                return
-            }
-            if (faucetClaimedToday(w, state)) {
-                LogHub.info("AUTORUN faucet #${w.id}: sudah sukses hari ini — skip")
-                return
+            // v1.6.0: keputusan klaim MURNI via WorkerPlanner — faucet
+            // state-driven: wallet yang belum punya FLOP terus dicoba
+            // (backoff per address), terminal hari ini dihormati.
+            val decision = WorkerPlanner.claimDecision(
+                balanceFlop = balance,
+                minFlop = cfg.agentMinFlop,
+                claimedToday = faucetClaimedToday(w, state),
+                status = w.faucetStatus,
+                backoffElapsed = claimBackoffElapsed(cfg, w.address),
+            )
+            when (decision) {
+                WorkerPlanner.ClaimDecision.SKIP_BALANCE_OK -> {
+                    LogHub.info(
+                        "AUTORUN faucet #${w.id} ${short(w.address)}: saldo %.2f >= min %.2f — skip"
+                            .format(balance, cfg.agentMinFlop)
+                    )
+                    return
+                }
+                WorkerPlanner.ClaimDecision.SKIP_CLAIMED_TODAY -> {
+                    LogHub.info("AUTORUN faucet #${w.id} ${short(w.address)}: sudah sukses hari ini — skip")
+                    return
+                }
+                WorkerPlanner.ClaimDecision.SKIP_TERMINAL -> {
+                    LogHub.info(
+                        "AUTORUN faucet #${w.id} ${short(w.address)}: status terminal hari ini (${w.faucetStatus}) — skip"
+                    )
+                    return
+                }
+                WorkerPlanner.ClaimDecision.SKIP_BACKOFF -> {
+                    LogHub.info(
+                        "AUTORUN faucet #${w.id} ${short(w.address)}: backoff ${cfg.agentFaucetMinIntervalSec}s belum lewat — skip"
+                    )
+                    return
+                }
+                WorkerPlanner.ClaimDecision.CLAIM -> Unit
             }
             LogHub.info(
-                "AUTORUN faucet #${w.id}: saldo %.2f < %.2f — klaim"
+                "AUTORUN faucet #${w.id} ${short(w.address)}: saldo %.2f < %.2f — klaim"
                     .format(balance, cfg.agentMinFlop)
             )
+            recordClaimAttempt(w.address)
             val ok = gatedClaim(cfg, w)
             if (ok) {
                 claimedThisCycle.add(w.address)
                 okCount.incrementAndGet()
+                // perbarui map attempt: klaim sukses barusan = attempt terakhir
+                recordClaimAttempt(w.address)
                 LogHub.ok("AUTORUN faucet #${w.id} ${short(w.address)}: klaim OK")
             } else {
                 LogHub.fail("AUTORUN faucet #${w.id} ${short(w.address)}: klaim gagal")
@@ -478,6 +590,7 @@ class AutorunEngine(
     private suspend fun phaseRefill(
         cfg: AppSettings.Snapshot,
         wallets: List<Wallet>,
+        claimStates: Map<String, WalletClaimState>,
         claimedThisCycle: MutableSet<String>,
     ): Int {
         return try {
@@ -487,7 +600,7 @@ class AutorunEngine(
                 for (w in wallets) {
                     launch {
                         sem.withPermit {
-                            refillOne(cfg, w, claimedThisCycle, okCount)
+                            refillOne(cfg, w, claimStates[w.address], claimedThisCycle, okCount)
                         }
                     }
                 }
@@ -505,29 +618,60 @@ class AutorunEngine(
     private suspend fun refillOne(
         cfg: AppSettings.Snapshot,
         w: Wallet,
+        state: WalletClaimState?,
         claimedThisCycle: MutableSet<String>,
         okCount: AtomicInteger,
     ) {
         try {
-            if (w.address in claimedThisCycle) {
-                LogHub.info("AUTORUN refill #${w.id}: baru diklaim fase faucet siklus ini — skip")
-                return
-            }
             val balance = agent.liveBalanceFlop(w.address)
-            if (balance >= cfg.agentMinFlop) {
-                LogHub.info(
-                    "AUTORUN refill #${w.id}: saldo %.2f >= min %.2f — skip"
-                        .format(balance, cfg.agentMinFlop)
-                )
-                return
+            // v1.6.0: keputusan refill MURNI via WorkerPlanner — wallet
+            // yang belum dapat refill HARI INI terus dicoba sampai dapat
+            // (backoff per address); wallet yang baru diklaim faucet di
+            // siklus ini dihitung "sudah klaim" supaya tidak langsung
+            // dihantam ulang.
+            val decision = WorkerPlanner.claimDecision(
+                balanceFlop = balance,
+                minFlop = cfg.agentMinFlop,
+                claimedToday = faucetClaimedToday(w, state) || w.address in claimedThisCycle,
+                status = w.faucetStatus,
+                backoffElapsed = claimBackoffElapsed(cfg, w.address),
+            )
+            when (decision) {
+                WorkerPlanner.ClaimDecision.SKIP_BALANCE_OK -> {
+                    LogHub.info(
+                        "AUTORUN refill #${w.id} ${short(w.address)}: saldo %.2f >= min %.2f — skip"
+                            .format(balance, cfg.agentMinFlop)
+                    )
+                    return
+                }
+                WorkerPlanner.ClaimDecision.SKIP_CLAIMED_TODAY -> {
+                    LogHub.info("AUTORUN refill #${w.id} ${short(w.address)}: baru diklaim fase faucet siklus ini / sudah sukses hari ini — skip")
+                    return
+                }
+                WorkerPlanner.ClaimDecision.SKIP_TERMINAL -> {
+                    LogHub.info(
+                        "AUTORUN refill #${w.id} ${short(w.address)}: status terminal hari ini (${w.faucetStatus}) — skip"
+                    )
+                    return
+                }
+                WorkerPlanner.ClaimDecision.SKIP_BACKOFF -> {
+                    LogHub.info(
+                        "AUTORUN refill #${w.id} ${short(w.address)}: backoff ${cfg.agentFaucetMinIntervalSec}s belum lewat — skip"
+                    )
+                    return
+                }
+                WorkerPlanner.ClaimDecision.CLAIM -> Unit
             }
             LogHub.info(
                 "AUTORUN refill #${w.id}: saldo %.2f < %.2f — klaim ulang"
                     .format(balance, cfg.agentMinFlop)
             )
+            recordClaimAttempt(w.address)
             val ok = gatedClaim(cfg, w)
             if (ok) {
                 okCount.incrementAndGet()
+                // perbarui map attempt: refill sukses barusan = attempt terakhir
+                recordClaimAttempt(w.address)
                 LogHub.ok("AUTORUN refill #${w.id} ${short(w.address)}: klaim OK")
             } else {
                 LogHub.fail("AUTORUN refill #${w.id} ${short(w.address)}: klaim gagal")
@@ -608,6 +752,22 @@ class AutorunEngine(
         val today = LocalDate.now().toString()
         if (w.faucetStatus == "success" && isoToDate(w.faucetLastAt) == today) return true
         return state?.success == true && isoToDate(state.lastAt) == today
+    }
+
+    /**
+     * v1.6.0 backoff per address: true bila jarak sejak attempt klaim
+     * terakhir (faucet/refill) sudah >= agentFaucetMinIntervalSec, atau
+     * wallet belum pernah dicoba (entry map kosong -> langsung boleh).
+     */
+    private fun claimBackoffElapsed(cfg: AppSettings.Snapshot, address: String): Boolean {
+        val last = lastClaimAttemptMs[address] ?: return true
+        val now = System.currentTimeMillis()
+        return now - last >= cfg.agentFaucetMinIntervalSec * 1000L
+    }
+
+    /** Catat attempt klaim (faucet/refill) untuk backoff per address. */
+    private fun recordClaimAttempt(address: String) {
+        lastClaimAttemptMs[address] = System.currentTimeMillis()
     }
 
     /** Parse ISO instant -> tanggal lokal; null bila format tidak dikenal. */

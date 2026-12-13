@@ -20,7 +20,8 @@ class FlopApp : Application() {
         private set
 
     /** AUTORUN (config #2): dibangun SETELAH semua engine lain (butuh
-     *  faucet/agent/minerWatch dari FlopEngine). */
+     *  faucet/agent/minerWatch dari FlopEngine). v1.6.0: kirim juga
+     *  engine recovery supaya fase recovery state-driven jalan tiap siklus. */
     val autorun: AutorunEngine by lazy {
         AutorunEngine(
             app = this,
@@ -34,6 +35,7 @@ class FlopApp : Application() {
             scope = engine.scope,
             ipGuard = engine.ipGuard,
             airplane = engine.airplane,
+            recovery = engine.recovery,
         )
     }
 

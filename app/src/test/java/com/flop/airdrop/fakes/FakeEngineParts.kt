@@ -10,6 +10,7 @@ import com.flop.airdrop.engine.AgentEngine
 import com.flop.airdrop.engine.AutorunEngine
 import com.flop.airdrop.engine.FaucetEngine
 import com.flop.airdrop.engine.MinerWatchEngine
+import com.flop.airdrop.engine.RecoveryEngine
 import com.flop.airdrop.engine.WalletManager
 import com.flop.airdrop.network.FlopNetwork
 import io.mockk.coEvery
@@ -30,6 +31,9 @@ import java.time.Instant
  * - [wallets]: daftar wallet yang dikembalikan store.loadWallets().
  * - [balances]: saldo live per address (agent.liveBalanceFlop).
  * - [claimOk]: hasil faucetEngine.singleClaim per wallet (default true).
+ * - [claimStates]: state klaim per address (store.loadClaimStates, v1.6.0).
+ * - [recoveryState]: state RecoveryEngine (fase recovery v1.6.0; default
+ *   idle — needsAttention=0, busy=false — supaya siklus lama tak tersentuh).
  *
  * Seluruh coroutine berjalan di scope yang di-inject test (TestScope
  * dari runTest — waktu virtual, delay di-advance via advanceTimeBy).
@@ -79,11 +83,25 @@ class FakeEngineParts(
         )
     )
 
+    /** v1.6.0: state klaim per address — assign/mutasi untuk mensimulasikan store. */
+    var claimStates: MutableMap<String, WalletClaimState> = mutableMapOf()
+
+    /**
+     * v1.6.0: state RecoveryEngine (fase recovery AUTORUN). Default idle
+     * (needsAttention=0, busy=false) supaya test lama tidak terpengaruh;
+     * assign ulang / set value untuk mengaktifkan retryAllPending.
+     */
+    val recoveryState = MutableStateFlow(RecoveryEngine.RecoveryUiState())
+
+    /** v1.6.0: mock RecoveryEngine — relaxed, retryAllPending default 0 sukses. */
+    val recovery: RecoveryEngine = mockk(relaxed = true)
+
     init {
         coEvery { settingsMock.snapshot() } answers { cfg }
 
         coEvery { storeMock.loadWallets() } answers { wallets.toMutableList() }
-        coEvery { storeMock.loadClaimStates() } answers { mutableMapOf<String, WalletClaimState>() }
+        // v1.6.0: claim state per address — knob test (bukan map kosong statis).
+        coEvery { storeMock.loadClaimStates() } answers { claimStates }
 
         coEvery { faucetMock.checkAllBalances(any(), any()) } answers {
             wallets.associate { w ->
@@ -110,6 +128,11 @@ class FakeEngineParts(
 
         every { minerWatchMock.status } returns minerWatchStatus
         coEvery { minerWatchMock.refreshOnce() } returns Unit
+
+        // v1.6.0: fase recovery AUTORUN — state via knob, retry default 0 sukses
+        // (relaxed mock juga mengizinkan, tapi stub eksplisit agar deterministik).
+        every { recovery.state } returns recoveryState
+        coEvery { recovery.retryAllPending(any()) } answers { 0 }
     }
 
     /** Bangun engine sungguhan dengan seluruh kolaborator mock. */
@@ -123,6 +146,8 @@ class FakeEngineParts(
         agent = agent,
         minerWatch = minerWatch,
         scope = scope,
+        // v1.6.0: param terakhir konstruktor — fase recovery AUTORUN.
+        recovery = recovery,
     )
 
     companion object {

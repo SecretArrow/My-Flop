@@ -52,6 +52,13 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
 
+        <!-- v1.6.0: detail satu wallet (stats + aksi per wallet) dari tab Wallets. -->
+        <activity
+            android:name=".ui.WalletDetailActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
+
         <service
             android:name=".service.FlopWorkerService"
             android:exported="false"
