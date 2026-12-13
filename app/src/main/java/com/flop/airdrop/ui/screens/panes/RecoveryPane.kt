@@ -125,7 +125,10 @@ fun RecoveryPane(onExit: () -> Unit) {
                             onClick = {
                                 runAction("Ulangi semua") {
                                     val n = engine.recovery.retryAllPending(5)
-                                    if (n > 0) "$n entri dijalankan ulang" else "tidak ada entri yang layak"
+                                    if (n > 0) {
+                                        "$n entri diproses — re-spend hanya untuk entri yang belum pernah kirim tx; " +
+                                            "yang sudah punya tx diverifikasi ulang (anti double-spend)"
+                                    } else "tidak ada entri yang layak"
                                 }
                             },
                         ) { MonoText("Ulangi Semua yang Gagal", maxLines = 1) }

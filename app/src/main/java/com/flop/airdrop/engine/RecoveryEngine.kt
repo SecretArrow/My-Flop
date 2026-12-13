@@ -29,6 +29,13 @@ import kotlinx.coroutines.sync.withLock
  *
  * API publik: spendWithRecovery / retryEntry / retryAllPending / verifyEntry /
  * state (RecoveryUiState) + companion isTransientError (open-for-test).
+ *
+ * v1.8.1 GUARD ANTI DOUBLE-SPEND: entri yang sudah punya txHash TIDAK PERNAH
+ * di-re-spend oleh retryEntry/retryAllPending — tx app memakai era IMMORTAL
+ * (0x00, tidak kedaluwarsa di chain) sehingga tx lama bisa mendarat kapan
+ * saja; mengirim tx baru untuk entri sama berarti membayar DUA KALI. Entri
+ * ber-tx hanya diverifikasi ulang on-chain; re-spend hanya untuk entri
+ * pending/failed yang belum pernah berhasil submit.
  */
 class RecoveryEngine(
     private val journal: SpendJournal,
@@ -284,25 +291,62 @@ class RecoveryEngine(
     // ================= Retry & verify publik =================
 
     /**
-     * Ulang satu entri: status di-reset ke pending (entri sama dipakai lagi,
-     * history attempts bertambah) lalu jalankan spendLocked penuh.
+     * Ulangi satu entri. GUARD ANTI DOUBLE-SPEND (v1.8.1):
+     *  - confirmed → no-op.
+     *  - entri PUNYA txHash (submitted / needs_review, termasuk failed yang
+     *    masih menyimpan tx lama) → JANGAN re-spend: tx memakai era IMMORTAL
+     *    (0x00 — tidak pernah kedaluwarsa di chain) dan bisa mendarat kapan
+     *    saja; kirim tx baru = membayar jumlah itu DUA KALI. Verifikasi
+     *    ulang on-chain saja; bila belum terlihat → tetap needs_review.
+     *  - entri TANPA txHash (pending / failed — tak pernah ada tx tersubmit)
+     *    → aman di-re-spend. Status dibaca ULANG di dalam mutex: bila operasi
+     *    lain sudah submit sementara kita menunggu lock → batal (guard sama).
      */
     suspend fun retryEntry(id: Long): RecoveryOutcome? {
         val old = journal.byId(id) ?: return null
         if (old.status == SpendJournal.STATUS_CONFIRMED) {
             return outcome(true, "Entri #${id} sudah confirmed", old)
         }
-        val reset = old.copy(
-            status = SpendJournal.STATUS_PENDING,
-            error = null,
-            updatedAtMs = System.currentTimeMillis(),
-        )
-        journal.update(reset)
+        if (old.txHash != null) {
+            LogHub.warn("TX #${old.id}: punya tx ${short(old.txHash)} — hanya verifikasi ulang (anti double-spend)")
+            val r = verifyEntry(id) ?: return null
+            if (r.ok) return r
+            val msg = "Entri #${id} TIDAK di-re-spend (anti double-spend) — tx ${short(old.txHash)} " +
+                "sudah pernah dikirim (era immortal, bisa mendarat kapan saja): ${r.message}"
+            LogHub.warn("TX #${old.id}: $msg")
+            return outcome(false, msg, r.entry)
+        }
         beginOp()
+        var target = old
         try {
-            return opMutex.withLock { spendLocked(reset, expectedAfter = null) }
+            return opMutex.withLock {
+                // Baca ulang DI DALAM mutex: operasi lain (spendWithRecovery /
+                // retry paralel) mungkin sudah submit saat kita menunggu lock.
+                val fresh = journal.byId(id)
+                    ?: return@withLock outcome(false, "Entri #${id} hilang dari jurnal", old)
+                target = fresh
+                if (fresh.status == SpendJournal.STATUS_CONFIRMED) {
+                    return@withLock outcome(true, "Entri #${id} sudah confirmed", fresh)
+                }
+                if (fresh.txHash != null) {
+                    return@withLock outcome(
+                        false,
+                        "Entri #${id} sudah memiliki tx ${short(fresh.txHash)} saat lock diperoleh — dibatalkan (anti double-spend)",
+                        fresh,
+                    )
+                }
+                val reset = fresh.copy(
+                    status = SpendJournal.STATUS_PENDING,
+                    error = null,
+                    txHash = null,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                journal.update(reset)
+                target = reset
+                spendLocked(reset, expectedAfter = null)
+            }
         } catch (e: StopRequestedException) {
-            return stopOutcome(reset, "Retry dihentikan user — entri kembali pending")
+            return stopOutcome(target, "Retry dihentikan user — entri kembali pending")
         } finally {
             pushState(busy = false)
         }
@@ -313,7 +357,7 @@ class RecoveryEngine(
     suspend fun retryAllPending(max: Int = 5): Int {
         val targets = journal.loadNeedsAttention().take(max)
         if (targets.isEmpty()) return 0
-        LogHub.info("recovery: retry ${targets.size} entri jurnal")
+        LogHub.info("recovery: proses ${targets.size} entri perlu-perhatian (gagal → jalankan ulang, sudah ada tx → verifikasi)")
         beginOp()
         var ok = 0
         try {
@@ -339,14 +383,20 @@ class RecoveryEngine(
         return ok
     }
 
-    /** Verifikasi ulang manual satu entri submitted/needs_review. */
+    /**
+     * Verifikasi ulang satu entri yang punya tx on-chain (submitted /
+     * needs_review / failed-yang-masih-punya-tx). Confirmed → no-op; tanpa
+     * txHash → tidak ada yang bisa diverifikasi. Heuristik: saldo tujuan
+     * >= jumlah (expectedAfter historis tidak diketahui dari jurnal).
+     */
     suspend fun verifyEntry(id: Long): RecoveryOutcome? {
         val e = journal.byId(id) ?: return null
-        if (e.status != SpendJournal.STATUS_SUBMITTED && e.status != SpendJournal.STATUS_NEEDS_REVIEW) {
-            return outcome(e.status == SpendJournal.STATUS_CONFIRMED, "Entri #${id} status ${e.status}", e)
+        if (e.status == SpendJournal.STATUS_CONFIRMED) {
+            return outcome(true, "Entri #${id} sudah confirmed", e)
         }
-        // verifikasi ulang: expected = saldo sekarang tidak diketahui historisnya —
-        // pakai heuristik saldo tujuan saja (amount penuh diterima).
+        if (e.txHash == null) {
+            return outcome(false, "Entri #${id} tidak ada tx untuk diverifikasi (status ${e.status})", e)
+        }
         return verifyAndFinalize(e, expectedAfter = 0.0)
     }
 

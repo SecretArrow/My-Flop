@@ -5,7 +5,7 @@ kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo
 dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
 **AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
 
-- **Versi:** 1.8.0 (versionCode 14) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Versi:** 1.8.1 (versionCode 15) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
 - **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
 
 ## Fitur
@@ -48,6 +48,7 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 | 29 | **Accessibility bisa diaktifkan** (v1.7.0) | Service a11y `exported=true` + pindah paket `service` — toggle di Settings Android kini muncul & bisa diaktifkan (akar masalah v1.6: sistem tak bisa bind service non-exported). Pane baru **Panduan Aksesibilitas** (langkah aktifasi, status live, tips kalibrasi ikon pesawat). **Pusat Perizinan v1.5**: refresh status saat ON_RESUME, notifikasi tes, deteksi tolak permanen, akses penyimpanan real (All Files Access), banner ringkas. **Mode Pesawat 4 metode**: Manual / Accessibility / Root / **Otomatis** + grid ketersediaan live. Audit & integrasi: `airplaneOnlyForGuard` benar-benar digate IpGuard, 3 toggle notifikasi worker dihormati, AgentEngine refill nyata, editor master mnemonic, 3 test IpGuardGate baru. |
 | 30 | **Kompatibilitas SDK flop-labs** (v1.8.0) | Profil chain app kini **MIRROR paket resmi `@flop-labs/sdk`** (npm): `FlopChainProfiles.kt` memuat profil jaringan devnet/testnet/mainnet/local (RPC, gateway, broker, faucet, genesisPolicy, expectedGenesisHash), SS58=42, decimals=18, symbol FLOP, SLIP44=354 — pin versi `0.17.1`. EndpointPane: **preset chips jaringan resmi** (satu klik isi RPC+faucet). **CI sentinel `SDK-Compat Sentinel`**: cek npm tiap Senin 07:00 UTC — bila ada SDK baru, **issue otomatis** dibuat agar profil chain diperbarui (workflow `sdk-compat.yml`); test `ChainProfilesTest` (9 asersi) mengunci mirror. |
 | 31 | **Tampilan: tema & kepadatan UI** (v1.8.0) | Settings > **Tampilan**: tema **Gelap / Terang / Ikut Sistem** (live, tanpa restart — FlopTheme membaca DataStore reactive) + kepadatan info **Minimalis / Standart / Detail**. Minimalis menyembunyikan subjudul, hint, statistik sekunder (Dashboard, Wallets, Worker, Logs); Detail menampilkan nilai mentah (alamat penuh, hash penuh, presisi penuh); Standart = tampilan lama persis. |
+| 32 | **Guard anti double-spend di Recovery** (v1.8.1) | Audit fitur recovery menemukan risiko nyata: entri `needs_review`/`submitted` (tx-nya **sudah terkirim**) ikut di-re-spend oleh `retryEntry`/`retryAllPending` — padahal tx app memakai **era immortal** (0x00, tidak pernah kedaluwarsa di chain) sehingga tx lama bisa mendarat kapan saja → jumlah sama dibayar **2×**. Fix: entri yang punya `txHash` **hanya diverifikasi ulang on-chain, tidak pernah di-re-spend**; status dibaca ulang di dalam mutex (guard race antar operasi); re-spend hanya untuk entri pending/failed yang belum pernah submit. Melindungi semua jalur otomatis (startup, fase recovery AUTORUN, service tiap 5 menit, tombol pane). 5 test regresi baru (`RecoveryDoubleSpendGuardTest`). |
 
 ## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
 
