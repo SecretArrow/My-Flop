@@ -101,6 +101,7 @@ class ProxyEngineRoutingTest {
     private fun recordingFaucetClient(tag: String): FaucetClient {
         val fc = mockk<FaucetClient>()
         coEvery { fc.canonicalNonce(any()) } returns "1"
+        coEvery { fc.signClaimPayload(any(), any(), any(), any()) } returns "0xsig"
         every { fc.classifyOutcome(any()) } returns "OK"
         coEvery { fc.claim(any(), any(), any(), any(), any(), any()) } answers {
             seenProxy["$tag#${arg<String>(0).takeLast(1)}"] = arg<ProxySpec?>(4)
@@ -173,8 +174,10 @@ class ProxyEngineRoutingTest {
                 RpcResult(result = "\"0x12\"", error = null)
             }
             coEvery { net.freeBalance(any(), any()) } answers {
-                // saldo besar (wei 0x1234 = 4660) — cek reserve planSpend lolos
-                RpcResult(result = "\"0x12345678901234\"", error = null)
+                // storage 32-byte: nonce/consumers (16B nol) + free u128 (16B besar)
+                // → decodeFreeBalance menghasilkan saldo besar, planSpend lolos.
+                val storage = "0x" + "00".repeat(16) + "ff".repeat(16)
+                RpcResult(result = "\"" + storage + "\"", error = null)
             }
             coEvery { net.httpJson(any(), any(), any(), any(), any(), any()) } answers {
                 seenProxy["C-http"] = arg(4)
@@ -211,6 +214,7 @@ class ProxyEngineRoutingTest {
                 val (coord, settingsCoord) = coordinatorOf(dir, "wallet_index")
                 // TransferEngine mock yang merekam proxy param terakhir.
                 val transfer = mockk<TransferEngine>()
+                coEvery { transfer.liveBalanceFlop(any(), any()) } returns 10.0
                 coEvery { transfer.spend(any(), any(), any(), any(), any()) } answers {
                     seenProxy["D"] = arg(3)
                     TransferEngine.TransferResult(ok = true, txHash = "0xrc", spentFlop = 1.0, balanceBefore = 2.0, balanceAfter = 1.0)
