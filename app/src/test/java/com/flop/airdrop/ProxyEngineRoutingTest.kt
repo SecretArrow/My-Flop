@@ -194,8 +194,16 @@ class ProxyEngineRoutingTest {
             val transfer = TransferEngine(settings, store, net, lease)
 
             val px = ProxySpec("r", "http", "spend-proxy-9", 8080, null, null)
+            // pair nyata yang sign 64-byte (mock relaxed sign()=null → early-return
+            // 'signature != 64B' sebelum rpc submit).
+            val realPair: com.flop.airdrop.crypto.KeyPairFlop = mockk {
+                every { sign(any()) } answers {
+                    ByteArray(64) { it.toByte() }
+                }
+                every { publicKey } return ByteArray(32) { it.toByte() }
+            }
             // dest BEDA dari sumber (planSpend menolak dest==sumber) + saldo besar:
-            val res = transfer.spend(wallet1, wallet2.address, 0.5, px) { mockk(relaxed = true) }
+            val res = transfer.spend(wallet1, wallet2.address, 0.5, px) { realPair }
             // engine mock relaxed: hasil mungkin ok/gagal — inti: rpc dipanggil dgn proxy
             assertTrue("rpc runtime menerima proxy spend", rpcArgs.containsKey("state_getRuntimeVersion"))
             assertEquals("proxy spend diteruskan ke rpc", px, rpcArgs["state_getRuntimeVersion"])
