@@ -14,14 +14,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Deselect
+import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -34,7 +39,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -314,41 +321,96 @@ fun WalletsScreen() {
         }
 
         // -------------------------------------------------------------
-        // Kartu kontrol wallet lama (Generate + DID) — fitur lama
+        // Kartu kontrol wallet lama (Generate + DID) — v1.5.1 dipindah ke
+        // "Aksi Wallet" (dengan ikon) di atas daftar; kartu ini dihapus.
+        // -------------------------------------------------------------
+
+        // -------------------------------------------------------------
+        // Bar aksi cepat wallet (v1.5.1) — ikon: pilih semua / kosongkan /
+        // balik pilihan untuk mode "Pilih Sendiri", + generate & DID.
         // -------------------------------------------------------------
         item {
-            SectionCard("Kelola Wallet") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = {
-                            busy = true
-                            scope.launch(Dispatchers.IO) {
-                                try {
-                                    val cfg = engine.settings.snapshot()
-                                    engine.walletManager.ensureWallets(
-                                        targetCount = cfg.walletCount,
-                                        oneSeedPerWallet = cfg.oneSeedPerWallet,
-                                        masterMnemonic = cfg.masterMnemonic.ifBlank { null },
-                                        didAutogen = cfg.didAutogen,
-                                        didStorePrivateKey = cfg.didStorePrivateKey,
-                                        backup = cfg.backupOnOverwrite,
-                                    )
-                                    withContext(Dispatchers.Main) {
-                                        banner = BannerKind.SUCCESS to "Wallet siap (${engine.store.loadWallets().size} total)"
-                                        reload()
-                                    }
-                                } catch (e: Exception) {
-                                    withContext(Dispatchers.Main) {
-                                        banner = BannerKind.ERROR to "Gagal generate: ${e.message}"
-                                    }
-                                } finally {
-                                    withContext(Dispatchers.Main) { busy = false }
-                                }
-                            }
-                        },
-                        enabled = !busy,
+            SectionCard("Aksi Wallet") {
+                val cfgNow = app.engine.settings.let { s ->
+                    // baca ringan via snapshotFlow terakhir — cukup mode + set terpilih
+                    runCatching { kotlinx.coroutines.runBlocking { s.snapshot() } }.getOrNull()
+                }
+                val selected: Set<String> = cfgNow?.selectedWalletAddresses ?: emptySet()
+                val inSelectedMode = cfgNow?.accountMode == com.flop.airdrop.data.AccountMode.SELECTED
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconActionButton(
+                        icon = Icons.Filled.SelectAll,
+                        label = "Pilih semua",
+                        contentDesc = "Pilih semua wallet untuk diproses",
+                        enabled = !busy && wallets.isNotEmpty() && inSelectedMode,
                     ) {
-                        Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text("Generate")
+                        scope.launch {
+                            engine.settings.setAccountMode(com.flop.airdrop.data.AccountMode.SELECTED)
+                            engine.settings.setSelectedWalletAddresses(wallets.map { it.address }.toSet())
+                        }
+                    }
+                    IconActionButton(
+                        icon = Icons.Filled.Deselect,
+                        label = "Kosongkan",
+                        contentDesc = "Batalkan semua pilihan wallet",
+                        enabled = !busy && selected.isNotEmpty(),
+                    ) {
+                        scope.launch { engine.settings.setSelectedWalletAddresses(emptySet()) }
+                    }
+                    IconActionButton(
+                        icon = Icons.Filled.FlipCameraAndroid,
+                        label = "Balik",
+                        contentDesc = "Balik pilihan wallet (yang terpilih jadi tidak, sebaliknya)",
+                        enabled = !busy && wallets.isNotEmpty() && inSelectedMode,
+                    ) {
+                        scope.launch {
+                            val inverted = wallets.map { it.address }.filter { it !in selected }.toSet()
+                            engine.settings.setSelectedWalletAddresses(inverted)
+                        }
+                    }
+                }
+                if (!inSelectedMode) {
+                    MonoText(
+                        "Tombol pilihan aktif setelah mode \"Pilih Sendiri\" dipilih di Dashboard " +
+                            "(mode saat ini: ${cfgNow?.accountMode ?: "?"}).",
+                        maxLines = 2,
+                    )
+                } else {
+                    MonoText("${selected.size}/${wallets.size} wallet terpilih untuk diproses", maxLines = 1)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        busy = true
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                val cfg = engine.settings.snapshot()
+                                engine.walletManager.ensureWallets(
+                                    targetCount = cfg.walletCount,
+                                    oneSeedPerWallet = cfg.oneSeedPerWallet,
+                                    masterMnemonic = cfg.masterMnemonic.ifBlank { null },
+                                    didAutogen = cfg.didAutogen,
+                                    didStorePrivateKey = cfg.didStorePrivateKey,
+                                    backup = cfg.backupOnOverwrite,
+                                )
+                                withContext(Dispatchers.Main) {
+                                    banner = BannerKind.SUCCESS to "Wallet siap (${engine.store.loadWallets().size} total)"
+                                    reload()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    banner = BannerKind.ERROR to "Gagal generate: ${e.message}"
+                                }
+                            } finally {
+                                withContext(Dispatchers.Main) { busy = false }
+                            }
+                        }
+                    }, enabled = !busy) {
+                        Icon(Icons.Filled.Add, contentDescription = "Generate wallet baru")
+                        Spacer(Modifier.width(4.dp)); Text("Generate")
                     }
                     OutlinedButton(onClick = {
                         busy = true
@@ -371,7 +433,8 @@ fun WalletsScreen() {
                             }
                         }
                     }, enabled = !busy) {
-                        Icon(Icons.Filled.Key, null); Spacer(Modifier.width(6.dp)); Text("DID")
+                        Icon(Icons.Filled.Key, contentDescription = "Generate DID")
+                        Spacer(Modifier.width(4.dp)); Text("DID")
                     }
                 }
                 if (busy) LoadingRow("Menjalankan operasi wallet…")
@@ -380,18 +443,68 @@ fun WalletsScreen() {
 
         // -------------------------------------------------------------
         // Daftar wallet — FlopListRow + FlopBadge status faucet v1.3.0
+        // v1.5.1: baris bisa diketuk untuk toggle pilihan (mode Pilih Sendiri)
+        // + checkbox di trailing.
         // -------------------------------------------------------------
+        val cfgNow = runCatching { kotlinx.coroutines.runBlocking { app.engine.settings.snapshot() } }.getOrNull()
+        val selectedSet: Set<String> = cfgNow?.selectedWalletAddresses ?: emptySet()
+        val selectMode = cfgNow?.accountMode == com.flop.airdrop.data.AccountMode.SELECTED
         items(wallets, key = { it.id }) { w ->
             val okStatus = w.faucetStatus == "success"
+            val checked = w.address in selectedSet
             FlopListRow(
                 leading = Icons.Filled.AccountBalanceWallet,
                 title = "#${w.id} ${w.address}",
                 subtitle = "DID: ${w.did?.let { "ada" } ?: "belum"} • tx: ${w.faucetTxHash?.take(10) ?: "-"} • attempts: ${w.faucetAttempts ?: 0}",
                 trailing = {
-                    FlopBadge(w.faucetStatus ?: "-", ok = okStatus)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (selectMode) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { want ->
+                                    scope.launch {
+                                        val cur = app.engine.settings.snapshot().selectedWalletAddresses
+                                        val next = if (want) cur + w.address else cur - w.address
+                                        app.engine.settings.setSelectedWalletAddresses(next)
+                                    }
+                                },
+                            )
+                        }
+                        FlopBadge(w.faucetStatus ?: "-", ok = okStatus)
+                    }
                 },
+                onClick = if (selectMode) {
+                    {
+                        scope.launch {
+                            val cur = app.engine.settings.snapshot().selectedWalletAddresses
+                            val next = if (checked) cur - w.address else cur + w.address
+                            app.engine.settings.setSelectedWalletAddresses(next)
+                        }
+                    }
+                } else null,
             )
         }
         item { Spacer(Modifier.height(4.dp)) }
+    }
+}
+
+/**
+ * Tombol ikon + label kecil (v1.5.1) — dipakai bar aksi wallet:
+ * pilih semua / kosongkan / balik pilihan. Outlined agar ringan di daftar.
+ */
+@Composable
+private fun IconActionButton(
+    icon: ImageVector,
+    label: String,
+    contentDesc: String?,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(onClick = onClick, enabled = enabled) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, contentDescription = contentDesc, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.height(2.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall)
+        }
     }
 }

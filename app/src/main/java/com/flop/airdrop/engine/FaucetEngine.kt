@@ -139,7 +139,9 @@ class FaucetEngine(
     // ================= Control =================
 
     fun start() {
-        if (_status.value == Status.RUNNING || _status.value == Status.PAUSED) return
+        // v1.5.1: PAUSED tidak lagi memblokir start — resume() dari status
+        // PAUSED melanjutkan dari checkpoint (workerJob lama sudah mati).
+        if (_status.value == Status.RUNNING || _status.value == Status.STOPPING) return
         if (workerJob?.isActive == true) return
         scope.launch { startSuspend() }
     }
@@ -147,16 +149,18 @@ class FaucetEngine(
     private suspend fun startSuspend() {
         val cfg = settings.snapshot()
         val rs = store.loadRunState()
-        val wallets = AccountMode.select(cfg, store)
-        if (wallets.isEmpty()) {
-            LogHub.fail("tidak ada wallet untuk mode ${cfg.accountMode} — buat wallet atau pilih akun di Home")
-            eventsChannel.trySend(Event.Critical("Tidak ada wallet. Buat wallet dulu di tab Wallets."))
-            return
-        }
+        var wallets = AccountMode.select(cfg, store)
+        // v1.5.1: tanpa wallet eligible pun worker TETAP hidup — loop akan
+        // menunggu pilihan user (checkbox "Pilih Sendiri") dan mulai bekerja
+        // begitu ada wallet; Critical hanya sebagai info, bukan mati diam-diam.
         if (rs.status == "completed") {
             rs.status = "stopped"; rs.cursor = 0; rs.processed = 0
         }
-        if (rs.cursor >= wallets.size) rs.cursor = 0
+        if (wallets.isNotEmpty() && rs.cursor >= wallets.size) rs.cursor = 0
+        if (wallets.isEmpty()) {
+            LogHub.busy("worker START: belum ada wallet eligible (mode=${cfg.accountMode}) — menunggu pilihan wallet, cek ulang tiap 30s")
+            eventsChannel.trySend(Event.Critical("Belum ada wallet eligible (mode ${cfg.accountMode}) — worker siaga & mengikuti pilihan wallet Anda."))
+        }
         rs.total = wallets.size
         rs.startedAt = Instant.now().toString()
         rs.status = "running"
@@ -168,7 +172,7 @@ class FaucetEngine(
         stopRequested = false
         _status.value = Status.RUNNING
         eventsChannel.trySend(Event.StatusChanged(Status.RUNNING))
-        LogHub.info("worker START: cursor=${rs.cursor} total=${wallets.size} concurrency=${cfg.concurrency} proxy=${proxyPool?.size ?: 0}")
+        LogHub.info("worker START: cursor=${rs.cursor} total=${wallets.size} concurrency=${cfg.concurrency} proxy=${proxyPool?.size ?: 0} loop=${cfg.loop}")
 
         workerJob = scope.launch { runLoop(cfg, rs, wallets) }
     }
@@ -206,21 +210,78 @@ class FaucetEngine(
 
     // ================= Worker =================
 
-    private suspend fun runLoop(cfg: AppSettings.Snapshot, rsInitial: RunState, wallets: List<Wallet>) {
+    private suspend fun runLoop(cfg: AppSettings.Snapshot, rsInitial: RunState, walletsInitial: List<Wallet>) {
         val rs = rsInitial
+        var wallets = walletsInitial
+        var consecutiveCrashes = 0
+        // true bila worker baru bangun dari siaga "menunggu wallet" — siklus
+        // berikutnya langsung dikerjakan tanpa menunggu interval loop.
+        var wokeFromAwait = wallets.isEmpty()
         try {
-            do {
-                runSweep(cfg, rs, wallets)
+            while (!stopRequested && !pauseRequested) {
+                try {
+                    runSweep(cfg, rs, wallets)
+                    consecutiveCrashes = 0 // sweep selesai sehat — reset backoff
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // v1.5.1: error tak terduga TIDAK lagi mematikan worker —
+                    // catat, tunggu backoff naik, lalu lanjut sweep berikutnya.
+                    consecutiveCrashes++
+                    val backoffMs = minOf(15_000L * (1L shl minOf(consecutiveCrashes - 1, 4)), 240_000L)
+                    LogHub.fail("worker error (percobaan ke-$consecutiveCrashes): ${e.message} — lanjut dalam ${backoffMs / 1000}s")
+                    eventsChannel.trySend(Event.Critical("Worker error: ${e.message} — otomatis dilanjutkan dalam ${backoffMs / 1000}s"))
+                    waitWithControl(backoffMs)
+                    if (stopRequested || pauseRequested) break
+                }
                 if (stopRequested || pauseRequested) break
-                if (!cfg.loop) break
-                LogHub.info("loop: tunggu ${cfg.loopIntervalSec}s sebelum putaran berikutnya")
-                waitWithControl(cfg.loopIntervalSec * 1000L)
-            } while (!stopRequested && !pauseRequested)
+
+                // v1.5.1: BACA ULANG setting di batas siklus — pilihan wallet
+                // user (checkbox "Pilih Sendiri" / manual / automatic) yang
+                // diubah saat worker jalan langsung dipakai siklus berikutnya.
+                val cfgNow = runCatching { settings.snapshot() }.getOrDefault(cfg)
+
+                // v1.5.1: sebelum istirahat/berhenti, AMBIL ULANG daftar
+                // wallet sesuai mode akun — worker yang menghabiskan daftar
+                // lama tidak mati diam-diam dan mengikuti pilihan terbaru.
+                if (rs.cursor >= wallets.size) {
+                    val fresh = runCatching { AccountMode.select(cfgNow, store) }.getOrDefault(emptyList())
+                    if (fresh.isNotEmpty()) {
+                        val startNow = wokeFromAwait || fresh.map { it.address } != wallets.map { it.address }
+                        wallets = fresh
+                        rs.total = wallets.size
+                        rs.cursor = 0
+                        rs.processed = 0
+                        rs.cycle += 1
+                        rs.status = "running"
+                        persist(rs)
+                        _progress.value = Progress(rs.processed, rs.total, rs.cursor, rs.cycle)
+                        eventsChannel.trySend(Event.Progress(rs.processed, rs.total, rs.cursor, rs.cycle))
+                        LogHub.info("worker: siklus ${rs.cycle} — ${wallets.size} wallet eligible (mode=${cfgNow.accountMode})")
+                        wokeFromAwait = false
+                        if (startNow) continue // wallet baru siap — kerjakan langsung
+                    } else if (!cfgNow.loop) {
+                        break // mode sekali-jalan tanpa loop: selesai wajar
+                    } else {
+                        // tidak ada wallet eligible sama sekali: TETAP HIDUP,
+                        // cek ulang tiap 30s sampai user memilih wallet.
+                        wokeFromAwait = true
+                        rs.total = 0
+                        rs.processed = 0
+                        persist(rs)
+                        _progress.value = Progress(0, 0, rs.cursor, rs.cycle)
+                        eventsChannel.trySend(Event.Progress(0, 0, rs.cursor, rs.cycle))
+                        LogHub.busy("worker: belum ada wallet eligible (mode=${cfgNow.accountMode}) — cek ulang dalam 30s")
+                        waitWithControl(30_000L)
+                        continue
+                    }
+                }
+                if (!cfgNow.loop) break
+                LogHub.info("loop: tunggu ${cfgNow.loopIntervalSec}s sebelum putaran berikutnya")
+                waitWithControl(cfgNow.loopIntervalSec * 1000L)
+            }
         } catch (e: CancellationException) {
             LogHub.warn("worker dibatalkan (checkpoint aman)")
-        } catch (e: Exception) {
-            LogHub.fail("worker crash: ${e.message}")
-            eventsChannel.trySend(Event.Critical("Worker crash: ${e.message}"))
         } finally {
             withContext(NonCancellable) {
                 val finalStatus = when {
@@ -230,8 +291,10 @@ class FaucetEngine(
                 }
                 rs.status = finalStatus
                 persist(rs)
-                _status.value = Status.STOPPED
-                eventsChannel.trySend(Event.StatusChanged(Status.STOPPED))
+                _status.value = if (pauseRequested) Status.PAUSED else Status.STOPPED
+                eventsChannel.trySend(
+                    Event.StatusChanged(if (pauseRequested) Status.PAUSED else Status.STOPPED)
+                )
                 LogHub.summary("worker selesai: status=$finalStatus processed=${rs.processed}/${rs.total}")
             }
         }
@@ -302,14 +365,8 @@ class FaucetEngine(
             rs.batch = batchNo
             persist(rs)
         }
-
-        if (rs.cursor >= wallets.size && !stopRequested && !pauseRequested) {
-            rs.cycle += 1
-            rs.cursor = 0
-            rs.status = if (!cfg.loop) "completed" else "running"
-            persist(rs)
-            LogHub.info("cycle ${rs.cycle - 1} selesai, cursor reset")
-        }
+        // v1.5.1: naiknya cycle + reset cursor kini ditangani runLoop (yang
+        // juga me-refetch daftar wallet terpilih) — tidak lagi di sini.
     }
 
     private class BatchCounters {
@@ -500,10 +557,10 @@ class FaucetEngine(
         }
     }
 
-    /** Sleep interruptible (port waitWithControl). */
+    /** Sleep interruptible (port waitWithControl) — v1.5.1: juga responsive pause. */
     private suspend fun waitWithControl(ms: Long) {
         var remaining = ms
-        while (remaining > 0 && !stopRequested) {
+        while (remaining > 0 && !stopRequested && !pauseRequested) {
             val step = minOf(200L, remaining)
             delay(step)
             remaining -= step

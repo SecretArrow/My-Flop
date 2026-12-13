@@ -22,12 +22,15 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Paid
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WaterDrop
@@ -465,16 +468,34 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                                 maxLines = 2,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = {
+                                // v1.5.1: aksi pilihan dengan IKON (select-all /
+                                // clear / invert) — konsisten dengan tab Wallets.
+                                androidx.compose.material3.OutlinedButton(onClick = {
                                     scope.launch {
                                         engine.settings.setSelectedWalletAddresses(
                                             wallets.map { it.address }.toSet()
                                         )
                                     }
-                                }) { Text("Centang semua") }
-                                TextButton(onClick = {
+                                }) {
+                                    Icon(Icons.Filled.SelectAll, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp)); Text("Semua")
+                                }
+                                androidx.compose.material3.OutlinedButton(onClick = {
                                     scope.launch { engine.settings.setSelectedWalletAddresses(emptySet()) }
-                                }) { Text("Kosongkan") }
+                                }) {
+                                    Icon(Icons.Filled.Deselect, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp)); Text("Kosong")
+                                }
+                                androidx.compose.material3.OutlinedButton(onClick = {
+                                    scope.launch {
+                                        val inverted = wallets.map { it.address }
+                                            .filter { it !in cfg.selectedWalletAddresses }.toSet()
+                                        engine.settings.setSelectedWalletAddresses(inverted)
+                                    }
+                                }) {
+                                    Icon(Icons.Filled.FlipCameraAndroid, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp)); Text("Balik")
+                                }
                             }
                             wallets.forEach { w ->
                                 val checked = w.address in cfg.selectedWalletAddresses

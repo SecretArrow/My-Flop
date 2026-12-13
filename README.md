@@ -5,7 +5,7 @@ kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo
 dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
 **AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
 
-- **Versi:** 1.5.0 (versionCode 7) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Versi:** 1.5.1 (versionCode 8) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
 - **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
 
 ## Fitur
@@ -34,6 +34,9 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 
 | 20 | **Stop operasi manual** (v1.5) | Tombol **Stop** muncul saat operasi manual berjalan (Klaim Faucet / Belanja / Refill / Refresh Saldo / recovery jurnal): operasi berhenti di titik aman (antar wallet / antar attempt / antar batch), hasil parsial tetap dipublikasikan, entri recovery kembali `pending` (tidak ada tx menggantung). Juga tombol Stop/Mulai **Autorun** di Dashboard. |
 | 21 | **Spend minimum 0.5 FLOP** (v1.5) | Default `agent_min_flop` diturunkan 4.5 → **0.5** — wallet low-balance tetap bisa belanja saat ada miner/offer yang cocok. Bisa diubah di Settings > Agent > Batas Belanja. Mode pesawat: pilihan metode **Root / Accessibility / Manual** kini FlowRow (tidak terpotong di layar sempit) + status service a11y reaktif. |
+
+| 22 | **Worker anti-mati + dompet terpilih live** (v1.5.1) | Worker tidak lagi berhenti sendiri: error/exception ditangani dengan backoff naik (15s → 4 menit) lalu otomatis lanjut; tanpa wallet eligible worker SIAGA (cek ulang tiap 30s) dan langsung mengerjakan dompet begitu dicentang — tanpa restart; daftar dompet & mode akun dibaca ulang tiap batas siklus sehingga perubahan checkbox saat worker jalan langsung efektif; pause kini responsif saat menunggu interval loop. |
+| 23 | **Ikon aksi wallet** (v1.5.1) | Tab Wallets: bar "Aksi Wallet" ber-ikon (pilih semua / kosongkan / balik pilihan / generate / DID) + setiap baris wallet bisa diketuk untuk toggle pilihan dan menampilkan checkbox di mode "Pilih Sendiri". Dashboard: tombol Semua/Kosong/Balik kini ber-ikon. |
 
 ## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
 
