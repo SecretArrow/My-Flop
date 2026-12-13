@@ -61,6 +61,7 @@ import com.flop.airdrop.data.FileGateway
 import com.flop.airdrop.data.Wallet
 import com.flop.airdrop.data.WalletIo
 import com.flop.airdrop.ui.WalletDetailActivity
+import com.flop.airdrop.ui.LocalUiDensity
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.FlopBadge
 import com.flop.airdrop.ui.components.FlopHeaderBar
@@ -69,6 +70,8 @@ import com.flop.airdrop.ui.components.LoadingRow
 import com.flop.airdrop.ui.components.MonoText
 import com.flop.airdrop.ui.components.SectionCard
 import com.flop.airdrop.ui.components.StatusBanner
+import com.flop.airdrop.ui.isCompact
+import com.flop.airdrop.ui.showRaw
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -106,6 +109,9 @@ fun WalletsScreen() {
     var importText by remember { mutableStateOf("") }
     var showImport by remember { mutableStateOf(false) }
     var fullAccess by remember { mutableStateOf(FileGateway.isFullStorageAccess(context)) }
+    // v1.8.0: density UI — Minimalis menyembunyikan hint/kartu sekunder,
+    // Detail menampilkan alamat penuh & hash tx tanpa elipsis.
+    val density = LocalUiDensity.current
 
     // v1.5.4: config REACTIVE — snapshotFlow dari DataStore, bukan
     // runBlocking{snapshot()} sekali di composition (penyebab utama fitur
@@ -230,7 +236,8 @@ fun WalletsScreen() {
     ) {
         // ---------- Header ----------
         item {
-            FlopHeaderBar("Wallets", "Kelola wallet, export/import, dan DID")
+            // v1.8.0: Minimalis — subjudul header disembunyikan.
+            FlopHeaderBar("Wallets", if (density.isCompact) null else "Kelola wallet, export/import, dan DID")
         }
 
         item {
@@ -242,31 +249,35 @@ fun WalletsScreen() {
         // -------------------------------------------------------------
         // Kartu status penyimpanan & izin
         // -------------------------------------------------------------
-        item {
-            SectionCard("Penyimpanan & Izin") {
-                MonoText(
-                    "Downloads/${FileGateway.PUBLIC_DIR_NAME} • ${FileGateway.publicStorageSummary(context)}",
-                    maxLines = 2,
-                )
-                if (!fullAccess) {
-                    StatusBanner(
-                        BannerKind.WARN,
-                        "Izin penuh belum diberikan — export tetap bisa via MediaStore",
+        // v1.8.0: Minimalis — kartu konfigurasi sekunder disembunyikan
+        // (aksi export/import utama di bawah tetap tampil).
+        if (!density.isCompact) {
+            item {
+                SectionCard("Penyimpanan & Izin") {
+                    MonoText(
+                        "Downloads/${FileGateway.PUBLIC_DIR_NAME} • ${FileGateway.publicStorageSummary(context)}",
+                        maxLines = 2,
                     )
-                    OutlinedButton(onClick = {
-                        try {
-                            val intent = FileGateway.manageStorageIntent(context)
-                            if (intent != null) {
-                                context.startActivity(intent)
-                            } else {
-                                banner = BannerKind.WARN to
-                                    "Android versi ini memakai izin penyimpanan biasa (tidak perlu All files access)"
+                    if (!fullAccess) {
+                        StatusBanner(
+                            BannerKind.WARN,
+                            "Izin penuh belum diberikan — export tetap bisa via MediaStore",
+                        )
+                        OutlinedButton(onClick = {
+                            try {
+                                val intent = FileGateway.manageStorageIntent(context)
+                                if (intent != null) {
+                                    context.startActivity(intent)
+                                } else {
+                                    banner = BannerKind.WARN to
+                                        "Android versi ini memakai izin penyimpanan biasa (tidak perlu All files access)"
+                                }
+                            } catch (e: Exception) {
+                                banner = BannerKind.ERROR to "Tidak bisa membuka pengaturan: ${e.message}"
                             }
-                        } catch (e: Exception) {
-                            banner = BannerKind.ERROR to "Tidak bisa membuka pengaturan: ${e.message}"
+                        }) {
+                            Text("Berikan akses file (All files access)")
                         }
-                    }) {
-                        Text("Berikan akses file (All files access)")
                     }
                 }
             }
@@ -368,11 +379,15 @@ fun WalletsScreen() {
         // -------------------------------------------------------------
         item {
             SectionCard("Wallet yang Diproses") {
-                MonoText(
-                    "Pilih wallet mana yang boleh diproses faucet, belanja, refill, " +
-                        "dan worker — semua fitur mengikuti mode ini.",
-                    maxLines = 2,
-                )
+                // v1.8.0: Minimalis — hint penjelasan disembunyikan (chips
+                // mode tetap tampil); Detail — alamat aktif tanpa elipsis.
+                if (!density.isCompact) {
+                    MonoText(
+                        "Pilih wallet mana yang boleh diproses faucet, belanja, refill, " +
+                            "dan worker — semua fitur mengikuti mode ini.",
+                        maxLines = 2,
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -389,32 +404,40 @@ fun WalletsScreen() {
                         )
                     }
                 }
-                when (cfg.accountMode) {
-                    AccountMode.AUTOMATIC ->
-                        MonoText("Mode Automatic — semua wallet diproses.", maxLines = 2)
-                    AccountMode.MANUAL -> {
-                        if (wallets.isEmpty()) {
-                            MonoText("Belum ada wallet — generate di bawah dulu.", maxLines = 2)
-                        } else {
-                            MonoText(
-                                "Mode Satu Wallet — ketuk wallet untuk menjadikannya aktif " +
-                                    "(${if (cfg.activeWalletAddress.isBlank()) "belum dipilih" else cfg.activeWalletAddress.take(16) + "…"}):",
-                                maxLines = 2,
-                            )
+                // v1.8.0: Minimalis — teks penjelasan mode disembunyikan.
+                if (!density.isCompact) {
+                    when (cfg.accountMode) {
+                        AccountMode.AUTOMATIC ->
+                            MonoText("Mode Automatic — semua wallet diproses.", maxLines = 2)
+                        AccountMode.MANUAL -> {
+                            if (wallets.isEmpty()) {
+                                MonoText("Belum ada wallet — generate di bawah dulu.", maxLines = 2)
+                            } else {
+                                // v1.8.0: Detail — alamat wallet aktif ditampilkan penuh.
+                                val aktif = when {
+                                    cfg.activeWalletAddress.isBlank() -> "belum dipilih"
+                                    density.showRaw -> cfg.activeWalletAddress
+                                    else -> cfg.activeWalletAddress.take(16) + "…"
+                                }
+                                MonoText(
+                                    "Mode Satu Wallet — ketuk wallet untuk menjadikannya aktif ($aktif):",
+                                    maxLines = 2,
+                                )
+                            }
                         }
-                    }
-                    AccountMode.SELECTED -> {
-                        if (wallets.isEmpty()) {
-                            MonoText("Belum ada wallet — generate di bawah dulu.", maxLines = 2)
-                        } else {
-                            MonoText(
-                                "Mode Pilih Sendiri — centang wallet yang ingin diproses " +
-                                    "(${selected.size}/${wallets.size} terpilih):",
-                                maxLines = 2,
-                            )
+                        AccountMode.SELECTED -> {
+                            if (wallets.isEmpty()) {
+                                MonoText("Belum ada wallet — generate di bawah dulu.", maxLines = 2)
+                            } else {
+                                MonoText(
+                                    "Mode Pilih Sendiri — centang wallet yang ingin diproses " +
+                                        "(${selected.size}/${wallets.size} terpilih):",
+                                    maxLines = 2,
+                                )
+                            }
                         }
+                        else -> MonoText("mode tidak dikenal: ${cfg.accountMode}", maxLines = 2)
                     }
-                    else -> MonoText("mode tidak dikenal: ${cfg.accountMode}", maxLines = 2)
                 }
             }
         }
@@ -463,13 +486,16 @@ fun WalletsScreen() {
                         }
                     }
                 }
-                if (!inSelectedMode && cfg.accountMode != AccountMode.MANUAL) {
-                    MonoText(
-                        "Tombol pilihan aktif setelah mode \"Pilih Sendiri\" dipilih di atas.",
-                        maxLines = 2,
-                    )
-                } else if (inSelectedMode) {
-                    MonoText("${selected.size}/${wallets.size} wallet terpilih untuk diproses", maxLines = 1)
+                // v1.8.0: Minimalis — hint status pilihan disembunyikan.
+                if (!density.isCompact) {
+                    if (!inSelectedMode && cfg.accountMode != AccountMode.MANUAL) {
+                        MonoText(
+                            "Tombol pilihan aktif setelah mode \"Pilih Sendiri\" dipilih di atas.",
+                            maxLines = 2,
+                        )
+                    } else if (inSelectedMode) {
+                        MonoText("${selected.size}/${wallets.size} wallet terpilih untuk diproses", maxLines = 1)
+                    }
                 }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -545,7 +571,8 @@ fun WalletsScreen() {
                 FlopListRow(
                     leading = Icons.Filled.Bolt,
                     title = "Cek saldo wallet terpilih",
-                    subtitle = "Saldo live semua wallet sesuai mode akun",
+                    // v1.8.0: Minimalis — subjudul hint disembunyikan.
+                    subtitle = if (density.isCompact) null else "Saldo live semua wallet sesuai mode akun",
                     trailing = { FlopBadge(if (busyBalance) "Jalan" else "Siap", ok = !busyBalance) },
                     onClick = {
                         if (!busyBalance) {
@@ -577,7 +604,8 @@ fun WalletsScreen() {
                 FlopListRow(
                     leading = Icons.Filled.WaterDrop,
                     title = "Cek voucher wallet terpilih",
-                    subtitle = "Voucher live semua wallet sesuai mode akun",
+                    // v1.8.0: Minimalis — subjudul hint disembunyikan.
+                    subtitle = if (density.isCompact) null else "Voucher live semua wallet sesuai mode akun",
                     trailing = { FlopBadge(if (busyVoucher) "Jalan" else "Siap", ok = !busyVoucher) },
                     onClick = {
                         if (!busyVoucher) {
@@ -629,10 +657,16 @@ fun WalletsScreen() {
         items(wallets, key = { it.id }) { w ->
             val okStatus = w.faucetStatus == "success"
             val checked = w.address in selected
+            // v1.8.0: Detail — hash tx tampil penuh (tanpa take(10)).
+            val txHash =
+                if (density.showRaw) (w.faucetTxHash ?: "-")
+                else (w.faucetTxHash?.take(10) ?: "-")
             FlopListRow(
                 leading = Icons.Filled.AccountBalanceWallet,
                 title = "#${w.id} ${w.address}",
-                subtitle = "DID: ${w.did?.let { "ada" } ?: "belum"} • tx: ${w.faucetTxHash?.take(10) ?: "-"} • attempts: ${w.faucetAttempts ?: 0}",
+                // v1.8.0: Minimalis — subjudul metadata wallet disembunyikan.
+                subtitle = if (density.isCompact) null else
+                    "DID: ${w.did?.let { "ada" } ?: "belum"} • tx: $txHash • attempts: ${w.faucetAttempts ?: 0}",
                 trailing = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (selectMode) {

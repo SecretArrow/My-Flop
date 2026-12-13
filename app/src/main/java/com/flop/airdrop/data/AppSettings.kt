@@ -124,6 +124,14 @@ class AppSettings(private val context: Context) {
         val participantTrackingEnabled = booleanPreferencesKey("participant_tracking_enabled")
         val participantDailyTargetFlop = doublePreferencesKey("participant_daily_target_flop")
         val minParticipantBalanceFlop = doublePreferencesKey("min_participant_balance_flop")
+        // ===== v1.8: Tampilan (tema & density) =====
+        /** Tema: "dark" | "light" | "system" (default ikut sistem). */
+        val themePref = stringPreferencesKey("theme_pref")
+        /** Density UI: "minimal" | "standard" | "detail" (default standard). */
+        val uiDensity = stringPreferencesKey("ui_density")
+        // ===== v1.8: SDK-compat (mirror @flop-labs/sdk) =====
+        /** Versi @flop-labs/sdk yang profil chain app saat ini mirror-kan. */
+        val sdkVersion = stringPreferencesKey("sdk_version")
     }
 
     /** Semua nilai sebagai snapshot immutable. */
@@ -243,6 +251,13 @@ class AppSettings(private val context: Context) {
         val participantDailyTargetFlop: Double = 10.0,
         /** Saldo minimum agar wallet dihitung partisipan (FLOP). */
         val minParticipantBalanceFlop: Double = 0.05,
+        // ===== v1.8: Tampilan (tema & density) =====
+        /** Tema: dark/light/system — default ikut sistem (perilaku lama). */
+        val themePref: String = "system",
+        /** Density UI: minimal/standard/detail — default standard (tampilan lama). */
+        val uiDensity: String = "standard",
+        /** Versi @flop-labs/sdk yang profil chain app mirror-kan (info). */
+        val sdkVersion: String = "",
     )
 
     val snapshotFlow: Flow<Snapshot> = context.dataStore.data.map { p ->
@@ -335,6 +350,9 @@ class AppSettings(private val context: Context) {
             participantTrackingEnabled = p[Keys.participantTrackingEnabled] ?: true,
             participantDailyTargetFlop = p[Keys.participantDailyTargetFlop] ?: 10.0,
             minParticipantBalanceFlop = p[Keys.minParticipantBalanceFlop] ?: 0.05,
+            themePref = p[Keys.themePref] ?: "system",
+            uiDensity = p[Keys.uiDensity] ?: "standard",
+            sdkVersion = p[Keys.sdkVersion] ?: com.flop.airdrop.network.FlopChainProfiles.PINNED_SDK_VERSION,
         )
     }
 
@@ -423,6 +441,8 @@ class AppSettings(private val context: Context) {
     suspend fun setRpcUrlUserSet(v: Boolean) = set(Keys.rpcUrlUserSet, v)
     /** URL RPC aktif — dipakai AutoGateway (switchRpc/ensureDefaults). */
     suspend fun setRpcUrl(v: String) = set(Keys.rpcUrl, v)
+    /** URL faucet aktif (klaim starter/refill). */
+    suspend fun setFaucetUrl(v: String) = set(Keys.faucetUrl, v)
     /** Flag URL AI provider diedit user. */
     suspend fun setAiUrlUserSet(v: Boolean) = set(Keys.aiUrlUserSet, v)
     /** Master toggle Auto-Gateway (health-check & fallback RPC). */
@@ -437,4 +457,12 @@ class AppSettings(private val context: Context) {
     suspend fun setParticipantDailyTargetFlop(v: Double) = set(Keys.participantDailyTargetFlop, v)
     /** Saldo minimum partisipan (FLOP). */
     suspend fun setMinParticipantBalanceFlop(v: Double) = set(Keys.minParticipantBalanceFlop, v)
+
+    // ===== v1.8: Tampilan (tema & density) =====
+    /** Tema pilihan user: "dark" | "light" | "system". */
+    suspend fun setThemePref(v: String) = set(Keys.themePref, v)
+    /** Density UI: "minimal" | "standard" | "detail". */
+    suspend fun setUiDensity(v: String) = set(Keys.uiDensity, v)
+    /** Versi @flop-labs/sdk yang profil chain app mirror-kan. */
+    suspend fun setSdkVersion(v: String) = set(Keys.sdkVersion, v)
 }

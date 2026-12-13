@@ -5,7 +5,7 @@ kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo
 dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
 **AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
 
-- **Versi:** 1.6.0 (versionCode 12) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Versi:** 1.8.0 (versionCode 14) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
 - **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
 
 ## Fitur
@@ -45,6 +45,9 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 
 | 27 | **Perbaikan pilih wallet yang diproses** (v1.5.4) | FITUR DIPERBAIKI & DIPINDAH KE TAB WALLETS: config kini reactive via snapshotFlow (dulu runBlocking sekali-compose — penyebab centang tidak muncul & tombol terlihat mati; kini setiap centang langsung terlihat), mode akun (Semua/Satu/Pilih Sendiri) + checkbox/radio + tombol Pilih semua/Kosongkan/Balik kini di tab Wallets, tombol aksi pakai FlowRow (tidak terpotong di layar sempit — perbaikan layout "Kosongkan"), Dashboard hanya menampilkan ringkasan status. |
 | 28 | **Worker state-driven + detail wallet** (v1.6.0) | AUTORUN kini state-driven: faucet retry terus untuk wallet terpilih yang belum punya FLOP (backoff per-wallet `agentFaucetMinIntervalSec`), belanja langsung begitu saldo cocok (poll reaktif 5 detik setelah siklus ada aksi), refill retry harian sampai dapat (status terminal daily_cap/spend_required tidak di-spam), fase RECOVERY baru tiap siklus (`taskRecoveryEnabled`, busy-check aman vs service), semua lewat `WorkerPlanner` murni (claimDecision/nextCycleDelayMs); tab Wallets: tombol **Cek Saldo** & **Cek Voucher** (wallet terpilih), klik baris wallet buka **Activity detail baru** (saldo live, voucher, statistik partisipasi, faucet, riwayat belanja, aksi cepat per wallet); 25 test baru (`WorkerPlannerTest` 19 + `AutorunStateDrivenTest` 6). |
+| 29 | **Accessibility bisa diaktifkan** (v1.7.0) | Service a11y `exported=true` + pindah paket `service` — toggle di Settings Android kini muncul & bisa diaktifkan (akar masalah v1.6: sistem tak bisa bind service non-exported). Pane baru **Panduan Aksesibilitas** (langkah aktifasi, status live, tips kalibrasi ikon pesawat). **Pusat Perizinan v1.5**: refresh status saat ON_RESUME, notifikasi tes, deteksi tolak permanen, akses penyimpanan real (All Files Access), banner ringkas. **Mode Pesawat 4 metode**: Manual / Accessibility / Root / **Otomatis** + grid ketersediaan live. Audit & integrasi: `airplaneOnlyForGuard` benar-benar digate IpGuard, 3 toggle notifikasi worker dihormati, AgentEngine refill nyata, editor master mnemonic, 3 test IpGuardGate baru. |
+| 30 | **Kompatibilitas SDK flop-labs** (v1.8.0) | Profil chain app kini **MIRROR paket resmi `@flop-labs/sdk`** (npm): `FlopChainProfiles.kt` memuat profil jaringan devnet/testnet/mainnet/local (RPC, gateway, broker, faucet, genesisPolicy, expectedGenesisHash), SS58=42, decimals=18, symbol FLOP, SLIP44=354 — pin versi `0.17.1`. EndpointPane: **preset chips jaringan resmi** (satu klik isi RPC+faucet). **CI sentinel `SDK-Compat Sentinel`**: cek npm tiap Senin 07:00 UTC — bila ada SDK baru, **issue otomatis** dibuat agar profil chain diperbarui (workflow `sdk-compat.yml`); test `ChainProfilesTest` (9 asersi) mengunci mirror. |
+| 31 | **Tampilan: tema & kepadatan UI** (v1.8.0) | Settings > **Tampilan**: tema **Gelap / Terang / Ikut Sistem** (live, tanpa restart — FlopTheme membaca DataStore reactive) + kepadatan info **Minimalis / Standart / Detail**. Minimalis menyembunyikan subjudul, hint, statistik sekunder (Dashboard, Wallets, Worker, Logs); Detail menampilkan nilai mentah (alamat penuh, hash penuh, presisi penuh); Standart = tampilan lama persis. |
 
 ## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
 
@@ -84,6 +87,26 @@ gradle testDebugUnitTest      # semua unit test (JVM, tanpa emulator)
 Catatan: repo sengaja **tidak** menyertakan Gradle wrapper (hemat ukuran; CI memasang
 Gradle 8.9 via `setup-gradle`). `local.properties` diabaikan—isi `sdk.dir` sesuai mesin Anda.
 
+## Pembaruan SDK flop-labs
+
+Profil chain app (endpoints, SS58, decimals, genesis) **mengikuti paket resmi
+`@flop-labs/sdk` di npm** (repo sumber: `github.com/flop-labs/flop-core`, dir
+`sdk/typescript`). Prinsip: app Android tidak memakai dependency npm — yang
+di-mirror adalah **konstanta chain** dari `dist/chain.js` + `dist/faucet.js`.
+
+- Sumber kebenaran di app: `app/src/main/java/com/flop/airdrop/network/FlopChainProfiles.kt`
+  (`PINNED_SDK_VERSION` = versi npm yang di-mirror).
+- **Cek versi baru**: `npm view @flop-labs/sdk version` (sentinel CI melakukannya
+  tiap Senin & membuat issue otomatis bila ada yang lebih baru).
+- **Sinkronisasi**: unduh tarball (`npm pack @flop-labs/sdk@<versi>`), bandingkan
+  `dist/chain.js` dengan `FlopChainProfiles.kt`; sesuaikan profil jaringan
+  (RPC/gateway/broker/faucet/genesis), SS58/decimals/symbol/SLIP44 bila berubah;
+  naikkan `PINNED_SDK_VERSION`; jalankan `ChainProfilesTest` (mengunci mirror);
+  perbarui default `AppSettings` (rpc/faucet) & preset EndpointPane bila endpoints berubah.
+- Pengguna app memilih jaringan lewat **preset chips** di Settings > Endpoint
+  & Jaringan (Devnet / Testnet / Local; Mainnet tampil sebagai "planned" —
+  hanya informatif hingga SDK menandainya live).
+
 ## CI/CD (GitHub Actions)
 
 | Workflow | Trigger | Isi |
@@ -92,6 +115,7 @@ Gradle 8.9 via `setup-gradle`). `local.properties` diabaikan—isi `sdk.dir` ses
 | **E2E Feature Tests** (`e2e.yml`) | push/PR ke main | test per-fitur: faucet flow sign→claim, crypto parity, proxy, AccountMode, AUTORUN loop (virtual time), AI provider (MockWebServer), orchestrator, action registry. |
 | **Release** (`release.yml`) | tag `v*` / manual | dekripsi keystore dari secret → build **5 APK signed** (armeabi-v7a, arm64-v8a, x86, x86_64, universal) → verifikasi `apksigner` → **GitHub Release otomatis**. |
 | **Autofix Sentinel** (`autofix.yml`) | push ke main | bila test gagal → **issue otomatis** berisi ringkasan kegagalan (label `ci-failed`). |
+| **SDK-Compat Sentinel** (`sdk-compat.yml`) | Senin 07:00 UTC / manual | cek npm `@flop-labs/sdk` vs `FlopChainProfiles.PINNED_SDK_VERSION` → bila ada versi baru, **issue otomatis** (label `sdk-compat`) berisi instruksi sinkronisasi profil chain. |
 | **Dependabot** (`.github/dependabot.yml`) | mingguan | bump versi Actions & dependency Gradle. |
 
 ### Secrets yang harus diisi (Sekali, di Settings → Secrets and variables → Actions)

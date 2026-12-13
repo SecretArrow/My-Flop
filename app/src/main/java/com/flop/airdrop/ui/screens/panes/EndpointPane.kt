@@ -13,6 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.flop.airdrop.FlopApp
+import com.flop.airdrop.network.FlopChainProfiles
+import com.flop.airdrop.ui.LocalUiDensity
+import com.flop.airdrop.ui.isCompact
+import com.flop.airdrop.ui.showRaw
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.FlopBadge
 import com.flop.airdrop.ui.components.MonoText
@@ -24,6 +28,9 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 
 /**
@@ -35,11 +42,18 @@ import androidx.compose.material3.OutlinedButton
  * v1.7.1: tombol "Tes koneksi" per endpoint — RPC dites POST
  * chain_getBlockHash (padanan health-check AutoGatewayEngine) + faucet
  * dites GET /chain; latensi & hasil ditampilkan inline.
+ *
+ * v1.8.0: preset jaringan resmi dari @flop-labs/sdk (FlopChainProfiles) —
+ * chips Devnet/Testnet/Local/Mainnet mengisi RPC+faucet sekali klik; default
+ * RPC/faucet kini bersumber dari profil SDK testnet; genesis tampil penuh
+ * saat density Detail, ringkas di mode lain.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EndpointPane(onExit: () -> Unit) {
     val state = rememberPaneState()
     val cfg = state.cfg ?: return
+    val density = LocalUiDensity.current
     val scope = rememberCoroutineScope()
     val engine = FlopApp.instance.engine
     var banner by remember { mutableStateOf<Pair<BannerKind, String>?>(null) }
@@ -112,6 +126,29 @@ fun EndpointPane(onExit: () -> Unit) {
 
         item {
             SectionCard("RPC Endpoint") {
+                // Preset jaringan resmi @flop-labs/sdk — satu klik isi RPC+faucet.
+                HintText("Preset jaringan resmi (mirror @flop-labs/sdk ${FlopChainProfiles.PINNED_SDK_VERSION}):")
+                FlowRow {
+                    FlopChainProfiles.ALL.forEach { prof ->
+                        val active = cfg.rpcUrl == prof.rpc
+                        FilterChip(
+                            selected = active,
+                            enabled = prof.status == "live" || density.showRaw,
+                            onClick = {
+                                state.edit {
+                                    setRpcUrl(prof.rpc)
+                                    if (prof.faucet != null) setFaucetUrl(prof.faucet!!)
+                                }
+                                banner = BannerKind.SUCCESS to
+                                    "Preset ${prof.network.name.lowercase()} diterapkan (RPC+faucet)."
+                            },
+                            label = { Text(prof.network.name.lowercase()) },
+                        )
+                    }
+                }
+                if (density.isCompact) {
+                    // Minimalis: cukup field + tombol simpan; preset tetap tampil.
+                }
                 // Edit lokal (debounce alami via commit eksplisit saat kehilangan fokus);
                 // setiap commit menandai URL "diedit user".
                 var rpcText by remember(cfg.rpcUrl) { mutableStateOf(cfg.rpcUrl) }
@@ -141,7 +178,7 @@ fun EndpointPane(onExit: () -> Unit) {
                 ) { Text(if (busyTest) "Menguji…" else "Tes koneksi RPC") }
                 if (cfg.rpcUrlUserSet) {
                     HintText("URL ini ditandai \"diedit user\" — gateway otomatis tidak akan menimpanya.")
-                } else {
+                } else if (!density.isCompact) {
                     HintText("Belum diedit user — URL mengikuti default/normalisasi app.")
                 }
             }
@@ -159,7 +196,12 @@ fun EndpointPane(onExit: () -> Unit) {
                     enabled = !busyTest && cfg.faucetUrl.isNotBlank(),
                 ) { Text(if (busyTest) "Menguji…" else "Tes koneksi faucet") }
                 MonoText("flopmesh: https://flopmesh.com")
-                MonoText("genesis: ${cfg.genesisHash.take(18)}…", maxLines = 1)
+                // Detail: genesis penuh 66-char; Standart/Minimalis: 18-char ringkas.
+                MonoText(
+                    if (density.showRaw) "genesis: ${cfg.genesisHash}"
+                    else "genesis: ${cfg.genesisHash.take(18)}…",
+                    maxLines = if (density.showRaw) 2 else 1,
+                )
             }
         }
 

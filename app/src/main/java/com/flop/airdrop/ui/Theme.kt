@@ -5,7 +5,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import com.flop.airdrop.FlopApp
+import com.flop.airdrop.data.AppSettings
 
 // Palet hijau fintech modern
 private val GreenPrimary = Color(0xFF16A34A)
@@ -51,13 +58,40 @@ private val DarkColors = darkColorScheme(
     outline = Color(0xFF5D6E63),
 )
 
+/**
+ * FlopTheme (v1.8) — kini membaca preferensi tampilan LIVE dari DataStore:
+ *  - tema (dark/light/system) dipilih user di pane Tampilan,
+ *  - density UI (minimal/standard/detail) disediakan via [LocalUiDensity].
+ *
+ * Engine bisa belum siap (unit test tanpa FlopApp / preview Compose) →
+ * fallback SYSTEM + STANDARD agar perilaku lama tetap aman.
+ */
 @Composable
 fun FlopTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        content = content,
-    )
+    val settings: AppSettings? = runCatching {
+        FlopApp.instance.engine.settings
+    }.getOrNull()
+
+    // null hanya sebelum snapshot pertama tiba (fallback = perilaku lama).
+    val snapshot by (settings?.snapshotFlow ?: kotlinx.coroutines.flow.flowOf(null))
+        .collectAsState(initial = null)
+
+    val themePref = snapshot?.let { ThemePref.fromRaw(it.themePref) } ?: ThemePref.SYSTEM
+    val density = snapshot?.let { UiDensity.fromRaw(it.uiDensity) } ?: UiDensity.STANDARD
+
+    val dark = when (themePref) {
+        ThemePref.DARK -> true
+        ThemePref.LIGHT -> false
+        ThemePref.SYSTEM -> darkTheme
+    }
+
+    CompositionLocalProvider(LocalUiDensity provides density) {
+        MaterialTheme(
+            colorScheme = if (dark) DarkColors else LightColors,
+            content = content,
+        )
+    }
 }

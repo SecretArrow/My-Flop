@@ -1,0 +1,100 @@
+# SDK-Compat Sentinel: My Flop — pantau @flop-labs/sdk di npm; bila versi
+# TERBARU > versi yang app mirror-kan (FlopChainProfiles.PINNED_SDK_VERSION),
+# buat issue otomatis berisi versi baru + instruksi sinkronisasi profil.
+# Jadwal: tiap Senin 07:00 UTC + bisa dipicu manual (workflow_dispatch).
+name: SDK-Compat Sentinel
+
+on:
+  schedule:
+    - cron: '0 7 * * 1'   # Senin 07:00 UTC
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+concurrency:
+  group: sdk-compat
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Cek versi npm @flop-labs/sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ambil versi terbaru npm & versi pin app
+        id: ver
+        run: |
+          set -euo pipefail
+          LATEST=$(curl -fsS "https://registry.npmjs.org/@flop-labs%2fsdk" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["dist-tags"]["latest"])')
+          PINNED=$(grep -oE 'PINNED_SDK_VERSION = "[0-9.]+"' \
+            app/src/main/java/com/flop/airdrop/network/FlopChainProfiles.kt \
+            | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "pinned=$PINNED" >> "$GITHUB_OUTPUT"
+          echo "npm latest: $LATEST | app pinned: $PINNED"
+
+      - name: Bandingkan versi (npm baru → issue)
+        id: cmp
+        env:
+          LATEST: ${{ steps.ver.outputs.latest }}
+          PINNED: ${{ steps.ver.outputs.pinned }}
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import os
+          def key(v): return tuple(int(x) for x in v.split('.'))
+          latest, pinned = os.environ['LATEST'], os.environ['PINNED']
+          newer = key(latest) > key(pinned)
+          print(f"newer={'yes' if newer else 'no'}")
+          EOF
+
+      - name: Buat issue otomatis (SDK baru tersedia)
+        if: steps.cmp.outputs.newer == 'yes'
+        uses: actions/github-script@v7
+        env:
+          LATEST: ${{ steps.ver.outputs.latest }}
+          PINNED: ${{ steps.ver.outputs.pinned }}
+        with:
+          script: |
+            const { data: latest } = await github.rest.users.getAuthenticated();
+            const title = `[sdk-compat] @flop-labs/sdk ${process.env.LATEST} tersedia — perbarui profil chain app`;
+            // Hindari duplikat: cari issue terbuka dengan judul sama.
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            if (issues.some(i => i.title === title)) {
+              core.info('Issue identik sudah terbuka — skip.');
+              return;
+            }
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: title,
+              labels: ['sdk-compat', 'dependencies'],
+              body: [
+                'Sentinel SDK mendeteksi versi baru **@flop-labs/sdk** di npm:',
+                '',
+                `- npm latest: **${process.env.LATEST}**`,
+                `- app mirror (FlopChainProfiles.PINNED_SDK_VERSION): **${process.env.PINNED}**`,
+                '',
+                'Langkah sinkronisasi (lihat README bagian "Pembaruan SDK flop-labs"):',
+                '',
+                '1. `npm view @flop-labs/sdk version` — konfirmasi versi.',
+                '2. Unduh tarball & bandingkan `dist/chain.js`',
+                '   dengan `app/src/main/java/com/flop/airdrop/network/FlopChainProfiles.kt`.',
+                '3. Sesuaikan profil jaringan / SS58 / decimals / genesis bila berubah,',
+                '   naikkan `PINNED_SDK_VERSION`, jalankan `ChainProfilesTest`.',
+                '4. Bila endpoints berubah, perbarui juga preset di EndpointPane & default',
+                '   `AppSettings` (rpc/faucet).',
+                '',
+                '_Issue otomatis dibuat oleh workflow `SDK-Compat Sentinel`._',
+              ].join('\n'),
+            });
+            core.info('Issue dibuat.');

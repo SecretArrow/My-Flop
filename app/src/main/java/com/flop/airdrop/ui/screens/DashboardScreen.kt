@@ -62,6 +62,9 @@ import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.data.Wallet
 import com.flop.airdrop.engine.FaucetEngine
 import com.flop.airdrop.engine.LogHub
+import com.flop.airdrop.ui.LocalUiDensity
+import com.flop.airdrop.ui.isCompact
+import com.flop.airdrop.ui.showRaw
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.FlopBadge
 import com.flop.airdrop.ui.components.FlopHeaderBar
@@ -84,12 +87,20 @@ import kotlinx.coroutines.withContext
  *
  * [onOpenPane] membuka pane baru (recovery/gateway/permissions/participants);
  * default {} menjaga kompatibilitas dengan pemanggil lama tanpa argumen.
+ *
+ * v1.8.0: density UI — Minimalis menyembunyikan subjudul/hint/statistik
+ * sekunder; Detail menampilkan alamat penuh, saldo presisi, dan detail
+ * mentah hasil operasi. Standart: perilaku lama dipertahankan.
  */
 @Composable
 fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     val app = FlopApp.instance
     val engine = app.engine
     val scope = rememberCoroutineScope()
+    // v1.8.0: density UI aktif (Minimalis/Standart/Detail) — dibaca sekali di
+    // root layar; MINIMAL menyembunyikan elemen sekunder, DETAIL menampilkan
+    // nilai mentah yang biasanya dipangkas.
+    val density = LocalUiDensity.current
 
     // ---------- State nyata v1.3.0 ----------
     val status by engine.faucet.status.collectAsState()
@@ -139,12 +150,14 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         autorun.running,
     ).count { it }
     // Wallet aktif: mode manual -> wallet terpilih; selected -> jumlah ter-cek;
-    // automatic -> semua.
+    // automatic -> semua. Detail: alamat penuh (tanpa take(8)).
     val activeWalletText = when {
         AccountMode.isSelected(cfg) -> "Terpilih ${cfg.selectedWalletAddresses.size}"
         AccountMode.isManual(cfg) ->
             wallets.firstOrNull { it.address == cfg.activeWalletAddress }
-                ?.let { "#${it.id} ${it.address.take(8)}…" } ?: "(belum)"
+                ?.let {
+                    "#${it.id} " + (if (density.showRaw) it.address else "${it.address.take(8)}…")
+                } ?: "(belum)"
         else -> "Semua (${balances.walletCount})"
     }
     val faucetPct = progress
@@ -156,7 +169,9 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
             else "${cfg.selectedWalletAddresses.size} wallet terpilih"
         AccountMode.isManual(cfg) ->
             wallets.firstOrNull { it.address == cfg.activeWalletAddress }
-                ?.let { "#${it.id} ${it.address.take(8)}…" } ?: "wallet aktif belum dipilih"
+                ?.let {
+                    "#${it.id} " + (if (density.showRaw) it.address else "${it.address.take(8)}…")
+                } ?: "wallet aktif belum dipilih"
         else -> "semua wallet eligible"
     }
 
@@ -167,32 +182,44 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     ) {
         // ---------- Header ----------
         item {
-            FlopHeaderBar("Dashboard", "Ringkasan status, saldo, dan aksi cepat")
+            // Minimalis: subjudul header disembunyikan.
+            FlopHeaderBar(
+                "Dashboard",
+                if (density.isCompact) null else "Ringkasan status, saldo, dan aksi cepat",
+            )
         }
 
         // ---------- Grid StatCard 2x2 ----------
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatCard(
-                    "Saldo Total", "%.2f FLOP".format(balances.totalFlop),
+                    "Saldo Total",
+                    // Detail: angka presisi penuh; lainnya 2 desimal seperti biasa.
+                    if (density.showRaw) "%.8f FLOP".format(balances.totalFlop)
+                    else "%.2f FLOP".format(balances.totalFlop),
                     Modifier.weight(1f), icon = Icons.Filled.Bolt,
                 )
                 StatCard(
+                    // Detail: activeWalletText memuat alamat penuh (lihat turunan).
                     "Wallet Aktif", activeWalletText,
                     Modifier.weight(1f), icon = Icons.Filled.AccountBalanceWallet,
                 )
             }
         }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard(
-                    "Klaim Hari Ini", "$claimsToday",
-                    Modifier.weight(1f), icon = Icons.Filled.WaterDrop,
-                )
-                StatCard(
-                    "Sesi Aktif", "$sessionsActive",
-                    Modifier.weight(1f), icon = Icons.Filled.HealthAndSafety,
-                )
+        // Minimalis: baris statistik sekunder (klaim hari ini & sesi aktif)
+        // disembunyikan — status utama & aksi tetap tampil.
+        if (!density.isCompact) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCard(
+                        "Klaim Hari Ini", "$claimsToday",
+                        Modifier.weight(1f), icon = Icons.Filled.WaterDrop,
+                    )
+                    StatCard(
+                        "Sesi Aktif", "$sessionsActive",
+                        Modifier.weight(1f), icon = Icons.Filled.HealthAndSafety,
+                    )
+                }
             }
         }
 
@@ -274,15 +301,18 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         // ---------- Aksi cepat (fitur manual v1.3.0 dipertahankan) ----------
         item {
             SectionCard("Aksi Cepat") {
-                MonoText(
-                    "Klaim faucet, belanja/transfer FLOP, refill, dan refresh saldo — " +
-                        "target mengikuti mode akun (pilih sendiri: hanya wallet ter-cek).",
-                    maxLines = 2,
-                )
+                // Minimalis: teks penjelas cara pakai disembunyikan.
+                if (!density.isCompact) {
+                    MonoText(
+                        "Klaim faucet, belanja/transfer FLOP, refill, dan refresh saldo — " +
+                            "target mengikuti mode akun (pilih sendiri: hanya wallet ter-cek).",
+                        maxLines = 2,
+                    )
+                }
                 FlopListRow(
                     leading = Icons.Filled.WaterDrop,
                     title = "Klaim Faucet",
-                    subtitle = "Klaim faucet — $targetDesc",
+                    subtitle = if (density.isCompact) null else "Klaim faucet — $targetDesc",
                     trailing = {
                         if (manual.busyKind == "faucet") {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -293,7 +323,7 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 FlopListRow(
                     leading = Icons.Filled.ShoppingCart,
                     title = "Belanja Manual",
-                    subtitle = "Transfer FLOP dari wallet ke alamat tujuan",
+                    subtitle = if (density.isCompact) null else "Transfer FLOP dari wallet ke alamat tujuan",
                     trailing = {
                         if (manual.busyKind == "spend") {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -313,7 +343,7 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 FlopListRow(
                     leading = Icons.Filled.Refresh,
                     title = "Refill",
-                    subtitle = "Isi ulang saldo wallet dengan klaim faucet",
+                    subtitle = if (density.isCompact) null else "Isi ulang saldo wallet dengan klaim faucet",
                     trailing = {
                         if (manual.busyKind == "refill") {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -324,7 +354,7 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 FlopListRow(
                     leading = Icons.Filled.Paid,
                     title = "Refresh Saldo",
-                    subtitle = "Cek ulang saldo live semua wallet",
+                    subtitle = if (density.isCompact) null else "Cek ulang saldo live semua wallet",
                     trailing = {
                         if (manual.busyKind == "balances") {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -333,10 +363,12 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                     onClick = { if (!busy) scope.launch { engine.manualOps.refreshBalances() } },
                 )
                 if (busy) {
-                    val busyAddr = manual.busyAddress?.let { " (${it.take(10)}…)" } ?: ""
+                    // Detail: alamat wallet yang diproses ditampilkan penuh.
+                    val busyAddr = manual.busyAddress
+                        ?.let { if (density.showRaw) " ($it)" else " (${it.take(10)}…)" } ?: ""
                     MonoText(
                         "Sedang berjalan: ${opLabel(manual.busyKind)}$busyAddr…",
-                        maxLines = 1,
+                        maxLines = if (density.showRaw) Int.MAX_VALUE else 1,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(
@@ -356,10 +388,32 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                         )
                         Spacer(Modifier.width(8.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            MonoText(r.message, maxLines = 2)
-                            r.txHash?.let { tx ->
+                            // Detail: pesan hasil penuh tanpa dipotong maxLines.
+                            MonoText(r.message, maxLines = if (density.showRaw) Int.MAX_VALUE else 2)
+                            // Detail: timestamp epoch mentah dari state (tanpa fetch baru).
+                            if (density.showRaw) {
                                 MonoText(
-                                    "tx: $tx",
+                                    "at: ${r.atMs}",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            // Minimalis: baris tx hash sekunder disembunyikan.
+                            if (!density.isCompact) {
+                                r.txHash?.let { tx ->
+                                    MonoText(
+                                        "tx: $tx",
+                                        // Detail: hash tx penuh, wrap bebas baris.
+                                        maxLines = if (density.showRaw) Int.MAX_VALUE else 1,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            // Detail: rincian per-target dari state (mis. status faucet
+                            // tiap wallet) bila tersedia.
+                            if (density.showRaw && r.detail.isNotBlank()) {
+                                MonoText(
+                                    r.detail,
+                                    maxLines = 12,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -375,25 +429,29 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 FlopListRow(
                     leading = Icons.Filled.HealthAndSafety,
                     title = "Pemulihan Belanja",
-                    subtitle = "Klasifikasi SPEND_REQUIRED & langkah pemulihan wallet",
+                    subtitle = if (density.isCompact) null
+                    else "Klasifikasi SPEND_REQUIRED & langkah pemulihan wallet",
                     onClick = { onOpenPane("recovery") },
                 )
                 FlopListRow(
                     leading = Icons.Filled.Lan,
                     title = "Gateway Otomatis",
-                    subtitle = "Rotasi IP, proxy, dan gateway faucet otomatis",
+                    subtitle = if (density.isCompact) null
+                    else "Rotasi IP, proxy, dan gateway faucet otomatis",
                     onClick = { onOpenPane("gateway") },
                 )
                 FlopListRow(
                     leading = Icons.Filled.VerifiedUser,
                     title = "Perizinan",
-                    subtitle = "Status izin Android (notifikasi, storage, battery)",
+                    subtitle = if (density.isCompact) null
+                    else "Status izin Android (notifikasi, storage, battery)",
                     onClick = { onOpenPane("permissions") },
                 )
                 FlopListRow(
                     leading = Icons.Filled.Groups,
                     title = "Partisipan",
-                    subtitle = "Kelayakan & aktivitas semua wallet airdrop",
+                    subtitle = if (density.isCompact) null
+                    else "Kelayakan & aktivitas semua wallet airdrop",
                     onClick = { onOpenPane(PANE_PARTICIPANTS) },
                 )
             }
@@ -403,11 +461,14 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         // tab Wallets; Dashboard hanya menampilkan STATUS, bukan kontrol) ----------
         item {
             SectionCard("Proses Berjalan") {
-                MonoText(
-                    "Wallet yang diproses diatur di tab Wallets " +
-                        "(${AccountMode.labelOf(cfg.accountMode)}: $targetDesc).",
-                    maxLines = 2,
-                )
+                // Minimalis: teks penjelas (hint) disembunyikan.
+                if (!density.isCompact) {
+                    MonoText(
+                        "Wallet yang diproses diatur di tab Wallets " +
+                            "(${AccountMode.labelOf(cfg.accountMode)}: $targetDesc).",
+                        maxLines = 2,
+                    )
+                }
                 FlopListRow(
                     leading = Icons.Filled.Paid,
                     title = "Worker Faucet",
@@ -441,13 +502,18 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 } else {
                     logs.takeLast(12).reversed().forEach { e ->
                         Row {
-                            MonoText("[${e.timeText}] ", modifier = Modifier.padding(end = 4.dp))
-                            MonoText(
-                                "[${e.tag.name}] ",
-                                color = logTagColor(e.tag),
-                                modifier = Modifier.padding(end = 4.dp),
-                            )
-                            MonoText(e.message, maxLines = 2)
+                            // Minimalis: metadata waktu/tag per baris disembunyikan,
+                            // hanya pesan utama yang tampil.
+                            if (!density.isCompact) {
+                                MonoText("[${e.timeText}] ", modifier = Modifier.padding(end = 4.dp))
+                                MonoText(
+                                    "[${e.tag.name}] ",
+                                    color = logTagColor(e.tag),
+                                    modifier = Modifier.padding(end = 4.dp),
+                                )
+                            }
+                            // Detail: pesan log penuh tanpa dipotong 2 baris.
+                            MonoText(e.message, maxLines = if (density.showRaw) Int.MAX_VALUE else 2)
                         }
                     }
                 }

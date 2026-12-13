@@ -49,6 +49,7 @@ import com.flop.airdrop.FlopApp
 import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.engine.FaucetEngine
 import com.flop.airdrop.service.FlopWorkerService
+import com.flop.airdrop.ui.LocalUiDensity
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.FlopBadge
 import com.flop.airdrop.ui.components.FlopHeaderBar
@@ -59,6 +60,8 @@ import com.flop.airdrop.ui.components.MonoText
 import com.flop.airdrop.ui.components.SectionCard
 import com.flop.airdrop.ui.components.StatCard
 import com.flop.airdrop.ui.components.StatusBanner
+import com.flop.airdrop.ui.isCompact
+import com.flop.airdrop.ui.showRaw
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,6 +92,9 @@ fun WorkerScreen() {
     var busyVoucher by remember { mutableStateOf(false) }
     val rs = remember { mutableStateOf(engine.store.loadRunState()) }
     val running = status == FaucetEngine.Status.RUNNING
+    // v1.8.0: density UI — Minimalis menyembunyikan elemen sekunder,
+    // Detail menampilkan info mentah (cursor penuh, checkpoint update).
+    val density = LocalUiDensity.current
 
     // v1.5.2: collect setting live — centang tugas langsung tercermin.
     LaunchedEffect(Unit) {
@@ -102,7 +108,8 @@ fun WorkerScreen() {
     ) {
         // ---------- Header ----------
         item {
-            FlopHeaderBar("Worker", "Kontrol faucet worker (foreground service)")
+            // v1.8.0: Minimalis — subjudul header disembunyikan.
+            FlopHeaderBar("Worker", if (density.isCompact) null else "Kontrol faucet worker (foreground service)")
         }
 
         // ---------- StatCard ringkas ----------
@@ -118,16 +125,23 @@ fun WorkerScreen() {
                 )
             }
         }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard(
-                    "Total FLOP", "%.2f".format(balances.totalFlop),
-                    Modifier.weight(1f), icon = Icons.Filled.Bolt,
-                )
-                StatCard(
-                    "Wallet", "${balances.walletCount}",
-                    Modifier.weight(1f),
-                )
+        // v1.8.0: Minimalis — baris statistik pendukung (Total FLOP &
+        // jumlah wallet) disembunyikan; status & progres worker tetap.
+        if (!density.isCompact) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCard(
+                        // v1.8.0: Detail — angka presisi penuh (tanpa bulat 2 desimal).
+                        "Total FLOP",
+                        if (density.showRaw) balances.totalFlop.toString()
+                        else "%.2f".format(balances.totalFlop),
+                        Modifier.weight(1f), icon = Icons.Filled.Bolt,
+                    )
+                    StatCard(
+                        "Wallet", "${balances.walletCount}",
+                        Modifier.weight(1f),
+                    )
+                }
             }
         }
 
@@ -211,59 +225,76 @@ fun WorkerScreen() {
         }
 
         // ---------- Tugas yang dikerjakan (v1.5.2 checkbox) ----------
-        item {
-            SectionCard("Tugas yang Dikerjakan") {
-                MonoText(
-                    "Centang tugas yang boleh dijalankan worker & autorun. " +
-                        "Perubahan langsung efektif di siklus berikutnya.",
-                    maxLines = 2,
-                )
-                Spacer(Modifier.height(4.dp))
-                TaskToggleRow("Request faucet (klaim harian)", cfg.taskFaucetEnabled) { v ->
-                    scope.launch { engine.settings.setTaskFaucetEnabled(v) }
-                }
-                TaskToggleRow("Belanjakan FLOP (spend ke miner)", cfg.taskSpendEnabled) { v ->
-                    scope.launch { engine.settings.setTaskSpendEnabled(v) }
-                }
-                TaskToggleRow("Refill (klaim ulang saat saldo rendah)", cfg.taskRefillEnabled) { v ->
-                    scope.launch { engine.settings.setTaskRefillEnabled(v) }
-                }
-                TaskToggleRow("Recovery (pemulihan belanja gagal)", cfg.taskRecoveryEnabled) { v ->
-                    scope.launch { engine.settings.setTaskRecoveryEnabled(v) }
-                }
-                TaskToggleRow("Cek voucher", cfg.taskVoucherEnabled) { v ->
-                    scope.launch { engine.settings.setTaskVoucherEnabled(v) }
-                }
-                TaskToggleRow("Cek saldo (batch)", cfg.taskBalanceCheckEnabled) { v ->
-                    scope.launch { engine.settings.setTaskBalanceCheckEnabled(v) }
+        // v1.8.0: Minimalis — kartu konfigurasi sekunder disembunyikan;
+        // kontrol utama (Start/Pause/Stop) di atas tetap tampil.
+        if (!density.isCompact) {
+            item {
+                SectionCard("Tugas yang Dikerjakan") {
+                    MonoText(
+                        "Centang tugas yang boleh dijalankan worker & autorun. " +
+                            "Perubahan langsung efektif di siklus berikutnya.",
+                        maxLines = 2,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    TaskToggleRow("Request faucet (klaim harian)", cfg.taskFaucetEnabled) { v ->
+                        scope.launch { engine.settings.setTaskFaucetEnabled(v) }
+                    }
+                    TaskToggleRow("Belanjakan FLOP (spend ke miner)", cfg.taskSpendEnabled) { v ->
+                        scope.launch { engine.settings.setTaskSpendEnabled(v) }
+                    }
+                    TaskToggleRow("Refill (klaim ulang saat saldo rendah)", cfg.taskRefillEnabled) { v ->
+                        scope.launch { engine.settings.setTaskRefillEnabled(v) }
+                    }
+                    TaskToggleRow("Recovery (pemulihan belanja gagal)", cfg.taskRecoveryEnabled) { v ->
+                        scope.launch { engine.settings.setTaskRecoveryEnabled(v) }
+                    }
+                    TaskToggleRow("Cek voucher", cfg.taskVoucherEnabled) { v ->
+                        scope.launch { engine.settings.setTaskVoucherEnabled(v) }
+                    }
+                    TaskToggleRow("Cek saldo (batch)", cfg.taskBalanceCheckEnabled) { v ->
+                        scope.launch { engine.settings.setTaskBalanceCheckEnabled(v) }
+                    }
                 }
             }
         }
 
         // ---------- Checkpoint ----------
-        item {
-            SectionCard("Checkpoint (run_state.json)") {
-                val p = progress
-                if (p != null && p.total > 0) {
-                    // FlopProgress menerima fraksi 0..1 (bukan persen).
-                    FlopProgress(p.processed.toFloat() / p.total)
-                    Spacer(Modifier.height(6.dp))
-                }
-                MonoText(
-                    "status=${rs.value.status} cursor=${rs.value.cursor} processed=${rs.value.processed} " +
-                        "total=${rs.value.total} cycle=${rs.value.cycle} batch=${rs.value.batch}",
-                    maxLines = 3,
-                )
-                FlopListRow(
-                    leading = Icons.Filled.Lan,
-                    title = "Proxy Manager",
-                    subtitle = "proxy aktif: ${engine.faucet.activeProxyCount}",
-                    onClick = {
-                        context.startActivity(
-                            Intent(context, com.flop.airdrop.ui.ProxyEditorActivity::class.java)
+        // v1.8.0: Minimalis — kartu checkpoint (statistik sekunder)
+        // disembunyikan; Detail menambah metadata run_state.
+        if (!density.isCompact) {
+            item {
+                SectionCard("Checkpoint (run_state.json)") {
+                    val p = progress
+                    if (p != null && p.total > 0) {
+                        // FlopProgress menerima fraksi 0..1 (bukan persen).
+                        FlopProgress(p.processed.toFloat() / p.total)
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    MonoText(
+                        "status=${rs.value.status} cursor=${rs.value.cursor} processed=${rs.value.processed} " +
+                            "total=${rs.value.total} cycle=${rs.value.cycle} batch=${rs.value.batch}",
+                        maxLines = 3,
+                    )
+                    // v1.8.0: Detail — metadata run_state yang tersedia di state
+                    // (lastAddress, updatedAt) tanpa fetch baru.
+                    if (density.showRaw) {
+                        MonoText(
+                            "lastAddress=${rs.value.lastAddress ?: "-"} updatedAt=${rs.value.updatedAt ?: "-"} " +
+                                "interrupted=${rs.value.interrupted} note=${rs.value.note ?: "-"}",
+                            maxLines = 3,
                         )
-                    },
-                )
+                    }
+                    FlopListRow(
+                        leading = Icons.Filled.Lan,
+                        title = "Proxy Manager",
+                        subtitle = "proxy aktif: ${engine.faucet.activeProxyCount}",
+                        onClick = {
+                            context.startActivity(
+                                Intent(context, com.flop.airdrop.ui.ProxyEditorActivity::class.java)
+                            )
+                        },
+                    )
+                }
             }
         }
 
@@ -273,7 +304,8 @@ fun WorkerScreen() {
                 FlopListRow(
                     leading = Icons.Filled.Bolt,
                     title = "Cek saldo semua",
-                    subtitle = "Batch ${50} paralel untuk semua wallet",
+                    // v1.8.0: Minimalis — subjudul hint disembunyikan.
+                    subtitle = if (density.isCompact) null else "Batch ${50} paralel untuk semua wallet",
                     trailing = { FlopBadge(if (busyBalance) "Jalan" else "Siap", ok = !busyBalance) },
                     onClick = {
                         if (!busyBalance) {
@@ -301,7 +333,8 @@ fun WorkerScreen() {
                 FlopListRow(
                     leading = Icons.Filled.WaterDrop,
                     title = "Cek voucher",
-                    subtitle = "Serial, rate-limit aman",
+                    // v1.8.0: Minimalis — subjudul hint disembunyikan.
+                    subtitle = if (density.isCompact) null else "Serial, rate-limit aman",
                     trailing = { FlopBadge(if (busyVoucher) "Jalan" else "Siap", ok = !busyVoucher) },
                     onClick = {
                         if (!busyVoucher) {

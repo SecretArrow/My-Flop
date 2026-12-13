@@ -27,6 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.flop.airdrop.engine.LogHub
+import com.flop.airdrop.ui.LocalUiDensity
+import com.flop.airdrop.ui.isCompact
+import com.flop.airdrop.ui.showRaw
 import com.flop.airdrop.ui.components.FlopHeaderBar
 import com.flop.airdrop.ui.components.MonoText
 import com.flop.airdrop.ui.components.logTagColor
@@ -40,10 +43,16 @@ import com.flop.airdrop.ui.components.BannerKind
  * (lihat [LogHub.categoryOf]); tiap chip menampilkan jumlah barisnya.
  * Fitur lama dipertahankan: ring buffer 2000, urutan terbaru dulu, warna
  * [logTagColor], filter tag, rememberSaveable.
+ *
+ * v1.8.0: density UI — Minimalis menyembunyikan subjudul, banner jumlah,
+ * dan metadata waktu/tag per baris; Detail menampilkan baris log penuh
+ * tanpa ellipsis. Standart: perilaku lama dipertahankan.
  */
 @Composable
 fun LogsScreen() {
     val logs by LogHub.logs.collectAsState()
+    // v1.8.0: density UI aktif — dibaca sekali di root layar.
+    val density = LocalUiDensity.current
 
     // Filter tag aktif; null = semua tag. rememberSaveable selamat config change.
     var filterTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -71,15 +80,22 @@ fun LogsScreen() {
     ) {
         // ---------- Header ----------
         item {
-            FlopHeaderBar("Logs", "Log live engine (ring buffer ${2000} baris)")
+            // Minimalis: subjudul header disembunyikan.
+            FlopHeaderBar(
+                "Logs",
+                if (density.isCompact) null else "Log live engine (ring buffer ${2000} baris)",
+            )
         }
 
         // ---------- Banner jumlah baris ----------
-        item {
-            StatusBanner(
-                if (logs.isEmpty()) BannerKind.INFO else BannerKind.SUCCESS,
-                if (logs.isEmpty()) "Belum ada log." else "${shown.size} baris ditampilkan dari ${logs.size}"
-            )
+        // Minimalis: banner statistik jumlah baris disembunyikan.
+        if (!density.isCompact) {
+            item {
+                StatusBanner(
+                    if (logs.isEmpty()) BannerKind.INFO else BannerKind.SUCCESS,
+                    if (logs.isEmpty()) "Belum ada log." else "${shown.size} baris ditampilkan dari ${logs.size}"
+                )
+            }
         }
 
         // ---------- Filter chips TAG (baris 1) ----------
@@ -137,13 +153,34 @@ fun LogsScreen() {
                     )
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
-                MonoText("[${e.timeText}] ", modifier = Modifier.width(70.dp))
+                // Minimalis: metadata sekunder per baris (waktu & tag)
+                // disembunyikan — pesan utama tetap tampil.
+                if (!density.isCompact) {
+                    MonoText(
+                        "[${e.timeText}] ",
+                        // Detail: tanpa lebar tetap agar tidak terpotong ellipsis.
+                        modifier = if (density.showRaw) {
+                            Modifier.padding(end = 4.dp)
+                        } else {
+                            Modifier.width(70.dp)
+                        },
+                    )
+                    MonoText(
+                        "[${e.tag.name}] ",
+                        color = logTagColor(e.tag),
+                        modifier = if (density.showRaw) {
+                            Modifier.padding(end = 4.dp)
+                        } else {
+                            Modifier.width(80.dp)
+                        },
+                    )
+                }
+                // Detail: pesan penuh tanpa batas maxLines (tanpa ellipsis).
                 MonoText(
-                    "[${e.tag.name}] ",
-                    color = logTagColor(e.tag),
-                    modifier = Modifier.width(80.dp),
+                    e.message,
+                    maxLines = if (density.showRaw) Int.MAX_VALUE else 3,
+                    modifier = Modifier.weight(1f),
                 )
-                MonoText(e.message, maxLines = 3, modifier = Modifier.weight(1f))
             }
         }
     }

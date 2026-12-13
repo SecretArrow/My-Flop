@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Security
@@ -104,6 +105,10 @@ fun SettingsScreen(onOpenPane: ((String) -> Unit)? = null) {
         HubItem(
             SettingsItemActivity.PANE_ENDPOINT, "Endpoint & Jaringan",
             "RPC URL, faucet, timeout request", Icons.Filled.Dns,
+        ),
+        HubItem(
+            SettingsItemActivity.PANE_DISPLAY, "Tampilan",
+            "Tema gelap/terang, kepadatan info Minimalis/Standart/Detail", Icons.Filled.Palette,
         ),
         HubItem(
             SettingsItemActivity.PANE_RECOVERY, "Recovery",
