@@ -200,7 +200,7 @@ class ProxyEngineRoutingTest {
                 every { sign(any()) } answers {
                     ByteArray(64) { it.toByte() }
                 }
-                every { publicKey } return ByteArray(32) { it.toByte() }
+                every { publicKey } returns ByteArray(32) { it.toByte() }
             }
             // dest BEDA dari sumber (planSpend menolak dest==sumber) + saldo besar:
             val res = transfer.spend(wallet1, wallet2.address, 0.5, px) { realPair }
