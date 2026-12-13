@@ -204,8 +204,11 @@ class ProxyEngineRoutingTest {
             }
             // dest BEDA dari sumber (planSpend menolak dest==sumber) + saldo besar:
             val res = transfer.spend(wallet1, wallet2.address, 0.5, px) { realPair }
-            // engine mock relaxed: hasil mungkin ok/gagal — inti: rpc dipanggil dgn proxy
-            assertTrue("rpc runtime menerima proxy spend", rpcArgs.containsKey("state_getRuntimeVersion"))
+            // Assertion membawa res.error — bila spend early-return (plan/pair/sign),
+            // pesan langsung menunjukkan titik gagalnya (diagnostik, bukan tebak-tebakan).
+            assertTrue(
+                "rpc runtime menerima proxy spend — res.ok=${res.ok} res.error=${res.error} rpcArgs=${rpcArgs.keys}",
+                rpcArgs.containsKey("state_getRuntimeVersion"))
             assertEquals("proxy spend diteruskan ke rpc", px, rpcArgs["state_getRuntimeVersion"])
             assertEquals(px, rpcArgs["state_getBlockHash"])
             assertEquals(px, rpcArgs["system_accountNextIndex"])
