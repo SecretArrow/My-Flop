@@ -20,6 +20,7 @@ import com.flop.airdrop.ui.screens.panes.AirplanePane
 import com.flop.airdrop.ui.screens.panes.AutorunPane
 import com.flop.airdrop.ui.screens.panes.DiagnosticsPane
 import com.flop.airdrop.ui.screens.panes.DisplayPane
+import com.flop.airdrop.ui.screens.panes.ProxySettingsPane
 import com.flop.airdrop.ui.screens.panes.EndpointPane
 import com.flop.airdrop.ui.screens.panes.GatewayPane
 import com.flop.airdrop.ui.screens.panes.IpGuardPane
@@ -55,6 +56,7 @@ fun SettingsPaneScreen(pane: String, onExit: () -> Unit) {
         com.flop.airdrop.ui.SettingsItemActivity.PANE_AIRPLANE -> AirplanePane(onExit)
         com.flop.airdrop.ui.SettingsItemActivity.PANE_A11Y_GUIDE -> A11yGuidePane(onExit)
         com.flop.airdrop.ui.SettingsItemActivity.PANE_DIAGNOSTICS -> DiagnosticsPane(onExit)
+        com.flop.airdrop.ui.SettingsItemActivity.PANE_PROXY -> ProxySettingsPane(onExit)
         com.flop.airdrop.ui.SettingsItemActivity.PANE_NOTIFICATIONS -> NotificationsPane(onExit)
         com.flop.airdrop.ui.SettingsItemActivity.PANE_ENDPOINT -> EndpointPane(onExit)
         com.flop.airdrop.ui.SettingsItemActivity.PANE_DISPLAY -> DisplayPane(onExit)

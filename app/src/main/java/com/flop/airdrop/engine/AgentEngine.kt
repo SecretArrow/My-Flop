@@ -5,6 +5,8 @@ import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.data.JsonStore
 import com.flop.airdrop.data.Wallet
 import com.flop.airdrop.network.FlopNetwork
+import com.flop.airdrop.network.ProxyActivity
+import com.flop.airdrop.network.ProxyActivity.SPEND as ProxyActivitySPEND
 import com.flop.airdrop.network.ProxySpec
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
@@ -38,6 +40,9 @@ class AgentEngine(
     private val faucetEngine: FaucetEngine,
     /** v1.9: lease koordinasi network (null = test lama tanpa lease). */
     private val lease: NetworkLease? = null,
+    /** v1.10: koordinator proxy (null = test lama; jalur SPEND direct). */
+    val coordinator: com.flop.airdrop.network.ProxyCoordinator? = null,
+    private val walletIndexOf: (com.flop.airdrop.data.Wallet) -> Int = { it.id - 1 },
 ) {
     /**
      * Hook sesi compute (v1.4 participant tracking): dipanggil saat sesi
@@ -158,8 +163,8 @@ class AgentEngine(
         val items = ArrayList<PlanItem>()
         val wList = if (limit != null) wallets.take(limit) else wallets
         for (w in wList) {
-            val balance = liveBalanceFlop(w.address)
-            val best = offers.firstOrNull { it.minEscrow <= balance - cfg.agentSpendReserve }
+            // v1.10: saldo live via proxy SPEND wallet ini (bukan direct).
+            val balance = liveBalanceFlop(w.address, spendProxyFor(w))            val best = offers.firstOrNull { it.minEscrow <= balance - cfg.agentSpendReserve }
             val spend = computeSpend(balance, best?.minEscrow, cfg)
             val status = when {
                 best == null && balance < cfg.agentMinFlop -> "low_balance"
@@ -172,9 +177,26 @@ class AgentEngine(
         return items
     }
 
-    suspend fun liveBalanceFlop(address: String): Double =
+    /**
+     * v1.10: helper resolve proxy SPEND utk wallet — null-safe (coordinator
+     * null di test lama). TIDAK melempar: bila unavailable, kembalikan null
+     * saja di helper ini (pemanggil preview/balance boleh direct); jalur
+     * transaksi nyata (runSession/spend) memakai specOrNull yang melempar.
+     */
+    private suspend fun spendProxyFor(w: com.flop.airdrop.data.Wallet): com.flop.airdrop.network.ProxySpec? =
+        try {
+            if (coordinator == null) null
+            else coordinator.specOrNull(ProxyActivitySPEND, walletIndexOf(w))
+        } catch (e: com.flop.airdrop.network.ProxyUnavailableException) {
+            null // preview/balance path: lanjut direct (transaksi nyata yang melempar)
+        }
+
+    suspend fun liveBalanceFlop(
+        address: String,
+        proxy: com.flop.airdrop.network.ProxySpec? = null,
+    ): Double =
         lease.withNetworkOrDirect("balance:$address") {
-            val res = network.freeBalance(address)
+            val res = network.freeBalance(address, proxy)
             if (res.result != null) {
                 val raw = network.decodeFreeBalance(res.result) ?: return@withNetworkOrDirect 0.0
                 network.formatUnits(raw).toDoubleOrNull() ?: 0.0
@@ -201,10 +223,22 @@ class AgentEngine(
         val cfg = settings.snapshot()
         val runId = UUID.randomUUID().toString().take(8)
 
+        // v1.10: proxy aktivitas SPEND untuk sesi ini (belanja sesi = spend).
+        // Satu proxy utk seluruh sesi (voucher-before, POST, voucher-after)
+        // supaya egress konsisten. Unavailable → gagal jujur (bukan direct).
+        val spendProxy: com.flop.airdrop.network.ProxySpec? = try {
+            coordinator?.specOrNull(ProxyActivitySPEND, walletIndexOf(w))
+        } catch (e: com.flop.airdrop.network.ProxyUnavailableException) {
+            return SessionResult(false, "proxy_unavailable", null, e.message)
+        }
+        if (spendProxy != null) {
+            LogHub.info("sesi $runId via proxy ${coordinator?.router?.describeSpec(spendProxy) ?: spendProxy.toString()}")
+        }
+
         LogHub.info("sesi #${w.id} ${faucetEngine.short(w.address)} miner=${offer.miner} spend=%.2f runId=$runId".format(item.spendFlop))
 
         // Verifikasi voucher sebelum
-        val before = voucherFlop(w.address)
+        val before = voucherFlop(w.address, spendProxy)
 
         // v1.9: inference POST dalam lease atom — jangan diputus rotasi pesawat.
         val inferRes = lease.withNetworkOrDirect("session:$runId") {
@@ -213,16 +247,23 @@ class AgentEngine(
                 "POST",
                 """{"address":"${w.address}","offerId":"${offer.id}","maxFlop":${item.spendFlop},"model":"${cfg.agentModel}","prompt":"$prompt"}""",
                 headers = mapOf("Content-Type" to "application/json"),
+                proxy = spendProxy,
             )
         }
 
         if (inferRes.code == 404 || inferRes.code == 501) {
             val msg = "gateway sesi testnet tidak tersedia (http ${inferRes.code}) — sesi dicatat pending"
             LogHub.warn("sesi $runId: $msg")
+            if (inferRes.code == -1 && spendProxy != null && coordinator != null) {
+                coordinator.router.markFailed(ProxyActivitySPEND, spendProxy)
+            }
             return SessionResult(false, "unavailable", null, msg)
         }
         if (inferRes.code != 200) {
             LogHub.fail("sesi $runId: http ${inferRes.code} ${inferRes.error ?: ""}")
+            if (inferRes.code == -1 && spendProxy != null && coordinator != null) {
+                coordinator.router.markFailed(ProxyActivitySPEND, spendProxy)
+            }
             return SessionResult(false, "fail", null, "http ${inferRes.code}")
         }
 
@@ -230,7 +271,7 @@ class AgentEngine(
         var delta: Double? = null
         repeat(cfg.agentVerifyTries) {
             delay(cfg.agentVerifyDelaySec * 1000L)
-            val now = voucherFlop(w.address)
+            val now = voucherFlop(w.address, spendProxy)
             if (now != null && before != null && now > before) {
                 delta = now - before
                 return@repeat
@@ -246,9 +287,12 @@ class AgentEngine(
         return SessionResult(ok, if (ok) "verified" else "unverified", delta, null)
     }
 
-    suspend fun voucherFlop(address: String): Double? =
+    suspend fun voucherFlop(
+        address: String,
+        proxy: com.flop.airdrop.network.ProxySpec? = null,
+    ): Double? =
         lease.withNetworkOrDirect("voucher:$address") {
-            val res = network.fetchVoucherSummary(address)
+            val res = network.fetchVoucherSummary(address, proxy)
             if (res.code != 200) return@withNetworkOrDirect null
             try {
                 val obj = json.parseToJsonElement(res.body).jsonObject
@@ -278,7 +322,8 @@ class AgentEngine(
         }
         var count = 0
         for ((i, w) in wallets.withIndex()) {
-            val balance = liveBalanceFlop(w.address)
+            // v1.10: saldo starter via proxy SPEND wallet ini.
+            val balance = liveBalanceFlop(w.address, spendProxyFor(w))
             if (balance <= 0.0 || balance >= cfg.agentMinFlop) continue // hanya saldo starter kecil
             if (w.faucetStatus != "success") continue // pernah dapat grant
             LogHub.info("starter #${w.id}: sesi murah ${cheapest.minEscrow} FLOP")
@@ -293,6 +338,7 @@ class AgentEngine(
                     val refilled = faucetEngine.singleClaim(
                         w,
                         maxAttempts = cfg.agentFaucetRetries.coerceAtLeast(1),
+                        refill = true,
                     )
                     LogHub.info(
                         "starter #${w.id}: refill ${if (refilled) "OK" else "gagal/queued"}"
@@ -325,7 +371,7 @@ class AgentEngine(
                 LogHub.info("refill-all dihentikan (stop) pada ${i}/${wallets.size}")
                 break
             }
-            val done = faucetEngine.singleClaim(w, shouldStop = shouldStop)
+            val done = faucetEngine.singleClaim(w, shouldStop = shouldStop, refill = true)
             if (done) okCount++
             onEach(i + 1, wallets.size, w.address, done)
             kotlinx.coroutines.delay(cfg.agentFaucetMinIntervalSec * 1000L)

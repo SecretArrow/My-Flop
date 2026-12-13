@@ -6,6 +6,8 @@ import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.data.SpendEntry
 import com.flop.airdrop.data.SpendJournal
 import com.flop.airdrop.data.Wallet
+import com.flop.airdrop.network.ProxyActivity
+import com.flop.airdrop.network.ProxyActivity.RECOVERY as ProxyActivityRECOVERY
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -46,6 +48,9 @@ class RecoveryEngine(
     private val pairProvider: suspend (Int) -> Pair<Wallet, String>?,
     /** Delay antar retry — bisa diperkecil di unit test. */
     private val retryDelayMs: Long = 3000L,
+    /** v1.10: koordinator proxy (null = test lama; recovery jalan direct). */
+    val coordinator: com.flop.airdrop.network.ProxyCoordinator? = null,
+    private val walletIndexOf: (Wallet) -> Int = { it.id - 1 },
 ) {
 
     companion object {
@@ -186,8 +191,27 @@ class RecoveryEngine(
             entry = entry.copy(attempts = entry.attempts + 1, updatedAtMs = System.currentTimeMillis())
             journal.update(entry)
 
+            // v1.10: proxy RECOVERY untuk attempt ini (ganti proxy antar-attempt,
+            // tetap SATU proxy untuk seluruh attempt — runtime/nonce/submit/verify
+            // konsisten). Unavailable → attempt gagal jujur (bukan direct).
+            val recoveryProxy: com.flop.airdrop.network.ProxySpec? = try {
+                coordinator?.specOrNull(ProxyActivityRECOVERY, walletIndexOf(pair.first))
+            } catch (e: com.flop.airdrop.network.ProxyUnavailableException) {
+                entry = entry.copy(
+                    status = SpendJournal.STATUS_PENDING,
+                    error = e.message,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                journal.update(entry)
+                LogHub.net("TX #${entry.id}: proxy recovery tidak tersedia — attempt ${entry.attempts} pending: ${e.message}")
+                return outcome(false, "Proxy Recovery tidak tersedia: ${e.message}", entry)
+            }
+            if (recoveryProxy != null) {
+                LogHub.info("TX #${entry.id} via proxy ${coordinator?.router?.describeSpec(recoveryProxy) ?: "?"}")
+            }
+
             val res = try {
-                transfer.spend(pair.first, entry.dest, entry.amountFlop) { w -> pairOf(w, pair) }
+                transfer.spend(pair.first, entry.dest, entry.amountFlop, { w -> pairOf(w, pair) }, recoveryProxy)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: StopRequestedException) {
@@ -207,7 +231,7 @@ class RecoveryEngine(
                 )
                 journal.update(entry)
                 LogHub.ok("TX #${entry.id}: submitted tx=${short(res.txHash)} — verifikasi on-chain…")
-                return verifyAndFinalize(entry, res.balanceAfter)
+                return verifyAndFinalize(entry, res.balanceAfter, recoveryProxy)
             }
 
             // gagal submit — klasifikasi transient vs permanen
@@ -247,7 +271,11 @@ class RecoveryEngine(
      * [expectedAfter] (atau saldo tujuan naik >= amount). Gagal verifikasi →
      * needs_review (tx mungkin masih masuk blok — user tinggal verifikasi ulang).
      */
-    private suspend fun verifyAndFinalize(submitted: SpendEntry, expectedAfter: Double): RecoveryOutcome {
+    private suspend fun verifyAndFinalize(
+        submitted: SpendEntry,
+        expectedAfter: Double,
+        proxy: com.flop.airdrop.network.ProxySpec? = null,
+    ): RecoveryOutcome {
         var confirmed = false
         for (i in 1..VERIFY_MAX_TRIES) {
             waitInterruptible(VERIFY_INTERVAL_MS)
@@ -263,11 +291,11 @@ class RecoveryEngine(
                 LogHub.warn("TX #${entry.id}: NEEDS_REVIEW — verifikasi dihentikan user")
                 return outcome(false, "Dihentikan saat verifikasi — tx sudah dikirim, cek ulang nanti", entry)
             }
-            val src = transfer.liveBalanceFlop(submitted.address)
+            val src = transfer.liveBalanceFlop(submitted.address, proxy)
             if (expectedAfter > 0.0 && src <= expectedAfter + submitted.amountFlop * 0.01) {
                 confirmed = true; break
             }
-            val destBal = transfer.liveBalanceFlop(submitted.dest)
+            val destBal = transfer.liveBalanceFlop(submitted.dest, proxy)
             if (destBal >= submitted.amountFlop * 0.999) {
                 confirmed = true; break
             }
@@ -397,7 +425,14 @@ class RecoveryEngine(
         if (e.txHash == null) {
             return outcome(false, "Entri #${id} tidak ada tx untuk diverifikasi (status ${e.status})", e)
         }
-        return verifyAndFinalize(e, expectedAfter = 0.0)
+        // v1.10: verifikasi read-only boleh direct bila proxy tak tersedia;
+        // bila tersedia, pakai proxy pertama aktivitas RECOVERY (egress konsisten).
+        val verifyProxy: com.flop.airdrop.network.ProxySpec? = try {
+            coordinator?.specOrNull(ProxyActivityRECOVERY, 0)
+        } catch (ex: com.flop.airdrop.network.ProxyUnavailableException) {
+            null
+        }
+        return verifyAndFinalize(e, expectedAfter = 0.0, proxy = verifyProxy)
     }
 
     // ================= helpers =================

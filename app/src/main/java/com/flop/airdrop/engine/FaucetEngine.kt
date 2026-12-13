@@ -8,6 +8,9 @@ import com.flop.airdrop.data.Wallet
 import com.flop.airdrop.data.WalletClaimState
 import com.flop.airdrop.network.FaucetClient
 import com.flop.airdrop.network.FlopNetwork
+import com.flop.airdrop.network.ProxyActivity
+import com.flop.airdrop.network.ProxyActivity.FAUCET as ProxyActivityFAUCET
+import com.flop.airdrop.network.ProxyActivity.REFILL as ProxyActivityREFILL
 import com.flop.airdrop.network.ProxyParser
 import com.flop.airdrop.network.ProxySpec
 import kotlinx.coroutines.CancellationException
@@ -49,6 +52,11 @@ class FaucetEngine(
     val ipGuard: IpGuard? = null,
     /** v1.9: lease koordinasi network — di-inject FlopEngine (null=test lama). */
     private val lease: NetworkLease? = null,
+    /** v1.10: koordinator proxy per-aktivitas (null = test lama, pool lama). */
+    val coordinator: com.flop.airdrop.network.ProxyCoordinator? = null,
+    /** v1.10: index wallet dalam daftar wallet lengkap — dipakai resolve
+     *  WALLET_INDEX & preview. Di-set FlopEngine (id wallet = index stabil). */
+    private val walletIndexOf: (com.flop.airdrop.data.Wallet) -> Int = { it.id - 1 },
 ) {
     enum class Status { IDLE, RUNNING, PAUSED, STOPPING, STOPPED }
 
@@ -104,7 +112,11 @@ class FaucetEngine(
         }
     }
 
-    /** Proxy pool round-robin + blacklist. */
+    /**
+     * Proxy pool round-robin LEGACY (pre-v1.10) — masih dipakai sebagai
+     * fallback bila ProxyCoordinator tidak di-inject (unit test lama).
+     * v1.10: jalur utama = coordinator.resolve(FAUCET/REFILL, walletIdx).
+     */
     inner class ProxyPool(lines: List<String>) {
         private val proxies = ProxyParser.parseFile(lines)
         private val bad = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -130,6 +142,35 @@ class FaucetEngine(
     }
 
     @Volatile private var proxyPool: ProxyPool? = null
+
+    /**
+     * v1.10: resolusi proxy untuk FAUCET/REFILL lewat coordinator.
+     * Null-safe (test lama tanpa coordinator) → fallback pool lama.
+     * Memakai walletIdx: index wallet dalam daftar wallet LENGKAP
+     * (bukan index batch) supaya WALLET_INDEX stabil antar-restart.
+     */
+    private suspend fun resolveProxy(
+        activity: com.flop.airdrop.network.ProxyActivity,
+        walletIdx: Int,
+        legacyPool: Boolean,
+    ): ProxySpec? {
+        val coord = coordinator ?: return if (legacyPool) {
+            if (settings.snapshot().useProxy) proxyPool?.next() else null
+        } else null
+        return try {
+            coord.specOrNull(activity, walletIdx)
+        } catch (e: com.flop.airdrop.network.ProxyUnavailableException) {
+            // proxy aktif tapi tak tersedia: gagal jujur, TIDAK direct diam-diam.
+            throw e
+        }
+    }
+
+    /** Laporkan kegagalan proxy ke router (blacklist TTL per aktivitas). */
+    private fun reportProxyFailure(activity: com.flop.airdrop.network.ProxyActivity, p: ProxySpec?) {
+        val coord = coordinator ?: return
+        if (p != null) coord.router.markFailed(activity, p)
+        if (coord != null) coord.reload(activity) // refresh cache list
+    }
 
     fun reloadProxies() {
         proxyPool = ProxyPool(store.loadProxyLines())
@@ -417,7 +458,9 @@ class FaucetEngine(
             }
         }
         val st = states.getOrPut(w.address) { WalletClaimState() }
-        var proxy = if (cfg.useProxy) proxyPool?.next() else null
+        // v1.10: proxy FAUCET via coordinator (mode wallet_index/sequential,
+        // toggle per-aktivitas). Fallback pool lama bila coordinator null.
+        var proxy = resolveProxy(ProxyActivityFAUCET, walletIndexOf(w), legacyPool = true)
         var rounds = 0
         var attemptsTotal = 0
         val maxRounds = if (cfg.faucetMaxRounds <= 0) 1 else cfg.faucetMaxRounds
@@ -442,7 +485,7 @@ class FaucetEngine(
                 }
 
                 val nonce = faucetClient.canonicalNonce(System.currentTimeMillis())
-                val genesis = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong())
+                val genesis = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong(), proxy = proxy)
                     ?.get("genesisHash")?.toString()?.trim('"') ?: cfg.genesisHash
                 val sig = try {
                     faucetClient.signClaimPayload(walletManager.pairOf(w), genesis, w.address, nonce)
@@ -477,8 +520,13 @@ class FaucetEngine(
                             "PENDING" -> counters.pending.incrementAndGet()
                             else -> counters.net.incrementAndGet()
                         }
-                        if (outcome == "NET") proxyPool?.markBad(proxy)
-                        proxy = if (cfg.useProxy) proxyPool?.next() else null
+                        if (outcome == "NET") {
+                            reportProxyFailure(ProxyActivityFAUCET, proxy)
+                            if (coordinator == null) proxyPool?.markBad(proxy)
+                        }
+                        // v1.10: re-resolve setelah kegagalan NET (router
+                        // memblokir proxy tsb — resolve berikutnya dapat yang lain).
+                        proxy = resolveProxy(ProxyActivityFAUCET, walletIndexOf(w), legacyPool = true)
                         // v1.7.1: delay retry generik kini memakai auto_retry_delay_sec
                         // (kunci v1.3.0 yang sebelumnya tidak pernah dibaca engine);
                         // retry_backoff_sec tetap berlaku utk backoff eksponensial NET.
@@ -586,6 +634,9 @@ class FaucetEngine(
         w: Wallet,
         maxAttempts: Int = 3,
         shouldStop: (() -> Boolean)? = null,
+        /** v1.10: true = jalur REFILL (starter/refill manual) — resolve proxy
+         *  aktivitas REFILL; false = faucet manual/autorun (aktivitas FAUCET). */
+        refill: Boolean = false,
     ): Boolean {
         if (shouldStop?.invoke() == true) {
             LogHub.info("#${w.id} ${short(w.address)} klaim dibatalkan sebelum mulai (stop)")
@@ -603,7 +654,9 @@ class FaucetEngine(
                 return false
             }
         }
-        var proxy = if (cfg.useProxy) proxyPool?.next() else null
+        // v1.10: singleClaim dipakai faucet manual + REFILL (starter/autorun).
+        // Refill path dikenali lewat param [refill]: resolve REFILL kalau true.
+        var proxy = resolveProxy(if (refill) ProxyActivityREFILL else ProxyActivityFAUCET, walletIndexOf(w), legacyPool = true)
         var attempt = 0
         while (attempt < maxAttempts) {
             if (shouldStop?.invoke() == true) {
@@ -611,12 +664,13 @@ class FaucetEngine(
                 return false
             }
             attempt++
+            val act = if (refill) ProxyActivityREFILL else ProxyActivityFAUCET
             // v1.9: bagian atom klaim (genesis fetch + sign + POST) dibungkus
             // lease — rotasi pesawat menunggu attempt ini selesai; wait
             // BUSY/retry di luar lease supaya tidak menahan rotasi lama.
             val atom = lease.withNetworkOrDirect("faucet-claim#${w.id}") {
                 val nonce = faucetClient.canonicalNonce(System.currentTimeMillis())
-                val genesis = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong())
+                val genesis = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong(), proxy = proxy)
                     ?.get("genesisHash")?.toString()?.trim('"') ?: cfg.genesisHash
                 val sig = try {
                     faucetClient.signClaimPayload(walletManager.pairOf(w), genesis, w.address, nonce)
@@ -637,8 +691,9 @@ class FaucetEngine(
                     return true
                 }
                 outcome == "NET" -> {
-                    proxyPool?.markBad(proxy)
-                    proxy = if (cfg.useProxy) proxyPool?.next() else null
+                    if (coordinator == null) proxyPool?.markBad(proxy)
+                    reportProxyFailure(act, proxy)
+                    proxy = resolveProxy(act, walletIndexOf(w), legacyPool = true)
                     waitInterruptible(1000, shouldStop)
                 }
                 outcome in setOf("BUSY", "COOLDOWN", "PENDING", "RETRY") -> {

@@ -67,6 +67,23 @@ class FlopEngine(
     // agent + minerWatch; barrier rotator menunggu operasi aktif selesai.
     val networkLease = NetworkLease()
 
+    // v1.10: PROXY ROUTER + COORDINATOR — assignment proxy per-aktivitas
+    // (Faucet/Spend/Recovery/Refill; mode wallet_index|sequential; cursor
+    // persist restart-safe; blacklist TTL 5 menit). Satu coordinator dipakai
+    // SEMUA engine supaya daftar & counter konsisten.
+    val proxyRouter = com.flop.airdrop.network.ProxyRouter(store)
+    val proxyCoordinator = com.flop.airdrop.network.ProxyCoordinator(
+        settings, store, proxyRouter)
+
+    /** v1.10: index wallet utk assignment WALLET_INDEX — index dalam daftar
+     *  wallet LENGKAP yang diurut id (stabil antar-restart, bukan id mentah:
+     *  kalau wallet dihapus, index bergeser konsisten utk semua aktivitas). */
+    private val walletIndexOf: (com.flop.airdrop.data.Wallet) -> Int = { w ->
+        try {
+            store.loadWallets().sortedBy { it.id }.indexOfFirst { it.id == w.id }.coerceAtLeast(0)
+        } catch (e: Exception) { w.id - 1 }
+    }
+
     // IP-Guard: 1 IP = 1 wallet (fitur on/off di Settings; skip wallet lain + peringatan).
     val ipGuard = IpGuard(app, settings, network)
 
@@ -74,8 +91,10 @@ class FlopEngine(
     val airplane = AirplaneModeRotator(app, settings, network, ipGuard, scope, lease = networkLease)
 
     val faucet = FaucetEngine(app, settings, store, walletManager, network, faucetClient, scope,
-        ipGuard = ipGuard, lease = networkLease)
-    val agent = AgentEngine(app, settings, store, walletManager, network, faucet, lease = networkLease)
+        ipGuard = ipGuard, lease = networkLease,
+        coordinator = proxyCoordinator, walletIndexOf = walletIndexOf)
+    val agent = AgentEngine(app, settings, store, walletManager, network, faucet,
+        lease = networkLease, coordinator = proxyCoordinator, walletIndexOf = walletIndexOf)
     val minerWatch = MinerWatchEngine(app, settings, store, network, agent, lease = networkLease)
 
     init {
@@ -116,6 +135,8 @@ class FlopEngine(
         settings = settings,
         scope = scope,
         pairProvider = { walletId -> walletWithSeed(walletId) },
+        coordinator = proxyCoordinator,
+        walletIndexOf = walletIndexOf,
     )
 
     // Facade tombol manual (faucet / belanja / refill / refresh saldo);
@@ -128,6 +149,8 @@ class FlopEngine(
         transfer = transfer,
         scope = scope,
         recovery = recovery,
+        coordinator = proxyCoordinator,
+        walletIndexOf = walletIndexOf,
     ).apply {
         // inject pair provider dari walletManager (hindari circular ctor)
         pairProvider = { w -> walletManager.pairOf(w) }

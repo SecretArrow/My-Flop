@@ -106,6 +106,28 @@ class JsonStore(private val context: Context) {
         saveRawText(proxyFile, lines.joinToString("\n") + "\n")
     }
 
+    // ============ v1.10: proxy list per-aktivitas ============
+    // File terpisah per aktivitas (proxy_faucet.txt, proxy_spend.txt, …) —
+    // perubahan list satu aktivitas tidak pernah menyentuh file lain.
+    // Aktivitas lama (Faucet) tetap di proxy.txt demi kompatibilitas:
+    // loadProxyLinesFor(FAUCET) membaca proxy.txt (list Faucet lama user
+    // tidak hilang saat upgrade). List aktivitas lain file sendiri.
+
+    fun proxyFileFor(activity: String): File = when (activity.lowercase()) {
+        "faucet" -> proxyFile
+        else -> File(dir, "proxy_${activity.lowercase()}.txt")
+    }
+
+    fun loadProxyLinesFor(activity: String): List<String> {
+        val f = proxyFileFor(activity)
+        return if (f.exists()) f.readLines().filter { it.isNotBlank() && !it.startsWith("#") }
+        else emptyList()
+    }
+
+    fun saveProxyLinesFor(activity: String, lines: List<String>) {
+        saveRawText(proxyFileFor(activity), lines.joinToString("\n") + "\n")
+    }
+
     fun saveRawText(file: File, content: String) {
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(content)

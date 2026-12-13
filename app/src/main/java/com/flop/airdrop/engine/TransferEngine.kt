@@ -111,10 +111,15 @@ class TransferEngine(
 
     // ============ Public API ============
 
-    /** Rencana spend manual — validasi dasar sebelum signing. */
-    suspend fun planSpend(wallet: Wallet, destAddress: String, amountFlop: Double): Result<SpendPlan> {
+    /** Rencana spend manual — validasi dasar sebelum signing. v1.10: +proxy. */
+    suspend fun planSpend(
+        wallet: Wallet,
+        destAddress: String,
+        amountFlop: Double,
+        proxy: com.flop.airdrop.network.ProxySpec? = null,
+    ): Result<SpendPlan> {
         val cfg = settings.snapshot()
-        val bal = liveBalanceFlop(wallet.address)
+        val bal = liveBalanceFlop(wallet.address, proxy)
         val dest = destAddress.trim()
         if (dest.isEmpty()) return Result.failure(IllegalArgumentException("alamat tujuan kosong"))
         if (dest == wallet.address) return Result.failure(IllegalArgumentException("tujuan = sumber"))
@@ -133,10 +138,13 @@ class TransferEngine(
         return Result.success(SpendPlan(wallet, dest, amountFlop, bal))
     }
 
-    /** Saldo live via RPC freeBalance (null-safe). */
-    suspend fun liveBalanceFlop(address: String): Double =
+    /** Saldo live via RPC freeBalance (null-safe). v1.10: +proxy param. */
+    suspend fun liveBalanceFlop(
+        address: String,
+        proxy: com.flop.airdrop.network.ProxySpec? = null,
+    ): Double =
         lease.withNetworkOrDirect("balance:$address") {
-            val res = network.freeBalance(address)
+            val res = network.freeBalance(address, proxy)
             if (res.result == null) return@withNetworkOrDirect 0.0
             val raw = network.decodeFreeBalance(res.result) ?: return@withNetworkOrDirect 0.0
             network.formatUnits(raw).toDoubleOrNull() ?: 0.0
@@ -156,7 +164,12 @@ class TransferEngine(
         destAddress: String,
         amountFlop: Double,
         pairProvider: (Wallet) -> KeyPairFlop,
-    ): TransferResult {        val plan = planSpend(wallet, destAddress, amountFlop).getOrElse { e ->
+        /** v1.10: proxy aktivitas SPEND/RECOVERY — SATU proxy untuk seluruh
+         *  attempt (runtime→nonce→sign→submit→verify) supaya konsisten; ganti
+         *  proxy hanya antar-attempt (pemanggil mengatur retry). Null = direct. */
+        proxy: com.flop.airdrop.network.ProxySpec? = null,
+    ): TransferResult {
+        val plan = planSpend(wallet, destAddress, amountFlop, proxy).getOrElse { e ->
             return TransferResult(false, error = e.message)
         }
         val pair = try {
@@ -167,8 +180,10 @@ class TransferEngine(
 
         // v1.9: seluruh jalur network tx (runtime→nonce→sign→submit→verifikasi)
         // dalam SATU lease atom — rotasi pesawat menunggu tx tuntas sepenuhnya.
+        // v1.10: seluruh jalur itu juga lewat SATU proxy (param) — konsisten
+        // sesuai assignment; tidak ganti proxy di tengah attempt.
         return lease.withNetworkOrDirect("spend:${wallet.address.take(8)}") {
-            spendAtomic(plan, pair)
+            spendAtomic(plan, pair, proxy)
         }
     }
 
@@ -176,9 +191,13 @@ class TransferEngine(
      * Inti spend dalam lease (dipanggil [spend]). Semua langkah 1-6 di sini;
      * jangan panggil dari luar — gunakan [spend] agar lease menyatu.
      */
-    private suspend fun spendAtomic(plan: SpendPlan, pair: KeyPairFlop): TransferResult {
+    private suspend fun spendAtomic(
+        plan: SpendPlan,
+        pair: KeyPairFlop,
+        proxy: com.flop.airdrop.network.ProxySpec? = null,
+    ): TransferResult {
         // 1) runtime info & nonce
-        val rpcRv = network.rpc("state_getRuntimeVersion", emptyList())
+        val rpcRv = network.rpc("state_getRuntimeVersion", emptyList(), proxy)
         if (rpcRv.result == null) return TransferResult(false, error = "runtime version: ${rpcRv.error}")
         val rt = try {
             json.parseToJsonElement(rpcRv.result).jsonObject
@@ -189,7 +208,7 @@ class TransferEngine(
             ?: return TransferResult(false, error = "specVersion hilang")
         val txVersion = rt["transactionVersion"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
 
-        val genesis = network.rpc("state_getBlockHash", listOf("0")).result?.trim('"')
+        val genesis = network.rpc("state_getBlockHash", listOf("0"), proxy).result?.trim('"')
             ?: return TransferResult(false, error = "genesis hash rpc gagal")
         val genesisBytes = try {
             Hashing.fromHex(genesis)
@@ -198,7 +217,7 @@ class TransferEngine(
         }
         if (genesisBytes.size != 32) return TransferResult(false, error = "genesis != 32 byte")
 
-        val nonceRes = network.rpc("system_accountNextIndex", listOf(plan.wallet.address))
+        val nonceRes = network.rpc("system_accountNextIndex", listOf(plan.wallet.address), proxy)
         val nonce = nonceRes.result?.trim('"')?.toBigIntegerOrNull()?.toLong()
             ?: return TransferResult(false, error = "nonce rpc gagal: ${nonceRes.error}")
 
@@ -231,7 +250,7 @@ class TransferEngine(
             callBytes
 
         // 5) submit
-        val submit = network.rpc("author_submitExtrinsic", listOf(Hashing.toHex0x(ext)))
+        val submit = network.rpc("author_submitExtrinsic", listOf(Hashing.toHex0x(ext)), proxy)
         if (submit.result == null) {
             return TransferResult(false, error = "submit: ${submit.error}")
         }
@@ -241,9 +260,9 @@ class TransferEngine(
         var after = plan.balanceFlop
         for (i in 1..10) {
             delay(3000)
-            after = liveBalanceFlop(plan.wallet.address)
+            after = liveBalanceFlop(plan.wallet.address, proxy)
             if (after < plan.balanceFlop - plan.amountFlop * 0.5) break
-            val destBal = liveBalanceFlop(plan.destAddress)
+            val destBal = liveBalanceFlop(plan.destAddress, proxy)
             if (destBal >= plan.amountFlop * 0.999) break
         }
         return TransferResult(

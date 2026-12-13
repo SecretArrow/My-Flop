@@ -34,7 +34,24 @@ class ManualOps(
     private val scope: kotlinx.coroutines.CoroutineScope,
     /** v1.4: belanja lewat RecoveryEngine (jurnal + retry + verifikasi). */
     private val recovery: RecoveryEngine? = null,
+    /** v1.10: koordinator proxy (null = test lama; jalur manual direct). */
+    val coordinator: com.flop.airdrop.network.ProxyCoordinator? = null,
+    private val walletIndexOf: (Wallet) -> Int = { it.id - 1 },
 ) {
+
+    /**
+     * v1.10: proxy SPEND utk wallet (path manual spend). Null-safe:
+     * unavailable → null di sini; spend nyata tetap gagal jujur via
+     * specOrNull di call-site transaksi (lihat spendFlop).
+     */
+    private suspend fun spendProxyFor(w: Wallet): com.flop.airdrop.network.ProxySpec? =
+        try {
+            if (coordinator == null) null
+            else coordinator.specOrNull(
+                com.flop.airdrop.network.ProxyActivity.SPEND, walletIndexOf(w))
+        } catch (e: com.flop.airdrop.network.ProxyUnavailableException) {
+            null
+        }
 
     /** Hasil satu operasi manual untuk UI & notifikasi. */
     data class OpResult(
@@ -171,13 +188,16 @@ class ManualOps(
             w
         } else {
             val eligible = AccountMode.select(cfg, store)
-            val found = eligible.firstOrNull { transfer.liveBalanceFlop(it.address) > amountFlop + 0.01 }
+            val found = eligible.firstOrNull {
+                transfer.liveBalanceFlop(it.address, spendProxyFor(it)) > amountFlop + 0.01
+            }
                 ?: return@runOp publish(OpResult(
                     "spend", false, "tidak ada wallet dengan saldo cukup (butuh > $amountFlop FLOP)"))
             found
         }
-        // v1.4: belanja manual via recovery — jurnal + retry transient +
+        // v1.10: belanja manual via recovery — jurnal + retry transient +
         // verifikasi on-chain; hasil entry membawa status akhir.
+        // (recovery path me-resolve proxy RECOVERY sendiri di dalam engine.)
         if (recovery != null) {
             val r = recovery.spendWithRecovery(wallet.id, wallet.address, destAddress, amountFlop)
             return@runOp publish(OpResult(
@@ -191,7 +211,13 @@ class ManualOps(
                 txHash = r.entry.txHash,
             ))
         }
-        val res = transfer.spend(wallet, destAddress, amountFlop, pairProvider)
+        // v1.10: tanpa recovery → spend langsung dengan proxy SPEND wallet ini.
+        val spendProxy = spendProxyFor(wallet)
+        val res = try {
+            transfer.spend(wallet, destAddress, amountFlop, pairProvider, spendProxy)
+        } catch (e: com.flop.airdrop.network.ProxyUnavailableException) {
+            return@runOp publish(OpResult("spend", false, "Spend gagal: ${e.message}"))
+        }
         publish(OpResult(
             "spend", res.ok,
             if (res.ok) {
@@ -216,7 +242,7 @@ class ManualOps(
             if (w == null) {
                 return@runOp publish(OpResult("refill", false, "wallet tidak ditemukan"))
             }
-            val done = faucet.singleClaim(w, shouldStop = { stopFlag.get() })
+            val done = faucet.singleClaim(w, shouldStop = { stopFlag.get() }, refill = true)
             publish(OpResult(
                 "refill", done,
                 if (done) "Refill wallet #${w.id} OK" else "Refill wallet #${w.id} gagal (lihat Logs)",

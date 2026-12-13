@@ -30,23 +30,40 @@ class FlopNetwork(
         private val rpcSlots = Semaphore(8)
         private val jsonIgnore = Json { ignoreUnknownKeys = true }
 
-        /** Cache client direct — per proxy buat baru, LRU sederhana. */
-        @Volatile
-        private var directClient: OkHttpClient? = null
-        private val proxyClients = ConcurrentHashMap<String, OkHttpClient>()
+        /**
+         * Cache client direct. v1.10 FIX: key MENYERTAKAN timeout — sebelumnya
+         * client pertama terkunci selamanya sehingga request lain berjalan
+         * dengan timeout yang salah. Map kecil (2-4 entry umum).
+         */
+        private val directClients = ConcurrentHashMap<String, OkHttpClient>()
+
+        /** HttpClientFactory.shared untuk direct (tanpa proxy) + pool 4 koneksi. */
+        private fun directBuild(timeoutSec: Long): OkHttpClient =
+            OkHttpClient.Builder()
+                .connectTimeout(timeoutSec, TimeUnit.SECONDS)
+                .callTimeout(timeoutSec, TimeUnit.SECONDS)
+                .readTimeout(timeoutSec, TimeUnit.SECONDS)
+                .connectionPool(okhttp3.ConnectionPool(4, 30, TimeUnit.SECONDS))
+                .retryOnConnectionFailure(true)
+                .build()
 
         fun direct(timeoutSec: Long, callSec: Long): OkHttpClient =
-            directClient ?: OkHttpClient.Builder()
-                .connectTimeout(timeoutSec, TimeUnit.SECONDS)
-                .callTimeout(callSec, TimeUnit.SECONDS)
-                .build().also { directClient = it }
+            directClients.computeIfAbsent("direct/$timeoutSec") { directBuild(timeoutSec) }
     }
 
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+    /**
+     * v1.10 FIX cache proxy: key kini MENYERTAKAN username/password + timeout.
+     * Bug lama: key hanya "scheme://host:port/timeout" — dua proxy berbeda
+     * kredensial pada host:port sama SALING MENIMPA (kredensial pertama menang,
+     * auth gagal acak). Key penuh (raw unik per baris) + timeout.
+     */
     fun client(proxy: ProxySpec?, timeoutSec: Long = callTimeoutSec): OkHttpClient =
         if (proxy == null) direct(timeoutSec, timeoutSec)
-        else proxyClients.computeIfAbsent("${proxy.scheme}://${proxy.host}:${proxy.port}/$timeoutSec") {
+        else proxyClients.computeIfAbsent(
+            "${proxy.scheme}://${proxy.host}:${proxy.port}/u=${proxy.username ?: "-"}/t=$timeoutSec"
+        ) {
             HttpClientFactory.build(proxy, connectTimeoutSec, timeoutSec)
         }
 
@@ -169,28 +186,41 @@ class FlopNetwork(
     }
 
     // ============ Faucet metadata ============
+    // v1.10: + param proxy — genesis/limits ikut proxy aktivitas Faucet
+    // (sebelumnya funnel satu-satunya tanpa proxy). Cache tetap global
+    // (metadata chain jarang berubah, aman lintas aktivitas).
 
     private var chainCache: Pair<Long, JsonObject>? = null
     private var limitsCache: Pair<Long, JsonObject>? = null
 
-    suspend fun faucetChain(faucetUrl: String, cacheSec: Long, force: Boolean = false): JsonObject? {
+    suspend fun faucetChain(
+        faucetUrl: String,
+        cacheSec: Long,
+        force: Boolean = false,
+        proxy: ProxySpec? = null,
+    ): JsonObject? {
         val now = System.currentTimeMillis()
         if (!force && chainCache != null && now - chainCache!!.first < cacheSec * 1000) {
             return chainCache!!.second
         }
-        val res = httpJson("$faucetUrl/chain")
+        val res = httpJson("$faucetUrl/chain", proxy = proxy)
         if (res.code != 200) return chainCache?.second
         val obj = jsonIgnore.parseToJsonElement(res.body).let { it as? JsonObject } ?: return chainCache?.second
         chainCache = now to obj
         return obj
     }
 
-    suspend fun faucetLimits(faucetUrl: String, cacheSec: Long, force: Boolean = false): JsonObject? {
+    suspend fun faucetLimits(
+        faucetUrl: String,
+        cacheSec: Long,
+        force: Boolean = false,
+        proxy: ProxySpec? = null,
+    ): JsonObject? {
         val now = System.currentTimeMillis()
         if (!force && limitsCache != null && now - limitsCache!!.first < cacheSec * 1000) {
             return limitsCache!!.second
         }
-        val res = httpJson("$faucetUrl/limits")
+        val res = httpJson("$faucetUrl/limits", proxy = proxy)
         if (res.code != 200) return limitsCache?.second
         val obj = jsonIgnore.parseToJsonElement(res.body).let { it as? JsonObject } ?: return limitsCache?.second
         limitsCache = now to obj

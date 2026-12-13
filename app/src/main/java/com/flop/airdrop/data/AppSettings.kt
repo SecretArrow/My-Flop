@@ -37,6 +37,15 @@ class AppSettings(private val context: Context) {
         val autoRetryDelaySec = intPreferencesKey("auto_retry_delay_sec")
         val useProxy = booleanPreferencesKey("use_proxy")
         val proxyRetryAttempts = intPreferencesKey("proxy_retry_attempts")
+        // ===== v1.10: proxy per-aktivitas (toggle + mode assignment) =====
+        val proxyFaucetEnabled = booleanPreferencesKey("proxy_faucet_enabled")
+        val proxySpendEnabled = booleanPreferencesKey("proxy_spend_enabled")
+        val proxyRecoveryEnabled = booleanPreferencesKey("proxy_recovery_enabled")
+        val proxyRefillEnabled = booleanPreferencesKey("proxy_refill_enabled")
+        val proxyFaucetMode = stringPreferencesKey("proxy_faucet_mode")
+        val proxySpendMode = stringPreferencesKey("proxy_spend_mode")
+        val proxyRecoveryMode = stringPreferencesKey("proxy_recovery_mode")
+        val proxyRefillMode = stringPreferencesKey("proxy_refill_mode")
         val retryBackoffSec = doublePreferencesKey("retry_backoff_sec")
         val faucetCacheSec = intPreferencesKey("faucet_cache_sec")
         val walletSaveEvery = intPreferencesKey("wallet_save_every")
@@ -156,6 +165,18 @@ class AppSettings(private val context: Context) {
         val autoRetryDelaySec: Int = 30,
         val useProxy: Boolean = true,
         val proxyRetryAttempts: Int = 2,
+        /** v1.10: toggle proxy per-aktivitas. Faucet/Refill default ON (perilaku
+         *  lama), Spend/Recovery default OFF (jalur tx belum pernah proxied —
+         *  user memilih sendiri; jangan mengubah perilaku upgrade secara diam). */
+        val proxyFaucetEnabled: Boolean = true,
+        val proxySpendEnabled: Boolean = false,
+        val proxyRecoveryEnabled: Boolean = false,
+        val proxyRefillEnabled: Boolean = true,
+        /** v1.10: mode assignment per-aktivitas: "wallet_index" | "sequential". */
+        val proxyFaucetMode: String = "wallet_index",
+        val proxySpendMode: String = "wallet_index",
+        val proxyRecoveryMode: String = "wallet_index",
+        val proxyRefillMode: String = "wallet_index",
         val retryBackoffSec: Double = 1.0,
         val faucetCacheSec: Int = 60,
         val walletSaveEvery: Int = 50,
@@ -294,6 +315,14 @@ class AppSettings(private val context: Context) {
             autoRetryDelaySec = p[Keys.autoRetryDelaySec] ?: 30,
             useProxy = p[Keys.useProxy] ?: true,
             proxyRetryAttempts = p[Keys.proxyRetryAttempts] ?: 2,
+            proxyFaucetEnabled = p[Keys.proxyFaucetEnabled] ?: true,
+            proxySpendEnabled = p[Keys.proxySpendEnabled] ?: false,
+            proxyRecoveryEnabled = p[Keys.proxyRecoveryEnabled] ?: false,
+            proxyRefillEnabled = p[Keys.proxyRefillEnabled] ?: true,
+            proxyFaucetMode = p[Keys.proxyFaucetMode] ?: "wallet_index",
+            proxySpendMode = p[Keys.proxySpendMode] ?: "wallet_index",
+            proxyRecoveryMode = p[Keys.proxyRecoveryMode] ?: "wallet_index",
+            proxyRefillMode = p[Keys.proxyRefillMode] ?: "wallet_index",
             retryBackoffSec = p[Keys.retryBackoffSec] ?: 1.0,
             faucetCacheSec = p[Keys.faucetCacheSec] ?: 60,
             walletSaveEvery = p[Keys.walletSaveEvery] ?: 50,
@@ -392,6 +421,15 @@ class AppSettings(private val context: Context) {
     suspend fun setConcurrency(v: Int) = set(Keys.concurrency, v)
     suspend fun setRequestDelaySec(v: Double) = set(Keys.requestDelaySec, v)
     suspend fun setUseProxy(v: Boolean) = set(Keys.useProxy, v)
+    suspend fun setProxyFaucetEnabled(v: Boolean) = set(Keys.proxyFaucetEnabled, v)
+    suspend fun setProxySpendEnabled(v: Boolean) = set(Keys.proxySpendEnabled, v)
+    suspend fun setProxyRecoveryEnabled(v: Boolean) = set(Keys.proxyRecoveryEnabled, v)
+    suspend fun setProxyRefillEnabled(v: Boolean) = set(Keys.proxyRefillEnabled, v)
+    suspend fun setProxyFaucetMode(v: String) = set(Keys.proxyFaucetMode, v)
+    suspend fun setProxySpendMode(v: String) = set(Keys.proxySpendMode, v)
+    suspend fun setProxyRecoveryMode(v: String) = set(Keys.proxyRecoveryMode, v)
+    suspend fun setProxyRefillMode(v: String) = set(Keys.proxyRefillMode, v)
+    suspend fun setProxyRetryAttempts(v: Int) = set(Keys.proxyRetryAttempts, v)
     suspend fun setLoop(v: Boolean) = set(Keys.loop, v)
     suspend fun setLoopIntervalSec(v: Int) = set(Keys.loopIntervalSec, v)
     suspend fun setFaucetMaxRounds(v: Int) = set(Keys.faucetMaxRounds, v)

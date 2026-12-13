@@ -14,6 +14,8 @@ import javax.net.SocketFactory
 
 /**
  * Proxy yang sudah dinormalisasi (spec 05 §1): skema http/https/socks4/socks4a/socks5/socks5h.
+ * v1.10: [toString] DIREDAKSI — data class default toString membocorkan
+ * username/password ke log/interpolasi string. Redaksi: scheme://host:port.
  */
 data class ProxySpec(
     val raw: String,
@@ -22,7 +24,10 @@ data class ProxySpec(
     val port: Int,
     val username: String? = null,
     val password: String? = null,
-)
+) {
+    /** Tidak pernah menyertakan kredensial — dipakai log & error message. */
+    override fun toString(): String = "$scheme://$host:$port"
+}
 
 /**
  * Parsing & normalisasi baris proxy — port dari proxy_utils.js normalizeProxy
@@ -33,6 +38,8 @@ object ProxyParser {
     private val EXPLICIT_SCHEME = Regex("^\\s*([a-zA-Z0-9]+)://")
     private val DEFAULT_PORTS = mapOf("http" to 80, "https" to 443, "socks" to 1080,
         "socks4" to 1080, "socks4a" to 1080, "socks5" to 1080, "socks5h" to 1080)
+    /** Skema yang benar-benar bisa dipakai factory (socks bare tidak bisa connect). */
+    private val SUPPORTED_SCHEMES = setOf("http", "https", "socks4", "socks4a", "socks5", "socks5h")
 
     fun normalize(lineRaw: String): ProxySpec? {
         var line = lineRaw.trim().trim('"', '\'')
@@ -42,7 +49,7 @@ object ProxyParser {
         val m = EXPLICIT_SCHEME.find(line)
         if (m != null) {
             scheme = m.groupValues[1].lowercase()
-            if (scheme !in setOf("http", "https", "socks", "socks4", "socks4a", "socks5", "socks5h")) return null
+            if (scheme !in SUPPORTED_SCHEMES) return null
             line = line.substring(m.value.length)
         }
 

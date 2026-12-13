@@ -78,11 +78,8 @@ fun AutorunPane(onExit: () -> Unit) {
                     subtitle = "Retry faucet mengikuti aturan server (retryAfter).",
                     checked = cfg.autoRetryUntilSuccess,
                 ) { state.edit { setAutoRetryUntilSuccess(it) } }
-                FlopSwitchRow(
-                    title = "Pakai proxy (proxy.txt)",
-                    subtitle = "Rotasi proxy aktif: ${com.flop.airdrop.FlopApp.instance.engine.faucet.activeProxyCount} proxy hidup.",
-                    checked = cfg.useProxy,
-                ) { state.edit { setUseProxy(it) } }
+                // v1.10: toggle proxy dipindah ke Settings > Proxy (per-aktivitas).
+                HintText("Proxy: lihat Settings → Proxy (global + per-aktivitas + mode assignment).")
             }
         }
     }
