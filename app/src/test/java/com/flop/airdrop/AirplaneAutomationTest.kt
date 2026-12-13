@@ -178,9 +178,9 @@ class AirplaneAutomationTest {
             airplaneSettleOffSec = settleOffSec,
             airplaneManualTimeoutSec = 5,
         )
-        every { settings.snapshot() } returns cfg
+        coEvery { settings.snapshot() } returns cfg
         var ipNow = ipBefore
-        coEvery { ipGuard.currentIp(any(), any()) } answers { ipNow }
+        coEvery { ipGuard.currentIp(any()) } answers { ipNow }
         // onIpRotated dipanggil rotator setelah OFF — IP berubah.
         coEvery { ipGuard.onIpRotated() } answers { ipNow = ipAfter; Unit }
         val context = mockk<android.content.Context>(relaxed = true)
