@@ -75,6 +75,13 @@ class AppSettings(private val context: Context) {
         val autoMinerWatch = booleanPreferencesKey("auto_miner_watch")
         val autorun = booleanPreferencesKey("autorun")
         val autorunIntervalSec = intPreferencesKey("autorun_interval_sec")
+        // v1.5.2: centang tugas yang dikerjakan worker/autorun (checkbox di tab Worker).
+        val taskFaucetEnabled = booleanPreferencesKey("task_faucet_enabled")
+        val taskSpendEnabled = booleanPreferencesKey("task_spend_enabled")
+        val taskRefillEnabled = booleanPreferencesKey("task_refill_enabled")
+        val taskRecoveryEnabled = booleanPreferencesKey("task_recovery_enabled")
+        val taskVoucherEnabled = booleanPreferencesKey("task_voucher_enabled")
+        val taskBalanceCheckEnabled = booleanPreferencesKey("task_balance_check_enabled")
         val aiEnabled = booleanPreferencesKey("ai_enabled")
         val aiProvider = stringPreferencesKey("ai_provider")
         val aiOpenCodeUrl = stringPreferencesKey("ai_opencode_url")
@@ -179,6 +186,13 @@ class AppSettings(private val context: Context) {
          *  untuk seluruh kemungkinan, langsung setelah ada wallet; log lengkap. */
         val autorun: Boolean = true,
         val autorunIntervalSec: Int = 60,
+        /** v1.5.2: centang tugas yang dikerjakan — checkbox di tab Worker. */
+        val taskFaucetEnabled: Boolean = true,
+        val taskSpendEnabled: Boolean = true,
+        val taskRefillEnabled: Boolean = true,
+        val taskRecoveryEnabled: Boolean = true,
+        val taskVoucherEnabled: Boolean = true,
+        val taskBalanceCheckEnabled: Boolean = true,
         /** AI: provider aktif — "opencode" (OpenCode Serve, pilihan teratas) atau
          *  "openrouter"; hanya dipakai bila aiEnabled. */
         val aiEnabled: Boolean = false,
@@ -282,6 +296,12 @@ class AppSettings(private val context: Context) {
             autoMinerWatch = p[Keys.autoMinerWatch] ?: true,
             autorun = p[Keys.autorun] ?: true,
             autorunIntervalSec = p[Keys.autorunIntervalSec] ?: 60,
+            taskFaucetEnabled = p[Keys.taskFaucetEnabled] ?: true,
+            taskSpendEnabled = p[Keys.taskSpendEnabled] ?: true,
+            taskRefillEnabled = p[Keys.taskRefillEnabled] ?: true,
+            taskRecoveryEnabled = p[Keys.taskRecoveryEnabled] ?: true,
+            taskVoucherEnabled = p[Keys.taskVoucherEnabled] ?: true,
+            taskBalanceCheckEnabled = p[Keys.taskBalanceCheckEnabled] ?: true,
             aiEnabled = p[Keys.aiEnabled] ?: false,
             aiProvider = p[Keys.aiProvider] ?: "opencode",
             aiOpenCodeUrl = p[Keys.aiOpenCodeUrl] ?: "",
@@ -353,6 +373,13 @@ class AppSettings(private val context: Context) {
     suspend fun setSelectedWalletAddresses(v: Set<String>) = set(Keys.selectedWalletAddresses, v)
     suspend fun setAutoMinerWatch(v: Boolean) = set(Keys.autoMinerWatch, v)
     suspend fun setAutorun(v: Boolean) = set(Keys.autorun, v)
+    /** v1.5.2: centang tugas yang dikerjakan (checkbox di tab Worker). */
+    suspend fun setTaskFaucetEnabled(v: Boolean) = set(Keys.taskFaucetEnabled, v)
+    suspend fun setTaskSpendEnabled(v: Boolean) = set(Keys.taskSpendEnabled, v)
+    suspend fun setTaskRefillEnabled(v: Boolean) = set(Keys.taskRefillEnabled, v)
+    suspend fun setTaskRecoveryEnabled(v: Boolean) = set(Keys.taskRecoveryEnabled, v)
+    suspend fun setTaskVoucherEnabled(v: Boolean) = set(Keys.taskVoucherEnabled, v)
+    suspend fun setTaskBalanceCheckEnabled(v: Boolean) = set(Keys.taskBalanceCheckEnabled, v)
     suspend fun setAutorunIntervalSec(v: Int) = set(Keys.autorunIntervalSec, v)
     suspend fun setAiEnabled(v: Boolean) = set(Keys.aiEnabled, v)
     suspend fun setAiProvider(v: String) = set(Keys.aiProvider, v)

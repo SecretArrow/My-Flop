@@ -169,6 +169,12 @@ class FlopWorkerService : Service() {
             // (a) Collector hasil operasi manual → notifikasi per hasil baru.
             launch { collectManualResults() }
 
+            // (a1) v1.5.2: collector log REALTIME — event penting (klaim OK,
+            //      spend sukses, worker error) langsung jadi notifikasi
+            //      walau app di background / layar mati. Filter + anti-spam:
+            //      hanya tag OK/FAIL dengan teks ASET kunci; dedup 5 detik.
+            launch { collectRealtimeLogs() }
+
             // (a2) v1.4: collector jurnal recovery — entri BARU berstatus
             //      failed/needs_review → notifikasi "perlu perhatian" (sekali
             //      per id; ID range ID_MANUAL+50..+99 tidak menimpa ID lain).
@@ -177,6 +183,8 @@ class FlopWorkerService : Service() {
             // (a3) v1.4: loop auto-recovery — tiap 5 menit, bila setting
             //      aktif, faucet tidak sedang RUNNING, dan recovery tidak
             //      sibuk: ulangi entri jurnal yang perlu tindak lanjut.
+            //      v1.5.2: juga menghormati centang tugas "Recovery" —
+            //      tugas itu dilepas centangnya = loop tidak menjalankan ulang.
             launch {
                 while (isActive) {
                     delay(5 * 60_000L)
@@ -184,7 +192,9 @@ class FlopWorkerService : Service() {
                         val cfg = engine.settings.snapshot()
                         val faucetBusy = engine.faucet.status.value == FaucetEngine.Status.RUNNING
                         val recoveryBusy = engine.recovery.state.value.busy
-                        if (cfg.autoRecoveryLoopEnabled && !faucetBusy && !recoveryBusy) {
+                        if (cfg.autoRecoveryLoopEnabled && cfg.taskRecoveryEnabled &&
+                            !faucetBusy && !recoveryBusy
+                        ) {
                             engine.recovery.retryAllPending(5)
                         }
                     } catch (e: CancellationException) {
@@ -447,6 +457,46 @@ class FlopWorkerService : Service() {
                 }
                 delay(2000)
             }
+        }
+    }
+
+    /**
+     * v1.5.2: collector log REALTIME — LogHub diberi SharedFlow; entri baru
+     * yang cocok filter penting (klaim OK / spend OK / klaim gagal / worker
+     * error / auto-restart) langsung diposting sebagai notifikasi, sehingga
+     * proses background terlihat berjalan terus walau layar mati.
+     *
+     * Anti-spam: satu notifikasi per (kategori) per 5 detik; kategori diambil
+     * dari kata kunci pesan. Tidak menimpa ID lain (range ID_MANUAL+60..+69).
+     */
+    private suspend fun collectRealtimeLogs() {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val lastByCat = HashMap<String, Long>()
+        LogHub.events.collect { e ->
+            val cat = when {
+                e.message.contains("klaim OK") -> "claim_ok"
+                e.message.contains("sesi OK") || e.message.contains("auto-drain OK") -> "spend_ok"
+                e.message.contains("klaim gagal") -> "claim_fail"
+                e.message.contains("worker error") || e.message.contains("worker crash") -> "worker_error"
+                e.message.contains("auto-restart") -> "restart"
+                e.message.contains("refill") && e.tag == LogHub.Tag.OK -> "refill_ok"
+                e.message.contains("transfer OK") -> "transfer_ok"
+                else -> return@collect
+            }
+            val now = System.currentTimeMillis()
+            if (now - (lastByCat[cat] ?: 0L) < 5_000L) return@collect
+            lastByCat[cat] = now
+            val title = when (cat) {
+                "claim_ok" -> "Klaim faucet berhasil"
+                "spend_ok" -> "Belanja FLOP sukses"
+                "claim_fail" -> "Klaim gagal"
+                "worker_error" -> "Worker error — otomatis lanjut"
+                "restart" -> "Worker auto-restart"
+                "refill_ok" -> "Refill berhasil"
+                else -> "Transfer FLOP sukses"
+            }
+            val id = Notifications.ID_MANUAL + 60 + (cat.hashCode().mod(10))
+            nm.notify(id, Notifications.statusNotification(this@FlopWorkerService, title, e.message))
         }
     }
 

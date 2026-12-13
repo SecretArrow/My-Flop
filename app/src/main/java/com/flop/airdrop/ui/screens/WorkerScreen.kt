@@ -6,10 +6,13 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,26 +22,31 @@ import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.flop.airdrop.FlopApp
+import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.engine.FaucetEngine
 import com.flop.airdrop.service.FlopWorkerService
 import com.flop.airdrop.ui.components.BannerKind
@@ -56,12 +64,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Worker v1.4.0 — visual pass: FlopHeaderBar + StatCard ringkas (status
- * worker, faucet, saldo) + aksi sebagai FlopListRow. SEMUA fungsi v1.3.0
- * dipertahankan: start/pause/resume/stop, reset checkpoint, battery
- * optimization, checkpoint run_state, proxy manager, cek saldo & voucher.
- * Worker berjalan di foreground service sehingga tetap hidup di latar.
+ * Worker v1.5.2 — layout tombol dirapikan (FlowRow seragam, semua tombol
+ * ber-ikon, tinggi konsisten — memperbaiki tombol refresh yang melar &
+ * "Lepas battery optimization" yang terpotong) + section baru "Tugas yang
+ * Dikerjakan": checkbox per tugas (request faucet, belanjakan FLOP,
+ * recovery, refill, voucher, cek saldo) yang langsung mengatur siklus
+ * autorun & worker; notifikasi realtime menampilkan kemajuan walau app
+ * di background (lihat FlopWorkerService.collectRealtimeLogs).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkerScreen() {
     val context = LocalContext.current
@@ -71,12 +82,18 @@ fun WorkerScreen() {
     val status by engine.faucet.status.collectAsState()
     val progress by engine.faucet.progress.collectAsState()
     val balances by engine.balanceFlow.collectAsState()
+    var cfg by remember { mutableStateOf(AppSettings.Snapshot()) }
     var balanceBanner by remember { mutableStateOf<Pair<BannerKind, String>?>(null) }
     var voucherBanner by remember { mutableStateOf<Pair<BannerKind, String>?>(null) }
     var busyBalance by remember { mutableStateOf(false) }
     var busyVoucher by remember { mutableStateOf(false) }
     val rs = remember { mutableStateOf(engine.store.loadRunState()) }
     val running = status == FaucetEngine.Status.RUNNING
+
+    // v1.5.2: collect setting live — centang tugas langsung tercermin.
+    LaunchedEffect(Unit) {
+        engine.settings.snapshotFlow.collect { cfg = it }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -132,24 +149,32 @@ fun WorkerScreen() {
                         else -> "Worker idle. Tekan Start untuk mulai klaim faucet multi-wallet."
                     },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // v1.5.2: FlowRow — semua tombol wrap rapi dengan tinggi
+                // seragam (dulu: tombol terakhir di baris melar vertikal).
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Button(
                         onClick = { FlopWorkerService.start(context) },
                         enabled = status == FaucetEngine.Status.IDLE || status == FaucetEngine.Status.STOPPED,
                     ) {
-                        Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Start")
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(4.dp)); Text("Start")
                     }
                     OutlinedButton(
                         onClick = { engine.faucet.pause() },
                         enabled = status == FaucetEngine.Status.RUNNING,
                     ) {
-                        Icon(Icons.Filled.Pause, null); Spacer(Modifier.width(6.dp)); Text("Pause")
+                        Icon(Icons.Filled.Pause, contentDescription = null)
+                        Spacer(Modifier.width(4.dp)); Text("Pause")
                     }
                     OutlinedButton(
                         onClick = { FlopWorkerService.start(context) },
                         enabled = status == FaucetEngine.Status.PAUSED,
                     ) {
-                        Icon(Icons.Filled.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Resume")
+                        Icon(Icons.Filled.Refresh, contentDescription = null)
+                        Spacer(Modifier.width(4.dp)); Text("Resume")
                     }
                     OutlinedButton(
                         onClick = { FlopWorkerService.stop(context) },
@@ -158,14 +183,16 @@ fun WorkerScreen() {
                             contentColor = MaterialTheme.colorScheme.error,
                         ),
                     ) {
-                        Icon(Icons.Filled.Stop, null); Spacer(Modifier.width(6.dp)); Text("Stop")
+                        Icon(Icons.Filled.Stop, contentDescription = null)
+                        Spacer(Modifier.width(4.dp)); Text("Stop")
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = {
                         engine.faucet.resetState()
                         rs.value = engine.store.loadRunState()
-                    }) { Text("Reset checkpoint") }
+                    }) {
+                        Icon(Icons.Filled.RestartAlt, contentDescription = null)
+                        Spacer(Modifier.width(4.dp)); Text("Reset checkpoint")
+                    }
                     OutlinedButton(onClick = {
                         // Minta ignore battery optimization (inline; tanpa dialog app)
                         if (Build.VERSION.SDK_INT >= 23) {
@@ -175,7 +202,40 @@ fun WorkerScreen() {
                             }
                             try { context.startActivity(i) } catch (e: Exception) { }
                         }
-                    }) { Text("Lepas battery optimization") }
+                    }) {
+                        Icon(Icons.Filled.Bolt, contentDescription = null)
+                        Spacer(Modifier.width(4.dp)); Text("Lepas battery optimization")
+                    }
+                }
+            }
+        }
+
+        // ---------- Tugas yang dikerjakan (v1.5.2 checkbox) ----------
+        item {
+            SectionCard("Tugas yang Dikerjakan") {
+                MonoText(
+                    "Centang tugas yang boleh dijalankan worker & autorun. " +
+                        "Perubahan langsung efektif di siklus berikutnya.",
+                    maxLines = 2,
+                )
+                Spacer(Modifier.height(4.dp))
+                TaskToggleRow("Request faucet (klaim harian)", cfg.taskFaucetEnabled) { v ->
+                    scope.launch { engine.settings.setTaskFaucetEnabled(v) }
+                }
+                TaskToggleRow("Belanjakan FLOP (spend ke miner)", cfg.taskSpendEnabled) { v ->
+                    scope.launch { engine.settings.setTaskSpendEnabled(v) }
+                }
+                TaskToggleRow("Refill (klaim ulang saat saldo rendah)", cfg.taskRefillEnabled) { v ->
+                    scope.launch { engine.settings.setTaskRefillEnabled(v) }
+                }
+                TaskToggleRow("Recovery (pemulihan belanja gagal)", cfg.taskRecoveryEnabled) { v ->
+                    scope.launch { engine.settings.setTaskRecoveryEnabled(v) }
+                }
+                TaskToggleRow("Cek voucher", cfg.taskVoucherEnabled) { v ->
+                    scope.launch { engine.settings.setTaskVoucherEnabled(v) }
+                }
+                TaskToggleRow("Cek saldo (batch)", cfg.taskBalanceCheckEnabled) { v ->
+                    scope.launch { engine.settings.setTaskBalanceCheckEnabled(v) }
                 }
             }
         }
@@ -271,5 +331,29 @@ fun WorkerScreen() {
                 StatusBanner(voucherBanner?.first ?: BannerKind.INFO, voucherBanner?.second)
             }
         }
+    }
+}
+
+/**
+ * v1.5.2: baris checkbox tugas — label + checkbox di kanan, klik baris juga
+ * men-toggle. Dipakai section "Tugas yang Dikerjakan" di tab Worker.
+ */
+@Composable
+private fun TaskToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
     }
 }

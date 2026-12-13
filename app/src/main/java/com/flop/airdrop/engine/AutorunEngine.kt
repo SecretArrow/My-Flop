@@ -264,11 +264,33 @@ class AutorunEngine(
         }
         val claimedThisCycle: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-        phaseBalances()
-        val faucetOk = phaseFaucet(cfg, wallets, claimStates, claimedThisCycle)
-        val spendOk = phaseSpend(cfg, wallets)
-        val refillOk = phaseRefill(cfg, wallets, claimedThisCycle)
-        phaseVouchers(cfg, wallets)
+        // v1.5.2: centang tugas (checkbox di tab Worker) — fase yang tidak
+        // dicentang dilewati dengan log ringkas; siklus tetap utuh.
+        if (!cfg.taskBalanceCheckEnabled) {
+            LogHub.info("AUTORUN fase saldo: dilewati — tugas tidak dicentang")
+        } else {
+            phaseBalances()
+        }
+        val faucetOk = if (!cfg.taskFaucetEnabled) {
+            LogHub.info("AUTORUN fase faucet: dilewati — tugas tidak dicentang"); 0
+        } else {
+            phaseFaucet(cfg, wallets, claimStates, claimedThisCycle)
+        }
+        val spendOk = if (!cfg.taskSpendEnabled) {
+            LogHub.info("AUTORUN fase spend: dilewati — tugas tidak dicentang"); 0
+        } else {
+            phaseSpend(cfg, wallets)
+        }
+        val refillOk = if (!cfg.taskRefillEnabled) {
+            LogHub.info("AUTORUN fase refill: dilewati — tugas tidak dicentang"); 0
+        } else {
+            phaseRefill(cfg, wallets, claimedThisCycle)
+        }
+        if (!cfg.taskVoucherEnabled) {
+            LogHub.info("AUTORUN fase voucher: dilewati — tugas tidak dicentang")
+        } else {
+            phaseVouchers(cfg, wallets)
+        }
 
         faucetTotal.addAndGet(faucetOk)
         spendTotal.addAndGet(spendOk)

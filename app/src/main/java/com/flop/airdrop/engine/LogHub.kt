@@ -1,7 +1,10 @@
 package com.flop.airdrop.engine
 
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -10,6 +13,10 @@ import java.util.Locale
 /**
  * Log terstruktur — padanan logLine() main.js: [HH:mm:ss] [TAG] pesan
  * dengan severity warna. Ring buffer untuk UI + file log opsional.
+ *
+ * v1.5.2: [events] SharedFlow — entri log baru juga di-emit realtime;
+ * service memakainya untuk notifikasi live (buffer 64, tryEmit tanpa
+ * suspend sehingga tidak pernah memblokir jalur utama).
  */
 object LogHub {
 
@@ -27,6 +34,10 @@ object LogHub {
     private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
     val logs: StateFlow<List<LogEntry>> = _logs.asStateFlow()
 
+    /** v1.5.2: stream realtime entri log baru (untuk notifikasi live). */
+    private val _events = MutableSharedFlow<LogEntry>(replay = 0, extraBufferCapacity = 64)
+    val events: SharedFlow<LogEntry> = _events.asSharedFlow()
+
     private val buffer = ArrayDeque<LogEntry>()
     private const val MAX = 2000
 
@@ -37,6 +48,7 @@ object LogHub {
             while (buffer.size > MAX) buffer.removeFirst()
             _logs.value = buffer.toList()
         }
+        _events.tryEmit(e)
     }
 
     fun ok(msg: String) = log(Tag.OK, msg)

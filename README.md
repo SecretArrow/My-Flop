@@ -5,7 +5,7 @@ kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo
 dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
 **AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
 
-- **Versi:** 1.5.1 (versionCode 8) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Versi:** 1.5.2 (versionCode 9) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
 - **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
 
 ## Fitur
@@ -37,6 +37,9 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 
 | 22 | **Worker anti-mati + dompet terpilih live** (v1.5.1) | Worker tidak lagi berhenti sendiri: error/exception ditangani dengan backoff naik (15s → 4 menit) lalu otomatis lanjut; tanpa wallet eligible worker SIAGA (cek ulang tiap 30s) dan langsung mengerjakan dompet begitu dicentang — tanpa restart; daftar dompet & mode akun dibaca ulang tiap batas siklus sehingga perubahan checkbox saat worker jalan langsung efektif; pause kini responsif saat menunggu interval loop. |
 | 23 | **Ikon aksi wallet** (v1.5.1) | Tab Wallets: bar "Aksi Wallet" ber-ikon (pilih semua / kosongkan / balik pilihan / generate / DID) + setiap baris wallet bisa diketuk untuk toggle pilihan dan menampilkan checkbox di mode "Pilih Sendiri". Dashboard: tombol Semua/Kosong/Balik kini ber-ikon. |
+
+| 24 | **Layout tombol dirapikan + checkbox tugas** (v1.5.2) | Tab Worker: semua tombol (Start/Pause/Resume/Stop/Reset/Battery) kini ber-ikon dalam FlowRow yang wrap rapi — memperbaiki tombol yang melar/terpotong. Section baru "Tugas yang Dikerjakan": centang Request faucet, Belanjakan FLOP, Refill, Recovery, Cek voucher, Cek saldo — yang tidak dicentang dilewati siklus autorun/worker. |
+| 25 | **Notifikasi realtime** (v1.5.2) | LogHub kini memancarkan event realtime (SharedFlow); service menampilkan notifikasi live untuk klaim OK / belanja sukses / klaim gagal / worker error / auto-restart — proses background terlihat berjalan terus walau layar mati (anti-spam 5 detik per kategori). Loop pemulihan otomatis ikut menghormati centang tugas Recovery. |
 
 ## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
 
