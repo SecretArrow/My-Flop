@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.annotation.RequiresApi
 import java.io.File
 import java.io.IOException
 
@@ -141,6 +142,7 @@ object FileGateway {
      * MIME_TYPE, RELATIVE_PATH). App hanya melihat entri miliknya sendiri,
      * jadi update selalu menimpa file buatan app ini.
      */
+    @RequiresApi(Build.VERSION_CODES.Q) // MediaStore.Downloads = API 29; caller sudah gate SDK_INT >= R (API 30+)
     private fun writeViaMediaStore(context: Context, fileName: String, content: String): Result<String> {
         val resolver = context.contentResolver
         val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
@@ -166,6 +168,7 @@ object FileGateway {
      * RELATIVE_PATH tersimpan kadang dengan trailing slash — kedua varian
      * dicocokkan supaya update tidak membuat file duplikat.
      */
+    @RequiresApi(Build.VERSION_CODES.Q) // query MediaStore.Downloads = API 29; hanya dari jalur R+ (30+)
     private fun findExistingId(resolver: ContentResolver, fileName: String): Long? {
         val selection =
             "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
