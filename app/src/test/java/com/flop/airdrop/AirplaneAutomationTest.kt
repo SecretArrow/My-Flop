@@ -70,10 +70,13 @@ class AirplaneAutomationTest {
     // ============================================================
 
     @Test
-    fun `lease barrier menunggu operasi aktif lalu pasang hold`() = runTest {
+    fun `lease barrier menunggu operasi aktif lalu pasang hold`() = kotlinx.coroutines.runBlocking {
+        // Real-time (bukan runTest virtual): lease & rotator memakai
+        // System.currentTimeMillis() — virtual-time scheduler membuat
+        // deadline tidak sinkron dengan delay().
         val lease = NetworkLease(pollMs = 5)
         val job = async { lease.withNetwork("faucet-claim#1") { delay(60); "done" } }
-        delay(10)
+        kotlinx.coroutines.delay(10)
         // operasi masih berjalan → barrier gagal jujur dalam 30ms
         assertFalse(lease.barrier(30))
         // setelah operasi selesai → hold terpasang
@@ -93,7 +96,7 @@ class AirplaneAutomationTest {
     }
 
     @Test
-    fun `hold mem-block operasi network baru sampai dilepas`() = runTest {
+    fun `hold mem-block operasi network baru sampai dilepas`() = kotlinx.coroutines.runBlocking {
         val lease = NetworkLease(pollMs = 5)
         assertTrue(lease.barrier(100))
         var entered = false
@@ -110,7 +113,7 @@ class AirplaneAutomationTest {
     // ============================================================
 
     @Test
-    fun `verifyStateAfter menunggu hingga state terbaca sesuai`() = runTest {
+    fun `verifyStateAfter menunggu hingga state terbaca sesuai`() = kotlinx.coroutines.runBlocking {
         var reads = 0
         var sim = AirplaneState.OFF
         val readState = {
@@ -197,29 +200,27 @@ class AirplaneAutomationTest {
     }
 
     @Test
-    fun `rotator single-flight — dua rotasi berjalan serial, bukan paralel`() = runTest {
+    fun `rotator single-flight — dua rotasi berjalan serial, bukan paralel`() = kotlinx.coroutines.runBlocking {
         val rootT = FakeTransport(AirplaneMethod.ROOT, applyDelayMs = 30)
         val rotator = buildRotator(listOf(rootT))
         val j1 = async { rotator.rotateOnce("t1") }
         val j2 = async { rotator.rotateOnce("t2") }
-        val r1 = withTimeout(10_000) { j1.await() }
-        val r2 = withTimeout(10_000) { j2.await() }
+        val r1 = withTimeout(20_000) { j1.await() }
+        val r2 = withTimeout(20_000) { j2.await() }
         // Kedua rotasi sukses + IP terverifikasi berubah.
         assertTrue("rotasi 1 sukses: ${r1.error}", r1.ok)
         assertTrue("rotasi 2 sukses: ${r2.error}", r2.ok)
         assertEquals("5.6.7.8", r1.ipAfter)
-        // Serial: satu rotasi = 2x ON + 2x OFF… tidak — 1x ON + 1x OFF per
-        // rotasi (applyWithRetry memanggil apply sekali bila sukses). Total
-        // 2 rotasi = 4 apply (2 ON + 2 OFF), tak lebih (tidak ada duplikat).
+        // 2 rotasi = 4 apply (ON+OFF tiap rotasi) — tak lebih (tak ada duplikat).
         assertEquals("apply dipanggil 2x per rotasi (ON+OFF)", 4, rootT.applyCalls.get())
     }
 
     @Test
-    fun `rotator gagal jujur bila OFF macet — restore best-effort dipanggil`() = runTest {
+    fun `rotator gagal jujur bila OFF macet — restore best-effort dipanggil`() = kotlinx.coroutines.runBlocking {
         // ON sukses, OFF selalu gagal → rotasi gagal + restore dicoba.
         val stuck = FakeTransport(AirplaneMethod.ROOT, failOffOnly = true, applyDelayMs = 5)
         val rotator = buildRotator(listOf(stuck))
-        val r = withTimeout(10_000) { rotator.rotateOnce("restore-test") }
+        val r = withTimeout(20_000) { rotator.rotateOnce("restore-test") }
         assertFalse(r.ok)
         assertTrue("error menyebut OFF gagal: ${r.error}", r.error?.contains("OFF gagal") == true)
         // apply dipanggil: ON(1) + OFF-gagal(2: 1+retry 1) + restore(≥1)
@@ -227,7 +228,7 @@ class AirplaneAutomationTest {
     }
 
     @Test
-    fun `fallback chain auto — root gagal jatuh a11y, a11y gagal ke manual`() = runTest {
+    fun `fallback chain auto — root gagal jatuh a11y, a11y gagal ke manual`() = kotlinx.coroutines.runBlocking {
         val rootFail = FakeTransport(AirplaneMethod.ROOT, alwaysFail = true, applyDelayMs = 5)
         val a11yFail = FakeTransport(AirplaneMethod.ACCESSIBILITY, alwaysFail = true, applyDelayMs = 5)
         val manualOk = FakeTransport(AirplaneMethod.MANUAL, applyDelayMs = 5)
@@ -235,7 +236,7 @@ class AirplaneAutomationTest {
             listOf(rootFail, a11yFail, manualOk),
             ipAfter = "9.9.9.9",
         )
-        val r = withTimeout(10_000) { rotator.rotateOnce("fallback-test") }
+        val r = withTimeout(20_000) { rotator.rotateOnce("fallback-test") }
         assertTrue("chain sukses via manual fallback: ${r.error}", r.ok)
         assertTrue("root dicoba sebelum fallback", rootFail.applyCalls.get() >= 1)
         assertTrue("a11y dicoba setelah root gagal", a11yFail.applyCalls.get() >= 1)
@@ -244,16 +245,16 @@ class AirplaneAutomationTest {
     }
 
     @Test
-    fun `metode eksplisit tanpa transport tersedia — gagal jujur tanpa diam-diam pindah`() = runTest {
+    fun `metode eksplisit tanpa transport tersedia — gagal jujur tanpa diam-diam pindah`() = kotlinx.coroutines.runBlocking {
         // a11y tidak tersedia; user memilih "accessibility" eksplisit.
         val manualOk = FakeTransport(AirplaneMethod.MANUAL, applyDelayMs = 5)
         val rotator = buildRotator(listOf(manualOk), method = "accessibility")
-        // probe a11y gagal (manualOk bukan a11y & tidak ada di chain) — tapi
-        // chain a11y kosong → applyWithRetry mengembalikan NONE → gagal jujur.
-        val r = withTimeout(10_000) { rotator.rotateOnce("explicit-test") }
+        // chain a11y kosong → guard chain-kosong rotator → gagal jujur.
+        val r = withTimeout(20_000) { rotator.rotateOnce("explicit-test") }
         assertFalse("harus gagal jujur (a11y tak tersedia)", r.ok)
-        assertTrue("error menjelaskan tidak ada transport: ${r.error}",
-            r.error?.contains("ON gagal") == true)
+        assertTrue("error menjelaskan metode tak tersedia: ${r.error}",
+            r.error?.contains("tidak tersedia") == true)
+        assertEquals("manual TIDAK dipakai diam-diam", 0, manualOk.applyCalls.get())
     }
 
     // ============================================================
@@ -261,7 +262,7 @@ class AirplaneAutomationTest {
     // ============================================================
 
     @Test
-    fun `a11y transport gagal jujur bila state tak berubah setelah tap`() = runTest {
+    fun `a11y transport gagal jujur bila state tak berubah setelah tap`() = kotlinx.coroutines.runBlocking {
         val defaultBridge = AirplaneA11yHooks.bridge
         val defaultEnabled = AirplaneA11yHooks.serviceEnabledInSettings
         try {
@@ -281,12 +282,14 @@ class AirplaneAutomationTest {
             val ctx = mockk<android.content.Context>(relaxed = true)
             val t = com.flop.airdrop.engine.AccessibilityTransport(ctx)
             assertTrue(t.probe())
-            val out = withTimeout(5_000) { t.apply(true, 5_000) }
+            // Inner timeouts (panel 6s, verify 8s) < outer 30s — bila state
+            // tak berubah, apply return gagal jujur SEBELUM outer timeout.
+            val out = withTimeout(30_000) { t.apply(true, 12_000) }
             // JVM: Settings.Global tak bisa berubah → state tetap OFF →
             // transport melaporkan GAGAL (bukan sukses palsu). Inilah inti
             // "verify the resulting state instead of assuming".
             assertFalse("state tak berubah → gagal jujur", out.success)
-            assertEquals("error menyebut state tetap", true,
+            assertTrue("error menyebut state tetap: ${out.error}",
                 out.error?.contains("state tetap") == true)
             assertTrue("urutan: open→find→tap→close", calls.first() == "open")
             assertTrue("tap dipanggil", "tap" in calls)

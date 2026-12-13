@@ -198,6 +198,15 @@ class AirplaneModeRotator(
             methodUsed = chain.joinToString("→") { it.method.name })
 
         setPhase(Phase.WAITING_QUIET, seq, "menunggu tugas network selesai (lease)")
+        // v1.9.1: guard chain kosong — pilihahan eksplisit (mis. "accessibility"
+        // saat service belum aktif) harus gagal JUJUR, bukan crash di
+        // chain.first() (bug tertangkap test "metode eksplisit").
+        if (chain.isEmpty()) {
+            r = failResult(r, "metode \"$label\" tidak tersedia di perangkat ini " +
+                "(root tidak ada / service a11y belum aktif / manual tidak dipilih)")
+            finishState(r)
+            return@withLock r
+        }
         pushState(
             _state.value.copy(
                 rotating = true, waitingManual = false, phase = Phase.WAITING_QUIET,
