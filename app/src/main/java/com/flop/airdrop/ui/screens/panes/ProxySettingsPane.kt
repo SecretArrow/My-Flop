@@ -200,7 +200,7 @@ fun ProxySettingsPane(onExit: () -> Unit) {
 }
 
 /** Bangun teks preview assignment untuk satu aktivitas (redaksi kredensial). */
-internal fun buildPreviewFor(a: ProxyActivity, engine: com.flop.airdrop.FlopApp): String {
+internal fun buildPreviewFor(a: ProxyActivity, engine: com.flop.airdrop.engine.FlopEngine): String {
     val coordinator = engine.proxyCoordinator
     val cfg = kotlinx.coroutines.runBlocking { engine.settings.snapshot() }
     if (!coordinator.activityEnabled(cfg, a)) {
@@ -224,6 +224,7 @@ internal fun buildPreviewFor(a: ProxyActivity, engine: com.flop.airdrop.FlopApp)
                     com.flop.airdrop.network.ProxyAssigner.forWalletIndex(specs, idx)
                 ProxyAssignMode.SEQUENTIAL ->
                     com.flop.airdrop.network.ProxyAssigner.forCursor(specs, idx)
+                else -> com.flop.airdrop.network.ProxyAssigner.forWalletIndex(specs, idx)
             }
             sb.appendLine("  #${w.id} ${w.address.take(10)}… → ${p ?: "GAGAL"}")
         }

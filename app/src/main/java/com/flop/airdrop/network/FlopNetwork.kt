@@ -37,6 +37,9 @@ class FlopNetwork(
          */
         private val directClients = ConcurrentHashMap<String, OkHttpClient>()
 
+        /** Cache client per-proxy — key penuh (scheme+host+port+user+timeout). */
+        private val proxyClients = ConcurrentHashMap<String, OkHttpClient>()
+
         /** HttpClientFactory.shared untuk direct (tanpa proxy) + pool 4 koneksi. */
         private fun directBuild(timeoutSec: Long): OkHttpClient =
             OkHttpClient.Builder()

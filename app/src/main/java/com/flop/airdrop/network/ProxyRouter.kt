@@ -148,18 +148,20 @@ class ProxyRouter(private val store: JsonStore) {
      *  dipanggil dari banyak thread (worker paralel); serialize mencegah
      *  rename race. Gagal tulis = best-effort (tidak boleh mengganggu routing). */
     @Synchronized
-    private fun persistRotation() = try {
-        val out = cursors.entries.associate { it.key to it.value.get() }
-        val tmp = java.io.File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(json.encodeToString(
-            MapSerializer(String.serializer(), Int.serializer()), out))
-        if (!tmp.renameTo(file)) {
-            file.writeText(json.encodeToString(
+    private fun persistRotation() {
+        try {
+            val out = cursors.entries.associate { it.key to it.value.get() }
+            val tmp = java.io.File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(json.encodeToString(
                 MapSerializer(String.serializer(), Int.serializer()), out))
-            tmp.delete()
+            if (!tmp.renameTo(file)) {
+                file.writeText(json.encodeToString(
+                    MapSerializer(String.serializer(), Int.serializer()), out))
+                tmp.delete()
+            }
+        } catch (e: Exception) {
+            // best-effort
         }
-    } catch (e: Exception) {
-        // best-effort
     }
 
     /**
@@ -238,10 +240,12 @@ class ProxyRouter(private val store: JsonStore) {
         if (list.isEmpty()) return null
         return when (mode) {
             ProxyAssignMode.WALLET_INDEX ->
-                ProxyAssigner.resolve(list, walletIndex, mode) { isBlocked(activity, it) }
+                ProxyAssigner.resolve(list, walletIndex, mode,
+                    isBlocked = { s -> isBlocked(activity, s) })
             ProxyAssignMode.SEQUENTIAL -> {
                 val cursor = nextCursor(activity, list.size)
-                ProxyAssigner.resolve(list, cursor, mode) { isBlocked(activity, it) }
+                ProxyAssigner.resolve(list, cursor, mode,
+                    isBlocked = { s -> isBlocked(activity, s) })
             }
         }
     }

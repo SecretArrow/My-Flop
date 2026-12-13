@@ -655,7 +655,7 @@ private fun parseImported(txt: String, ext: String): Pair<List<String>?, String>
 // ============================================================
 
 /** Snapshot setting proxy satu aktivitas dari DataStore (suspend) — snapshot SEKALI. */
-private suspend fun proxySettingsSnapshot(engine: com.flop.airdrop.FlopApp): AppSettingsForProxy {
+private suspend fun proxySettingsSnapshot(engine: com.flop.airdrop.engine.FlopEngine): AppSettingsForProxy {
     val snap = engine.settings.snapshot()
     return AppSettingsForProxy(
         useProxy = snap.useProxy,
@@ -680,7 +680,7 @@ private data class AppSettingsForProxy(
 
 private fun buildOneJson(
     store: com.flop.airdrop.data.JsonStore,
-    engine: com.flop.airdrop.FlopApp,
+    engine: com.flop.airdrop.engine.FlopEngine,
     key: String,
     lines: List<String>,
 ): String {
@@ -710,8 +710,7 @@ private fun buildAllJson(
     store: com.flop.airdrop.data.JsonStore,
     tabs: Map<String, TabState>,
 ): String {
-    val engine = FlopApp.instance
-    val s = kotlinx.coroutines.runBlocking { proxySettingsSnapshot(engine) }
+    val s = kotlinx.coroutines.runBlocking { proxySettingsSnapshot(FlopApp.instance.engine) }
     return Json.encodeToString(
         kotlinx.serialization.json.JsonObject.serializer(),
         buildJsonObject {
@@ -742,7 +741,7 @@ private fun buildAllJson(
 // ============================================================
 
 private fun buildPreview(
-    engine: com.flop.airdrop.FlopApp,
+    engine: com.flop.airdrop.engine.FlopEngine,
     activityKey: String,
     lines: List<String>,
 ): String {
@@ -768,6 +767,7 @@ private fun buildPreview(
                 com.flop.airdrop.network.ProxyAssigner.forWalletIndex(specs, idx)
             com.flop.airdrop.network.ProxyAssignMode.SEQUENTIAL ->
                 com.flop.airdrop.network.ProxyAssigner.forCursor(specs, idx) // preview statis by posisi
+            else -> com.flop.airdrop.network.ProxyAssigner.forWalletIndex(specs, idx)
         }
         sb.appendLine("  #${w.id} ${w.address.take(10)}… → ${p ?: "TIDAK ADA (gagal)"}")
     }

@@ -164,7 +164,8 @@ class AgentEngine(
         val wList = if (limit != null) wallets.take(limit) else wallets
         for (w in wList) {
             // v1.10: saldo live via proxy SPEND wallet ini (bukan direct).
-            val balance = liveBalanceFlop(w.address, spendProxyFor(w))            val best = offers.firstOrNull { it.minEscrow <= balance - cfg.agentSpendReserve }
+            val balance = liveBalanceFlop(w.address, spendProxyFor(w))
+            val best = offers.firstOrNull { it.minEscrow <= balance - cfg.agentSpendReserve }
             val spend = computeSpend(balance, best?.minEscrow, cfg)
             val status = when {
                 best == null && balance < cfg.agentMinFlop -> "low_balance"
