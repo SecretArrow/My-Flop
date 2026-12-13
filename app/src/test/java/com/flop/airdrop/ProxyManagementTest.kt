@@ -319,20 +319,20 @@ class ProxyManagementTest {
                     val hasAuth = hs.any { it.startsWith("Proxy-Authorization:", ignoreCase = true) }
                     if (!hasAuth) {
                         // OkHttp (dan umumnya client) mengirim Proxy-Auth SETELAH
-                        // tantangan 407; fase-1: tolak dengan Proxy-Authenticate.
+                        // tantangan 407; fase-1: tolak, lalu LANJUT menerima retry.
                         allHeaders.add("(fase-1 tanpa auth) $reqLine")
                         s.getOutputStream().write(
                             "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"t\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                         s.close()
-                        return@Thread
+                    } else {
+                        requestLines.add(reqLine)
+                        hs.forEach { allHeaders.add(it) }
+                        val body = """{"ok":true}"""
+                        s.getOutputStream().write(
+                            ("HTTP/1.1 200 OK\r\nContent-Length: " + body.length +
+                                "\r\nConnection: close\r\n\r\n" + body).toByteArray())
+                        s.close()
                     }
-                    requestLines.add(reqLine)
-                    hs.forEach { allHeaders.add(it) }
-                    val body = """{"ok":true}"""
-                    s.getOutputStream().write(
-                        ("HTTP/1.1 200 OK\r\nContent-Length: " + body.length +
-                            "\r\nConnection: close\r\n\r\n" + body).toByteArray())
-                    s.close()
                 } catch (_: Exception) {
                     return@Thread
                 }

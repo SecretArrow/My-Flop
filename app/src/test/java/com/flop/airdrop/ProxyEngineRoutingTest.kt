@@ -94,8 +94,9 @@ class ProxyEngineRoutingTest {
         f.writeText(lines.joinToString("\n") + "\n")
     }
 
-    private val wallet1 = Wallet(id = 1, address = "5TestWallet1xxxxxxxxxxxxxxxxxxxxxxxx", createdAt = "2026-01-01T00:00:00Z")
-    private val wallet2 = Wallet(id = 2, address = "5TestWallet2yyyyyyyyyyyyyyyyyyyyyyyy", createdAt = "2026-01-01T00:00:00Z")
+    // Address SS58 valid (checksum lolos Ss58Codec.decode — planSpend butuh itu).
+    private val wallet1 = Wallet(id = 1, address = "5DfhGyQdFobKM8NsWvEeAKk5EQQgYe9AydgJ7rMB6E1EqRzV", createdAt = "2026-01-01T00:00:00Z")
+    private val wallet2 = Wallet(id = 2, address = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY", createdAt = "2026-01-01T00:00:00Z")
 
     /** Rekam proxy yang diteruskan FaucetClient.claim (mock). */
     private fun recordingFaucetClient(tag: String): FaucetClient {
@@ -104,7 +105,8 @@ class ProxyEngineRoutingTest {
         coEvery { fc.signClaimPayload(any(), any(), any(), any()) } returns "0xsig"
         every { fc.classifyOutcome(any()) } returns "OK"
         coEvery { fc.claim(any(), any(), any(), any(), any(), any()) } answers {
-            seenProxy["$tag#${arg<String>(0).takeLast(1)}"] = arg<ProxySpec?>(4)
+            // key = tag#<6-char awal address> — deterministik utk fixture valid.
+            seenProxy["$tag#${arg<String>(0).take(6)}"] = arg<ProxySpec?>(4)
             FaucetClient.ClaimResult(httpCode = 200, ok = true, body = "{}", txHash = "0xabc")
         }
         return fc
@@ -132,9 +134,9 @@ class ProxyEngineRoutingTest {
                 assertEquals(
                     "claim faucet manual wallet#1 harus pakai proxy FAUCET #1",
                     "faucet-proxy-1",
-                    seenProxy["A#1"]?.host)
+                    seenProxy["A#5DfhGy"]?.host)
                 engine.singleClaim(wallet2)
-                assertEquals("wallet#2 → proxy FAUCET #2", "faucet-proxy-2", seenProxy["A#2"]?.host)
+                assertEquals("wallet#2 → proxy FAUCET #2", "faucet-proxy-2", seenProxy["A#5Grwva"]?.host)
             } finally { dir.deleteRecursively() }
         }
     }
@@ -157,7 +159,7 @@ class ProxyEngineRoutingTest {
                 engine.singleClaim(wallet1, refill = true)
                 assertEquals(
                     "refill wallet#1 harus pakai proxy REFILL #1 (bukan faucet)",
-                    "refill-proxy-1", seenProxy["B#1"]?.host)
+                    "refill-proxy-1", seenProxy["B#5DfhGy"]?.host)
             } finally { dir.deleteRecursively() }
         }
     }
@@ -256,7 +258,7 @@ class ProxyEngineRoutingTest {
                 scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
                 coordinator = null) // test lama tanpa coordinator
             engine.singleClaim(wallet1)
-            assertNull("tanpa coordinator + pool kosong → direct (null)", seenProxy["E#1"])
+            assertNull("tanpa coordinator + pool kosong → direct (null)", seenProxy["E#5DfhGy"])
         }
     }
 }
