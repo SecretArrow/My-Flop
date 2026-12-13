@@ -55,18 +55,26 @@ jobs:
           set -euo pipefail
           {
             echo "summary<<SUMMARY_EOF"
-            find app/build/test-results/testDebugUnitTest -name "*.xml" 2>/dev/null | while read -r f; do
-              fails=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
-              name=$(grep -o 'name="[^"]*"' "$f" | head -1)
-              if [ "${fails:-0}" != "0" ]; then
-                echo "- $name → $fails kegagalan ($(basename "$f"))"
-              fi
-            done
+            # v1.8.2: guard direktori — bila kegagalan terjadi SEBELUM test
+            # berjalan (mis. compile/link resource gagal), test-results tidak
+            # ada & find exit 1 → tanpa guard ini step mati (terjadi di run
+            # b685a45) dan step issue di bawah ikut di-skip (auto success()).
+            if [ -d app/build/test-results/testDebugUnitTest ]; then
+              find app/build/test-results/testDebugUnitTest -name "*.xml" 2>/dev/null | while read -r f; do
+                fails=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+                name=$(grep -o 'name="[^"]*"' "$f" | head -1)
+                if [ "${fails:-0}" != "0" ]; then
+                  echo "- $name → $fails kegagalan ($(basename "$f"))"
+                fi
+              done
+            fi
             echo "SUMMARY_EOF"
           } >> "$GITHUB_OUTPUT"
 
+      # v1.8.2: always() wajib — tanpa status function, GitHub meng-AND-kan
+      # success() dan step ini di-skip bila step ringkasan di atasnya gagal.
       - name: Buat issue otomatis bila test gagal (gh CLI)
-        if: steps.tests.outcome == 'failure'
+        if: always() && steps.tests.outcome == 'failure'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
