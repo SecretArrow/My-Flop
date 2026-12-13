@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Wallet
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -96,7 +97,7 @@ fun SettingsScreen(onOpenPane: ((String) -> Unit)? = null) {
         ),
         HubItem(
             SettingsItemActivity.PANE_DIAGNOSTICS, "Diagnostik Pesawat",
-            "Cek service, root, state & network — hasil nyata", Icons.Filled.Build,
+            "Cek service, root, state & network — hasil nyata", Icons.Outlined.BugReport,
         ),
         HubItem(
             SettingsItemActivity.PANE_A11Y_GUIDE, "Panduan Aksesibilitas",

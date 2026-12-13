@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
  *  - knob: retry, timeout operasi, settle ON/OFF, timeout manual, auto-recover.
  *  - status rotasi terakhir + error detail.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AirplanePane(onExit: () -> Unit) {
     val context = LocalContext.current

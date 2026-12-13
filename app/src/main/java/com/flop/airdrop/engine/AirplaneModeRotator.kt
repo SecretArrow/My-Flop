@@ -206,17 +206,22 @@ class AirplaneModeRotator(
         )
         try {
             if (tooManyRecentRotations(cfg)) {
-                fail(r, "batas ${cfg.airplaneMaxRotationsPerHour}/jam tercapai"); return@withLock r
+                r = failResult(r, "batas ${cfg.airplaneMaxRotationsPerHour}/jam tercapai")
+                return@withLock r
             }
             val totalTimeoutMs = cfg.airplaneOpTimeoutSec * 1000L + 60_000L
             val result = withTimeoutOrNull(totalTimeoutMs) {
                 runCycle(cfg, chain, seq, reason, ipBefore)
             }
-            r = result ?: r.copy(
-                finishedAtMs = System.currentTimeMillis(), ok = false,
-                error = "timeout operasi ${cfg.airplaneOpTimeoutSec}s+60s (lease/toggle/tunggu online)",
-            )
-            if (result == null) fail(r, r.error ?: "timeout")
+            if (result == null) {
+                r = r.copy(
+                    finishedAtMs = System.currentTimeMillis(), ok = false,
+                    error = "timeout operasi ${cfg.airplaneOpTimeoutSec}s+60s (lease/toggle/tunggu online)",
+                )
+                LogHub.fail("airplane[$seq]: ${r.error}")
+            } else {
+                r = result
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             // Job dibatalkan dari luar: best-effort restore OFF, non-cancelable.
             restoreOffBestEffort(chain, seq)
@@ -224,7 +229,9 @@ class AirplaneModeRotator(
                 phase = Phase.FAILED, lastError = "dibatalkan: ${e.message ?: "cancel"}"))
             throw e
         } catch (e: Exception) {
-            fail(r, "error: ${e.message ?: e.javaClass.simpleName}")
+            LogHub.fail("airplane[$seq]: error: ${e.message ?: e.javaClass.simpleName}")
+            r = r.copy(finishedAtMs = System.currentTimeMillis(), ok = false,
+                error = e.message ?: e.javaClass.simpleName)
             restoreOffBestEffort(chain, seq)
         } finally {
             lease.releaseHold()
@@ -358,15 +365,34 @@ class AirplaneModeRotator(
     // ================= Chain / state helpers =================
 
     /**
-     * Resolusi chain dari label metode:
-     *  - "adb_root"/"root"  → [root, a11y?, manual?] — a11y/manual hanya bila
-     *    tersedia (fallback supaya rotasi tetap jalan; dicatat di methodUsed).
-     *  - "accessibility"/"a11y" → [a11y] saja (pilihan eksplisit — gagal jujur).
+     * Resolusi chain dari label metode. Bila transport override (unit test)
+     * disediakan, chain dibangun HANYA dari transport override tsb (tidak
+     * dibuat transport Android nyata) supaya test deterministik.
+     *  - "adb_root"/"root"  → [root] bila tersedia.
+     *  - "accessibility"/"a11y" → [a11y] bila tersedia.
      *  - "manual" → [manual].
-     *  - "auto" → [root?, a11y?, manual] — urutan ketersediaan.
-     * Chain eksplisit TIDAK diberi fallback diam-diam: user memilih metodenya.
+     *  - "auto" → urutan ketersediaan: root?, a11y?, manual (bila ada di
+     *    override list; pada Android asli manual selalu dibuat).
      */
     private suspend fun resolveChain(label: String): List<AirplaneTransport> {
+        val ov = transports
+        if (ov != null) {
+            val rootOk = ov.any { it.method == AirplaneMethod.ROOT && it.probe() }
+            val a11yOk = ov.any { it.method == AirplaneMethod.ACCESSIBILITY && it.probe() }
+            val manual = ov.firstOrNull { it.method == AirplaneMethod.MANUAL && it.probe() }
+            updateAvailability(rootOk, a11yOk)
+            return when (label) {
+                "adb_root", "adb", "root" -> ov.filter { it.method == AirplaneMethod.ROOT && it.probe() }
+                "accessibility", "a11y" -> ov.filter { it.method == AirplaneMethod.ACCESSIBILITY && it.probe() }
+                "manual" -> listOfNotNull(manual)
+                "auto" -> buildList {
+                    if (rootOk) add(ov.first { it.method == AirplaneMethod.ROOT && it.probe() })
+                    if (a11yOk) add(ov.first { it.method == AirplaneMethod.ACCESSIBILITY && it.probe() })
+                    if (manual != null) add(manual)
+                }
+                else -> emptyList()
+            }
+        }
         val rootOk = rootT.probe()
         val a11yOk = a11yT.probe()
         updateAvailability(rootOk, a11yOk)
@@ -381,7 +407,7 @@ class AirplaneModeRotator(
             "auto" -> buildList {
                 if (rootOk) add(rootT)
                 if (a11yOk) add(a11yT)
-                add(manualT) // manual selalu tersedia
+                add(manualT) // manual selalu tersedia di Android
             }
             else -> {
                 LogHub.warn("airplane: metode tidak dikenal \"$label\" — pakai manual")
@@ -411,12 +437,6 @@ class AirplaneModeRotator(
         LogHub.fail("airplane[${r.seq}]: $error")
         return r.copy(finishedAtMs = System.currentTimeMillis(), ok = false, error = error,
             phases = phaseLog.toList())
-    }
-
-    private fun fail(r: Rotation, error: String?): Rotation {
-        LogHub.fail("airplane[${r.seq}]: ${error ?: "?"}")
-        pushState(_state.value.copy(rotating = false, waitingManual = false,
-            phase = Phase.FAILED, lastError = error))
     }
 
     private fun finishState(r: Rotation) {
