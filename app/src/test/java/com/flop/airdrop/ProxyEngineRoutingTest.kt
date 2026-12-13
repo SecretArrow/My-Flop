@@ -165,10 +165,10 @@ class ProxyEngineRoutingTest {
             val rpcArgs = java.util.concurrent.ConcurrentHashMap<String, ProxySpec?>()
             coEvery { net.rpc(any(), any(), any()) } answers {
                 rpcArgs[firstArg()] = arg(2)
-                RpcResult(result = "\"0x12\"")
+                RpcResult(result = "\"0x12\"", error = null)
             }
             coEvery { net.freeBalance(any(), any()) } answers {
-                RpcResult(result = "\"0x1234\"")
+                RpcResult(result = "\"0x1234\"", error = null)
             }
             coEvery { net.httpJson(any(), any(), any(), any(), any(), any()) } answers {
                 seenProxy["C-http"] = arg(4)
