@@ -163,11 +163,13 @@ class TransferEngine(
         wallet: Wallet,
         destAddress: String,
         amountFlop: Double,
-        pairProvider: (Wallet) -> KeyPairFlop,
         /** v1.10: proxy aktivitas SPEND/RECOVERY — SATU proxy untuk seluruh
          *  attempt (runtime→nonce→sign→submit→verify) supaya konsisten; ganti
-         *  proxy hanya antar-attempt (pemanggil mengatur retry). Null = direct. */
+         *  proxy hanya antar-attempt (pemanggil mengatur retry). Null = direct.
+         *  Ditempatkan SEBELUM pairProvider supaya trailing-lambda lama
+         *  (test lama `spend(w,d,a){ pair }`) tetap menjadi pairProvider. */
         proxy: com.flop.airdrop.network.ProxySpec? = null,
+        pairProvider: (Wallet) -> KeyPairFlop,
     ): TransferResult {
         val plan = planSpend(wallet, destAddress, amountFlop, proxy).getOrElse { e ->
             return TransferResult(false, error = e.message)

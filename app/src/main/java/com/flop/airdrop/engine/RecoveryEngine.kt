@@ -211,7 +211,7 @@ class RecoveryEngine(
             }
 
             val res = try {
-                transfer.spend(pair.first, entry.dest, entry.amountFlop, { w -> pairOf(w, pair) }, recoveryProxy)
+                transfer.spend(pair.first, entry.dest, entry.amountFlop, recoveryProxy) { w -> pairOf(w, pair) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: StopRequestedException) {

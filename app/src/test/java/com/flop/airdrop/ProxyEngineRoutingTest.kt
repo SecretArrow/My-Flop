@@ -47,7 +47,7 @@ class ProxyEngineRoutingTest {
 
     // ================= fixture =================
 
-    private val seenProxy = ConcurrentHashMap<String, ProxySpec?>()
+    private val seenProxy = HashMap<String, ProxySpec?>()
 
     private fun settingsWith(mode: String, vararg lines: String, enabledAll: Boolean = true): AppSettings {
         val m = mockk<AppSettings>()
@@ -161,29 +161,29 @@ class ProxyEngineRoutingTest {
     fun `spend meneruskan proxy param ke seluruh rpc calls`() {
         runBlocking {
             val net = mockk<FlopNetwork>(relaxed = true)
-            val rpcArgs = ConcurrentHashMap<String, ProxySpec?>()
+            val rpcArgs = java.util.concurrent.ConcurrentHashMap<String, ProxySpec?>()
             coEvery { net.rpc(any(), any(), any<ProxySpec?>()) } answers {
-                rpcArgs[firstArg<String>()] = arg<ProxySpec?>(2)
+                rpcArgs[firstArg()] = arg(2)
                 FlopNetwork.RpcResult(result = "\"0x12\"")
             }
             coEvery { net.freeBalance(any(), any<ProxySpec?>()) } answers {
                 FlopNetwork.RpcResult(result = "\"0x1234\"")
             }
             coEvery { net.httpJson(any(), any(), any(), any(), any<ProxySpec?>(), any()) } answers {
-                seenProxy["C-http"] = arg<ProxySpec?>(4)
+                seenProxy["C-http"] = arg(4)
                 HttpResult(200, "{}")
             }
             val settings = mockk<AppSettings>()
             coEvery { settings.snapshot() } returns AppSettings.Snapshot(accountMode = "automatic", agentSpendReserve = 0.001)
             val store = mockk<JsonStore>()
-            every { store.loadWallets() } returns listOf(wallet1, wallet2)
+            every { store.loadWallets() } returns mutableListOf(wallet1, wallet2)
             val wm = mockk<WalletManager>(relaxed = true)
             val lease = NetworkLease(pollMs = 5)
             val transfer = TransferEngine(settings, store, net, lease)
 
             val px = ProxySpec("r", "http", "spend-proxy-9", 8080, null, null)
             // spend: planSpend (freeBalance) + runtime + genesis + nonce + submit — semua harus terima proxy
-            val res = transfer.spend(wallet1, wallet1.address, 0.0, { mockk(relaxed = true) }, px)
+            val res = transfer.spend(wallet1, wallet1.address, 0.0, px) { mockk(relaxed = true) }
             // engine mock relaxed: hasil mungkin ok/gagal — inti: rpc dipanggil dgn proxy
             assertTrue("rpc runtime menerima proxy spend", "state_getRuntimeVersion" in rpcArgs)
             assertEquals("proxy spend diteruskan ke rpc", px, rpcArgs["state_getRuntimeVersion"])

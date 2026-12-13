@@ -214,7 +214,7 @@ class ManualOps(
         // v1.10: tanpa recovery → spend langsung dengan proxy SPEND wallet ini.
         val spendProxy = spendProxyFor(wallet)
         val res = try {
-            transfer.spend(wallet, destAddress, amountFlop, pairProvider, spendProxy)
+            transfer.spend(wallet, destAddress, amountFlop, spendProxy, pairProvider)
         } catch (e: com.flop.airdrop.network.ProxyUnavailableException) {
             return@runOp publish(OpResult("spend", false, "Spend gagal: ${e.message}"))
         }

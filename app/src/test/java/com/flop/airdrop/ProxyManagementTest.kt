@@ -259,7 +259,7 @@ class ProxyManagementTest {
     // ================= 4. HttpClientFactory kontrak =================
 
     @Test
-    fun `http proxy — client.proxy address sesuai spec`() {
+    fun `http proxy — client proxy address sesuai spec`() {
         val s = spec("http://u:p@1.2.3.4:8080")
         val c = HttpClientFactory.build(s, 10, 30)
         val addr = c.proxy?.address() as? InetSocketAddress
@@ -372,7 +372,7 @@ class ProxyManagementTest {
     }
 
     @Test
-    fun `describeSpec router — host:port saja`() {
+    fun `describeSpec router — host port saja`() {
         val s = spec("socks5://u:p@9.9.9.9:1080")
         val d = router.describeSpec(s)
         assertEquals("socks5://9.9.9.9:1080", d)
