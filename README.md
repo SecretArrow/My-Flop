@@ -5,7 +5,7 @@ kelola banyak wallet, klaim faucet, belanjakan FLOP ke offer miner, refill saldo
 dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-time,
 **AUTORUN** (otomatisasi penuh) dan **AI Assistant** (OpenCode Serve / OpenRouter).
 
-- **Versi:** 1.8.2 (versionCode 16) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
+- **Versi:** 1.14.0 (versionCode 21) · minSdk 26 · targetSdk 35 · Kotlin 2.0.21 · AGP 8.7.3 · Gradle 8.9 · JDK 17
 - **Repo:** https://github.com/SecretArrow/My-Flop (private; main branch)
 
 ## Fitur
@@ -19,7 +19,7 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 | 5 | Worker faucet batch | Klaim faucet paralel dengan concurrency, retry, delay antar-klaim, status per wallet. |
 | 6 | Crypto parity @polkadot | Keyring sr25519 + mnemonic — 17 test parity dengan `@polkadot/keyring`. |
 | 7 | Proxy pool | HTTP/SOCKS, rotasi, retry, editor, import/export. |
-| 8 | Export/import wallet & proxy | File JSON via Storage Access Framework (tanpa permission storage). |
+| 8 | Export/import wallet & proxy | File JSON/CSV via Storage Access Framework (tanpa permission storage); format `wallets.json` Node — detail di bagian **Import/Export wallet file lokal**. |
 | 9 | Foreground service + auto-resume | Service `dataSync` + `BootReceiver` (resume setelah reboot/update bila diaktifkan). |
 | 10 | Notifikasi & log real-time | 3 channel notifikasi; LogHub ring-buffer 2000 entri + tab Logs live. |
 | 11 | **Bottom nav 4 + More** (v1.3) | Bar bawah hanya 4 tab utama (Dashboard, Wallets, Worker, AI); sisanya (Miners, Agent, Settings, Logs) dibuka via sheet/grid "More" — bisa diklik untuk dibuka. |
@@ -56,6 +56,8 @@ dan pantau kesiapan airdrop mainnet — dengan worker latar belakang, log real-t
 
 | 35 | **Semantik belanja: minimal, bukan drain** (v1.12.0) | Atasan: dua peran setting `agent_max_flop_cap` (9.9) dipakai ganda — filter penawaran DAN target drain per wallet, sehingga wallet kaya menguras ~9.8 FLOP tiap sesi dan penawaran mahal tetap dibeli. Perubahan: (1) setting ganti nama **`agent_offer_max_escrow`** (default **2.0 FLOP**) — hanya penawaran ≤ 2.0 yang masuk daftar belanja (penawaran live termurah 0.49-0.89, aturan server refill butuh spend ≥ 0.425); (2) `computeSpend` = **kebutuhan minimal** `max(minFlop, minEscrow)` — bukan `min(cap, saldo)`; sisa saldo tetap di wallet utk belanja/voucher lain; (3) drain miner-watch ikut pola minimal. UI: field "Batas escrow penawaran" + hint aturan 0.425; aksi AI `set_spend_settings` arg `offer_max_escrow`. 7 test baru `SpendSemanticsTest`. |
 | 36 | **Audit penuh v1.13: 11 perbaikan P0 + 80 P1/P2** (v1.13.0) | 6 subagent audit seluruh app (UI/UX, logic, network/data, Android platform, security/perf, testing). Perbaikan P0: parsing `minEscrow` string-wei flopmesh ("890000000000000000" → 0.89 FLOP — dulu 8.9e17, pipeline belanja mati diam-diam); LazyColumn key duplikat LogsScreen (crash); riwayat chat AI hilang antar tab; `drainFreeMiners` tak digate `manualOps`; genesis `faucetChain(force)` keluar direct padahal proxy FAUCET aktif; file korup dibaca senyap lalu **regen 10 wallet menimpa seed lama** — kini atomic write + `.bak` + karantina `.corrupt-*` + regen ditolak jujur; master mnemonic + API key + kredensial proxy **dulu plaintext di DataStore/file internal** — kini enc:v2 SecretCipher+SecretBox; export seed/proxy ke Downloads digated dialog konfirmasi bahaya + masking; `FlopWorkerService` FGS `specialUse` + `onTimeout()` (anti-crash Android 14/15); BootReceiver tanpa try/catch → WorkManager expedited. Lainnya: verifikasi recovery anti false-confirm (dest milik sendiri + refresh saat import), idempotensi jurnal lintas-restart (high-water mark), refill pakai proxy REFILL, `buyTask(targets)` ber-offer (dulu pasti gagal `no_offer`), race double-start worker, claim wallet sukses tidak diulang, `set_autorun` AI kini membangunkan loop, loop notifikasi 2s selamanya + wake lock → adaptif 2s/30s, Toast → StatusBanner, pintu masuk pane Proxy (dulu tak terjangkau), probe root 2s → per-pembukaan, `String.format` % crash, settings dead dibaca (proxyRetryAttempts, voucherConcurrency/voucherRetryAttempts), checksum CSV export, cache FlopNetwork per-proxy, parser proxy ketat, eviksi OkHttp. +37 test baru (WalletIo, IpGuard, session-offers, wei-parsing, regression). |
+
+| 37 | **Import/export wallets.json Node** (v1.14.0) | Dukungan penuh import/export wallet file lokal format `wallets.json` Node.js "flop-testnet": export terenkripsi `enc:v2` kompatibel dua arah dengan script Node `main.js`, import file legacy `enc:v1` via kunci `FLOP_SECRETS_KEY`, vektor paritas Node↔Android, 6 test vektor deterministik baru — detail di bagian **Import/Export wallet file lokal**. |
 
 ## Catatan aturan testnet FLOP (diverifikasi live, 2026-12-11)
 
@@ -186,6 +188,55 @@ Alur chat: buat session → set model → kirim prompt → tunggu (endpoint `wai
 Settings → AI Provider → pilih **OpenRouter** → isi API key (https://openrouter.ai/) →
 pilih model. Mendukung function-calling penuh (tool-loop hingga `aiMaxToolSteps` langkah).
 
+## Import/Export wallet file lokal (format wallets.json Node)
+
+Tab **Wallets** bisa menyimpan seluruh wallet ke file lokal dan mengimpor kembali
+file wallet buatan PC — termasuk `wallets.json` dari script Node.js "flop-testnet"
+(`main.js`), kompatibel dua arah. Export ditulis ke folder `Downloads/FLOP-Airdrop/`
+lewat Storage Access Framework (tanpa permission storage); import menerima file
+JSON/CSV via **Pilih File (JSON/CSV)** atau tempel teks langsung lewat
+**Import dari teks**.
+
+### Export wallet ke file lokal (tab Wallets → Export)
+
+Tiga mode export, nama file mengikuti mode + timestamp saat ditulis:
+
+- **JSON terenkripsi (FULL_ENCRYPTED)** → `wallets-encrypted-<timestamp>.json`.
+  JSON array identik format `wallets.json` Node.js: mnemonic & didPrivateKey
+  dienkripsi `enc:v2` (AES-256-GCM, key = SHA-256(hexDecode(keystorePassword) ||
+  "flop-wallet-fields:v2")), `keystorePassword` tetap plaintext 64-hex (by design,
+  sama seperti Node). Kompatibel dua arah — file ini bisa langsung dipakai script
+  Node `main.js`, dan file Node bisa diimpor balik ke app.
+- **JSON plaintext** → `wallets-plain-<timestamp>.json`. Seed phrase polos,
+  digated dialog konfirmasi dua langkah; khusus migrasi antar device — hapus
+  file setelah selesai pindah.
+- **CSV** → `wallets-<timestamp>.csv`. Kolom `id,address,derivation,mnemonic,createdAt`
+  ditutup baris `# checksum: <sha256>` untuk integritas file.
+
+### Import wallet dari file lokal
+
+Format diterima (deteksi otomatis): (a) JSON array `wallets.json` Node lengkap —
+termasuk entri terenkripsi `enc:v2` yang didekripsi pakai `keystorePassword` per
+wallet dari file; (b) file Node **lama** dengan field `enc:v1` — WAJIB isi kolom
+**"FLOP_SECRETS_KEY legacy"** (kunci master dari env `FLOP_SECRETS_KEY` di setup
+Node lama, bentuk hex-64 atau base64 32 byte, karena key v1 bukan turunan
+keystorePassword); (c) wrapper `flop-wallets/2` — checksum sha256 divalidasi dan
+file rusak ditolak utuh; (d) CSV layout 5 kolom hasil export app atau dua kolom
+`address,mnemonic`.
+
+Validasi: address wajib mulai `'5'` & panjang >= 40 karakter; mnemonic 12/15/18/21/24
+kata; dedup address/mnemonic terhadap wallet existing (duplikat dilewati tanpa
+error terpisah); id dari file dipakai bila tidak bentrok dengan id existing; field
+`faucet*` & `did*` dipertahankan apa adanya. Hasil import tersimpan ke
+`wallets.json` internal (atomic write + backup `.bak`) dan banner menampilkan
+jumlah wallet baru/dilewati serta error pertama bila ada. Wallet yang diimpor —
+termasuk dari file legacy `enc:v1` — otomatis dienkripsi ulang ke skema `enc:v2`
+di perangkat (migrasi ke v2, sesuai alur `main.js --encrypt-wallet-secrets`).
+
+> ⚠️ **File export berisi rahasia wallet**: `keystorePassword` plaintext adalah
+> kunci dekripsi field-nya. Jangan dibagikan atau di-commit; di setup Node,
+> permission file diset `0600`.
+
 ## Struktur test (semua JVM — cepat, tanpa emulator)
 
 | File | Cakupan |
@@ -202,6 +253,7 @@ pilih model. Mendukung function-calling penuh (tool-loop hingga `aiMaxToolSteps`
 | `ai/AiOrchestratorTest` + `ai/AiOrchestratorE2eTest` | Tool-loop, direktif `[ACTION:]`, error, max-steps |
 | `ai/AiActionRegistryTest` + `ai/AiActionRegistryE2eTest` | 17 aksi: eksekusi nyata, validasi arg, mode manual |
 | `WatchdogStateTest` (8, v1.4.1) | Watchdog auto-restart: siklus notify→restart→give-up, anti-loop, reset via progress, pause tak dihitung, gate paralel, setting off |
+| `WalletIoTest` + `WalletIoLegacyJsonTest` (v1.14) | Export/import wallets.json Node: roundtrip tiga mode export, validasi/dedup/checksum import, legacy `enc:v1` via `FLOP_SECRETS_KEY`, 6 vektor dekripsi deterministik Node (enc:v2 & enc:v1) |
 
 ## Troubleshooting CI
 

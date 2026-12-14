@@ -136,13 +136,21 @@ object WalletIo {
      * Parse teks import. Return daftar wallet BARU (hasil gabungan existing +
      * yang berhasil diimpor) plus ImportResult. JANGAN derive keypair (terlalu
      * berat) — dedup cukup lewat teks address/mnemonic.
+     *
+     * [legacyMasterKey] = FLOP_SECRETS_KEY untuk file Node LAMA yang field
+     * rahasianya masih enc:v1 (key = master key env, bukan keystorePassword).
+     * Null bila file tidak punya entri v1.
      */
-    fun importFromText(text: String, existing: List<Wallet>): Pair<List<Wallet>, ImportResult> {
+    fun importFromText(
+        text: String,
+        existing: List<Wallet>,
+        legacyMasterKey: String? = null,
+    ): Pair<List<Wallet>, ImportResult> {
         val ctx = ImportCtx(existing)
         val trimmed = text.trim()
         when {
             trimmed.isEmpty() -> ctx.error("teks import kosong")
-            trimmed.startsWith("[") || trimmed.startsWith("{") -> importJson(trimmed, ctx)
+            trimmed.startsWith("[") || trimmed.startsWith("{") -> importJson(trimmed, ctx, legacyMasterKey)
             else -> importLines(text, ctx)
         }
         return ctx.result()
@@ -151,7 +159,7 @@ object WalletIo {
     /** JSON: root array, object wrapper flop-wallets/2, atau object yang
      *  salah satu field-nya array wallet. Checksum wrapper (bila ada)
      *  divalidasi dulu — file setengah-tulis ditolak utuh dengan pesan jelas. */
-    private fun importJson(text: String, ctx: ImportCtx) {
+    private fun importJson(text: String, ctx: ImportCtx, legacyMasterKey: String?) {
         val root = try {
             jsonLoose.parseToJsonElement(text)
         } catch (e: Exception) {
@@ -187,21 +195,29 @@ object WalletIo {
                 if (obj == null) {
                     ctx.skip("JSON elemen #$idx bukan object, dilewati")
                 } else {
-                    importJsonWallet(obj, "JSON #$idx", ctx)
+                    importJsonWallet(obj, "JSON #$idx", ctx, legacyMasterKey)
                 }
             }
         }
     }
 
     /** Import satu object wallet dari JSON — field dibaca longgar, unknown keys diabaikan. */
-    private fun importJsonWallet(obj: JsonObject, label: String, ctx: ImportCtx) {
-        val password = obj.str("keystorePassword")
-        val (mnemonic, errMn) = decodeSecret(obj.str("mnemonic"), password, "$label: mnemonic")
+    private fun importJsonWallet(obj: JsonObject, label: String, ctx: ImportCtx, legacyMasterKey: String?) {
+        // v1.14 (spec main.js §3 walletFromStorage): keystorePassword file Node
+        // disimpan PLAINTEXT, tapi file lama bisa membawa keystorePassword yang
+        // masih enc:v1 (didekripsi dengan FLOP_SECRETS_KEY, bukan dirinya).
+        val rawPw = obj.str("keystorePassword")
+        val (password, errPw) = resolveKeystorePassword(rawPw, legacyMasterKey, "$label: keystorePassword")
+        if (errPw != null) {
+            ctx.skip(errPw)
+            return
+        }
+        val (mnemonic, errMn) = decodeSecret(obj.str("mnemonic"), password, legacyMasterKey, "$label: mnemonic")
         if (errMn != null) {
             ctx.skip(errMn)
             return
         }
-        val (didPrivateKey, errDid) = decodeSecret(obj.str("didPrivateKey"), password, "$label: didPrivateKey")
+        val (didPrivateKey, errDid) = decodeSecret(obj.str("didPrivateKey"), password, legacyMasterKey, "$label: didPrivateKey")
         if (errDid != null) {
             ctx.skip(errDid)
             return
@@ -245,13 +261,66 @@ object WalletIo {
     }
 
     /**
-     * Dekripsi field rahasia bila berformat enc:v1:/enc:v2:. Null bila field
-     * absen. Return (value, null) bila sukses, (null, pesan) bila wallet harus
-     * di-skip (terenkripsi tanpa password, atau gagal dekripsi).
+     * keystorePassword dari file: plaintext dipakai apa adanya; enc:v1 didekripsi
+     * dengan kunci legacy FLOP_SECRETS_KEY (spec main.js §3 walletFromStorage);
+     * enc:v2 tidak bisa didekripsi (key v2 diturunkan dari password itu sendiri)
+     * → error jelas. Return (password, null) bila sukses, (null, pesan) bila
+     * wallet harus di-skip. Password memang absen → (null, null).
      */
-    private fun decodeSecret(raw: String?, password: String?, label: String): Pair<String?, String?> {
+    private fun resolveKeystorePassword(
+        raw: String?,
+        masterKey: String?,
+        label: String,
+    ): Pair<String?, String?> {
+        if (raw == null) return null to null
+        if (SecretCipher.isEncryptedV1(raw)) {
+            if (masterKey.isNullOrBlank()) {
+                return null to "$label terenkripsi enc:v1 (skema lama) — isi kunci legacy FLOP_SECRETS_KEY untuk impor"
+            }
+            return try {
+                SecretCipher.decryptV1(raw, masterKey) to null
+            } catch (e: IllegalArgumentException) {
+                // Format kunci legacy invalid — pesan kunci dibawa apa adanya.
+                null to (e.message ?: "$label kunci legacy tidak valid")
+            } catch (e: Exception) {
+                null to "$label gagal dekripsi enc:v1 (kunci legacy salah atau file rusak)"
+            }
+        }
+        if (SecretCipher.isEncryptedV2(raw)) {
+            return null to "$label terenkripsi enc:v2 tidak didukung — keystorePassword harus plaintext (hex-64) di file"
+        }
+        return raw to null
+    }
+
+    /**
+     * Dekripsi field rahasia bila berformat terenkripsi. enc:v2 → key dari
+     * keystorePassword (paritas main.js §3); enc:v1 → key dari MASTER KEY
+     * FLOP_SECRETS_KEY (main.js: v1 "BUKAN dari keystorePassword"). Null bila
+     * field absen. Return (value, null) bila sukses, (null, pesan) bila wallet
+     * harus di-skip (terenkripsi tanpa password/kunci, atau gagal dekripsi).
+     */
+    private fun decodeSecret(
+        raw: String?,
+        password: String?,
+        masterKey: String?,
+        label: String,
+    ): Pair<String?, String?> {
         if (raw == null) return null to null
         if (!SecretCipher.isEncrypted(raw)) return raw to null
+        if (SecretCipher.isEncryptedV1(raw)) {
+            if (masterKey.isNullOrBlank()) {
+                return null to "$label terenkripsi enc:v1 (skema lama) — isi kunci legacy FLOP_SECRETS_KEY untuk impor"
+            }
+            return try {
+                SecretCipher.decryptV1(raw, masterKey) to null
+            } catch (e: IllegalArgumentException) {
+                // Format kunci legacy invalid — pesan kunci (mis. "FLOP_SECRETS_KEY
+                // harus hex-64 …") dibawa apa adanya ke UI, bukan disamarkan.
+                null to (e.message ?: "$label kunci legacy tidak valid")
+            } catch (e: Exception) {
+                null to "$label gagal dekripsi enc:v1 (kunci legacy salah atau file rusak)"
+            }
+        }
         if (password == null) return null to "$label terenkripsi tapi keystorePassword tidak ada di file"
         return try {
             SecretCipher.decrypt(raw, password) to null

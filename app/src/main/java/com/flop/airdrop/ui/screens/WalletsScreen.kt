@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -108,6 +109,10 @@ fun WalletsScreen() {
     var busyVoucher by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     var showImport by remember { mutableStateOf(false) }
+    // v1.14 (spec main.js §3): kunci legacy FLOP_SECRETS_KEY — hanya perlu untuk
+    // file Node LAMA yang field rahasianya masih enc:v1 (key = master key env,
+    // BUKAN keystorePassword). Berlaku untuk import file maupun import teks.
+    var legacyKey by remember { mutableStateOf("") }
     // v1.12 (security R1): export PLAINTEXT/CSV menulis seed phrase polos ke
     // Downloads publik — kini digated dialog konfirmasi bahaya dua langkah.
     // FITUR TETAP ADA, hanya digated konfirmasi (pola danger-zone AccountPane).
@@ -206,7 +211,9 @@ fun WalletsScreen() {
                 try {
                     FileGateway.readTextFromUri(context, uri)
                         .onSuccess { txt ->
-                            val (baru, res) = WalletIo.importFromText(txt, engine.store.loadWallets())
+                            val (baru, res) = WalletIo.importFromText(
+                                txt, engine.store.loadWallets(), legacyKey.ifBlank { null },
+                            )
                             if (res.imported > 0) {
                                 engine.store.saveWallets(baru)
                                 // v1.13: refresh set alamat own-wallet recovery —
@@ -365,6 +372,17 @@ fun WalletsScreen() {
                 ) {
                     Text("Pilih File (JSON/CSV)")
                 }
+                // v1.14: kunci legacy di LUAR if(showImport) — supaya alur import
+                // FILE juga bisa mengisinya (file picker tidak lewat field teks).
+                OutlinedTextField(
+                    value = legacyKey,
+                    onValueChange = { legacyKey = it },
+                    label = { Text("FLOP_SECRETS_KEY legacy (opsional — file enc:v1)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                )
                 OutlinedButton(onClick = { showImport = !showImport }, enabled = !busy) {
                     Text(if (showImport) "Tutup Import dari teks" else "Import dari teks")
                 }
@@ -382,7 +400,9 @@ fun WalletsScreen() {
                         scope.launch(Dispatchers.IO) {
                             try {
                                 val existing = engine.store.loadWallets()
-                                val (baru, res) = WalletIo.importFromText(importText, existing)
+                                val (baru, res) = WalletIo.importFromText(
+                                    importText, existing, legacyKey.ifBlank { null },
+                                )
                                 if (res.imported > 0) {
                                     engine.store.saveWallets(baru)
                                     // v1.13: refresh set alamat own-wallet recovery.

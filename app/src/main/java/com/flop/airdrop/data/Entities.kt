@@ -142,7 +142,21 @@ object WalletCrypto {
         if (SecretCipher.isEncrypted(value)) value
         else SecretCipher.encrypt(value, password)
 
-    private fun dec(value: String, password: String): String =
-        if (SecretCipher.isEncrypted(value)) SecretCipher.decrypt(value, password)
+    private fun dec(value: String, password: String): String {
+        // v1.14 (spec main.js §3): field enc:v1 (file Node lama yang di-copy
+        // manual ke filesDir) tidak bisa didekripsi dengan keystorePassword —
+        // key v1 = FLOP_SECRETS_KEY. Gagal JUJUR dengan petunjuk perbaikan
+        // (impor ulang via tab Wallets mengisi kolom kunci legacy → migrasi
+        // otomatis ke enc:v2), jangan senyap-senyap dianggap rusak.
+        if (SecretCipher.isEncryptedV1(value)) {
+            throw IllegalStateException(
+                "field wallets.json masih enc:v1 (skema lama Node) — key v1 = " +
+                    "FLOP_SECRETS_KEY, bukan keystorePassword. Impor ulang file lewat " +
+                    "tab Wallets (isi kolom 'FLOP_SECRETS_KEY legacy') untuk migrasi " +
+                    "otomatis ke enc:v2."
+            )
+        }
+        return if (SecretCipher.isEncrypted(value)) SecretCipher.decrypt(value, password)
         else value
+    }
 }
