@@ -172,8 +172,23 @@ class ProxyEngineRoutingTest {
             val net = mockk<FlopNetwork>(relaxed = true)
             val rpcArgs = java.util.concurrent.ConcurrentHashMap<String, ProxySpec?>()
             coEvery { net.rpc(any(), any(), any()) } answers {
-                rpcArgs[firstArg()] = arg(2)
-                RpcResult(result = "\"0x12\"", error = null)
+                // Per-method: hasil rpc harus valid utk langkah BERIKUTNYA di
+                // spendAtomic (rantai early-return: parse runtime → genesis 32B
+                // → nonce → sign → submit). Result "\"0x12\"" polos gagal di
+                // 'parse runtime' (jsonObject cast) setelah rpc pertama.
+                val method = firstArg<String>()
+                rpcArgs[method] = arg(2)
+                when (method) {
+                    "state_getRuntimeVersion" -> RpcResult(
+                        result = "{\"specVersion\":10,\"transactionVersion\":1}", error = null)
+                    "state_getBlockHash" -> RpcResult(
+                        result = "\"0x" + "ab".repeat(32) + "\"", error = null)
+                    "system_accountNextIndex" -> RpcResult(
+                        result = "\"3\"", error = null)
+                    "author_submitExtrinsic" -> RpcResult(
+                        result = "\"0xfeed\"", error = null)
+                    else -> RpcResult(result = "\"0x12\"", error = null)
+                }
             }
             coEvery { net.freeBalance(any(), any()) } answers {
                 // storage 32-byte: nonce/consumers (16B nol) + free u128 (16B besar)
