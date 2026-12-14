@@ -224,6 +224,13 @@ fun WorkerScreen() {
             }
         }
 
+        // ---------- Task Manual (4 tugas via orchestrator) ----------
+        // Eksekusi manual = kontrol utama — TIDAK dibungkus gate
+        // density.isCompact (Minimalis hanya menyembunyikan hint/subtitle
+        // di dalam kartu, bukan tombolnya). Letak: tepat setelah blok
+        // kontrol utama worker, sebelum "Tugas yang Dikerjakan".
+        item { TaskManualCard() }
+
         // ---------- Tugas yang dikerjakan (v1.5.2 checkbox) ----------
         // v1.8.0: Minimalis — kartu konfigurasi sekunder disembunyikan;
         // kontrol utama (Start/Pause/Stop) di atas tetap tampil.

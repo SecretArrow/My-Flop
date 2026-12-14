@@ -104,6 +104,10 @@ class AutorunEngine(
     private val airplane: AirplaneModeRotator? = null,
     /** RECOVERY (v1.6.0): dipakai fase recovery tiap siklus (nullable utk test lama). */
     private val recovery: RecoveryEngine? = null,
+    /** MANUAL OPS (v1.11): gate "task manual sedang berjalan" — siklus autorun
+     *  di-SKIP selama busyKind != null supaya tidak balapan dengan 4 tombol
+     *  Task Manual / operasi manual lain (mutex ManualOps = satu pintu). */
+    private val manualOps: ManualOps? = null,
 ) {
 
     // ================= Status =================
@@ -281,6 +285,14 @@ class AutorunEngine(
     // ================= Satu siklus =================
 
     private suspend fun runOneCycle(cfg: AppSettings.Snapshot, wallets: List<Wallet>): Int {
+        // v1.11: task manual (orchestrator) / operasi manual sedang berjalan →
+        // SKIP siklus ini (bukan mati) — loop mencoba lagi interval berikutnya.
+        // Mutex ManualOps adalah satu pintu gate kedua arah: orchestrator juga
+        // menolak task baru saat autorun berjalan (cek di beginTask).
+        if (manualOps?.state?.value?.busyKind != null) {
+            LogHub.info("AUTORUN siklus di-skip — operasi manual/task manual sedang berjalan (${manualOps.state.value.busyKind})")
+            return 0
+        }
         cycleNo += 1
         val n = cycleNo
         val t0 = System.nanoTime()

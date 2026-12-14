@@ -21,7 +21,9 @@ class FlopApp : Application() {
 
     /** AUTORUN (config #2): dibangun SETELAH semua engine lain (butuh
      *  faucet/agent/minerWatch dari FlopEngine). v1.6.0: kirim juga
-     *  engine recovery supaya fase recovery state-driven jalan tiap siklus. */
+     *  engine recovery supaya fase recovery state-driven jalan tiap siklus.
+     *  v1.11: kirim manualOps — autorun SKIP siklusnya bila ada operasi
+     *  manual/task-manual yang sedang berjalan (busyKind != null). */
     val autorun: AutorunEngine by lazy {
         AutorunEngine(
             app = this,
@@ -36,7 +38,8 @@ class FlopApp : Application() {
             ipGuard = engine.ipGuard,
             airplane = engine.airplane,
             recovery = engine.recovery,
-        )
+            manualOps = engine.manualOps,
+        ).also { engine.orchestrator.autorun = it }
     }
 
     override fun onCreate() {
@@ -66,9 +69,11 @@ class FlopApp : Application() {
             // ===== v1.4.0 startup =====
             // RECOVERY: muat jurnal belanja lalu ulangi entri yang gagal /
             // belum tuntas (batas 5 — sisanya diulang loop service tiap 5 menit).
+            // v1.11: lewat manualOps.runRecovery() supaya masuk mutex manual
+            // (tidak menyusup di sela task manual yang sedang berjalan).
             try {
                 engine.spendJournal.load()
-                engine.recovery.retryAllPending(5)
+                engine.manualOps.runRecovery()
             } catch (e: Exception) {
                 com.flop.airdrop.engine.LogHub.fail("startup recovery: ${e.message}")
             }

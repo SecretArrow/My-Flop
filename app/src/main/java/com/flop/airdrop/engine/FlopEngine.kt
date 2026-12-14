@@ -156,6 +156,23 @@ class FlopEngine(
         pairProvider = { w -> walletManager.pairOf(w) }
     }
 
+    // ===== v1.11: TASK MANUAL ORCHESTRATOR (4 tombol tab Worker) =====
+    // Dibangun SETELAH manualOps (gate-nya mutex manual) — semua dependency
+    // sudah tersedia di composition root ini. `autorun` di-late-inject oleh
+    // FlopApp setelah AutorunEngine dibangun (cek gate "autorun berjalan").
+    val orchestrator = ManualTaskOrchestrator(
+        settings = settings,
+        store = store,
+        faucet = faucet,
+        agent = agent,
+        recovery = recovery,
+        manualOps = manualOps,
+        ipGuard = ipGuard,
+        airplane = airplane,
+        coordinator = proxyCoordinator,
+        walletIndexOf = walletIndexOf,
+    )
+
     // ===== v1.4.0: AUTO-GATEWAY (health-check RPC/AI + default endpoint) =====
     val autoGateway = AutoGatewayEngine(settings, network, scope)
 

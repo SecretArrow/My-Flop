@@ -217,8 +217,16 @@ class AgentEngine(
      * Jalankan satu sesi agent untuk wallet (dry-run friendly): port runAgentSession.
      * Sesi native memakai inference endpoint flopmesh bila tersedia; hasil
      * diverifikasi via delta voucher.
+     *
+     * [shouldStop] (v1.11): poll kooperatif — dicek di loop polling verifikasi
+     * voucher supaya stop task manual tidak menahan semaphore paralel sampai
+     * 10×3s penuh. Default null = perilaku lama (polling sampai habis).
      */
-    suspend fun runSession(item: PlanItem, prompt: String = "Hello agent"): SessionResult {
+    suspend fun runSession(
+        item: PlanItem,
+        prompt: String = "Hello agent",
+        shouldStop: (() -> Boolean)? = null,
+    ): SessionResult {
         val w = item.wallet
         val offer = item.offer ?: return SessionResult(false, "no_offer", null, "tidak ada offer")
         val cfg = settings.snapshot()
@@ -271,6 +279,12 @@ class AgentEngine(
         // 2) polling verifikasi voucher (AGENT_VERIFY_TRIES x delay)
         var delta: Double? = null
         repeat(cfg.agentVerifyTries) {
+            // v1.11: stop kooperatif — keluar dari polling lebih awal bila
+            // user minta stop (sesi sudah dibayar; hasil = unverified).
+            if (shouldStop?.invoke() == true) {
+                LogHub.warn("sesi $runId: polling voucher dihentikan user (attempt lebih awal)")
+                return@repeat
+            }
             delay(cfg.agentVerifyDelaySec * 1000L)
             val now = voucherFlop(w.address, spendProxy)
             if (now != null && before != null && now > before) {
@@ -359,7 +373,14 @@ class AgentEngine(
     /**
      * Refill semua wallet (menu 6 opsi 2): klaim faucet serial tanpa cek saldo.
      * [shouldStop] (v1.5): batal kooperatif antar wallet saat user minta stop.
+     *
+     * @deprecated v1.11: jalur ini memanggil singleClaim TANPA mutex manual —
+     * pemanggil baru harus memakai
+     * [ManualTaskOrchestrator.refillTask] (gate mutex ManualOps + mode
+     * eksekusi proxy-paralel / serial-rotasi / direct). Call-site lama
+     * (AiActionRegistry/AgentScreen) sedang dialihkan.
      */
+    @Deprecated("pakai ManualTaskOrchestrator.refillTask", level = DeprecationLevel.WARNING)
     suspend fun refillAll(
         onEach: suspend (Int, Int, String, Boolean) -> Unit,
         shouldStop: (() -> Boolean)? = null,

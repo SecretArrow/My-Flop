@@ -124,8 +124,12 @@ fun RecoveryPane(onExit: () -> Unit) {
                             enabled = !busy,
                             onClick = {
                                 runAction("Ulangi semua") {
-                                    val n = engine.recovery.retryAllPending(5)
-                                    if (n > 0) {
+                                    // v1.11: lewat manualOps.runRecovery() (mutex
+                                    // manual) — progress per entri via onEachEntry.
+                                    var n = 0
+                                    val r = engine.manualOps.runRecovery(
+                                        onEachEntry = { _, _ -> n++ })
+                                    if (r.ok) {
                                         "$n entri diproses — re-spend hanya untuk entri yang belum pernah kirim tx; " +
                                             "yang sudah punya tx diverifikasi ulang (anti double-spend)"
                                     } else "tidak ada entri yang layak"

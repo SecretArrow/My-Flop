@@ -163,9 +163,12 @@ fun AgentScreen() {
                                 busy = true
                                 scope.launch(Dispatchers.IO) {
                                     try {
-                                        val ok = engine.agent.refillAll(onEach = { d, t, addr, done -> })
+                                        // v1.11: lewat orchestrator.refillTask —
+                                        // masuk mutex manual + mode eksekusi
+                                        // (proxy paralel / serial rotasi).
+                                        val r = engine.orchestrator.refillTask()
                                         withContext(Dispatchers.Main) {
-                                            banner = BannerKind.SUCCESS to "Refill: $ok klaim sukses"
+                                            banner = BannerKind.SUCCESS to "Refill: ${r.okCount} klaim sukses"
                                         }
                                     } catch (e: Exception) {
                                         withContext(Dispatchers.Main) {

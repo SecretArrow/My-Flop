@@ -71,6 +71,8 @@ class AppSettings(private val context: Context) {
         val agentRefillBeforeSession = booleanPreferencesKey("agent_refill_before_session")
         val agentFaucetMinIntervalSec = intPreferencesKey("agent_faucet_min_interval_sec")
         val agentFaucetRetries = intPreferencesKey("agent_faucet_retries")
+        /** v1.11: refill 2 klaim bertingkat (klaim kedua hanya bila pertama OK). */
+        val refillDoubleClaim = booleanPreferencesKey("refill_double_claim")
         val minerWatchEnabled = booleanPreferencesKey("miner_watch_enabled")
         val minerWatchIntervalSec = intPreferencesKey("miner_watch_interval_sec")
         val minerAutoSpend = booleanPreferencesKey("miner_auto_spend")
@@ -204,6 +206,10 @@ class AppSettings(private val context: Context) {
         val agentRefillBeforeSession: Boolean = true,
         val agentFaucetMinIntervalSec: Int = 12,
         val agentFaucetRetries: Int = 10,
+        /** v1.11: refill 2 klaim bertingkat (mirror refill.js) — klaim kedua
+         *  wallet sama tanpa rotasi, hanya bila klaim pertama sukses.
+         *  Default false: perilaku lama (1 klaim per wallet) tidak berubah. */
+        val refillDoubleClaim: Boolean = false,
         val minerWatchEnabled: Boolean = true,
         val minerWatchIntervalSec: Int = 15,
         val minerAutoSpend: Boolean = true,
@@ -348,6 +354,7 @@ class AppSettings(private val context: Context) {
             agentRefillBeforeSession = p[Keys.agentRefillBeforeSession] ?: true,
             agentFaucetMinIntervalSec = p[Keys.agentFaucetMinIntervalSec] ?: 12,
             agentFaucetRetries = p[Keys.agentFaucetRetries] ?: 10,
+            refillDoubleClaim = p[Keys.refillDoubleClaim] ?: false,
             minerWatchEnabled = p[Keys.minerWatchEnabled] ?: true,
             minerWatchIntervalSec = p[Keys.minerWatchIntervalSec] ?: 15,
             minerAutoSpend = p[Keys.minerAutoSpend] ?: true,
@@ -506,6 +513,8 @@ class AppSettings(private val context: Context) {
     suspend fun setAgentFaucetMinIntervalSec(v: Int) = set(Keys.agentFaucetMinIntervalSec, v)
     /** Retry klaim faucet refill. */
     suspend fun setAgentFaucetRetries(v: Int) = set(Keys.agentFaucetRetries, v)
+    /** v1.11: refill 2 klaim bertingkat (klaim kedua hanya bila pertama OK). */
+    suspend fun setRefillDoubleClaim(v: Boolean) = set(Keys.refillDoubleClaim, v)
     /** Flag URL RPC diedit user — AutoGateway tidak boleh menimpa. */
     suspend fun setRpcUrlUserSet(v: Boolean) = set(Keys.rpcUrlUserSet, v)
     /** URL RPC aktif — dipakai AutoGateway (switchRpc/ensureDefaults). */

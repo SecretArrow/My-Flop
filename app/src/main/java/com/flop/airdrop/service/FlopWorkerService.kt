@@ -195,7 +195,9 @@ class FlopWorkerService : Service() {
                         if (cfg.autoRecoveryLoopEnabled && cfg.taskRecoveryEnabled &&
                             !faucetBusy && !recoveryBusy
                         ) {
-                            engine.recovery.retryAllPending(5)
+                            // v1.11: lewat manualOps.runRecovery() supaya masuk
+                            // mutex manual — tidak menyusup di sela task manual.
+                            engine.manualOps.runRecovery()
                         }
                     } catch (e: CancellationException) {
                         throw e

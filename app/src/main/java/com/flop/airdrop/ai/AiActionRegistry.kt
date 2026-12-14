@@ -320,9 +320,11 @@ class AiActionRegistry(
             val done = engine.faucet.singleClaim(w)
             return if (done) "Refill ${short(address)} sukses." else "Refill ${short(address)} gagal (cek log)."
         }
-        val ok = engine.agent.refillAll(onEach = { _, _, _, _ -> })
+        // v1.11: lewat orchestrator.refillTask — masuk mutex manual (tidak
+        // balapan dengan task manual lain) + mode eksekusi proxy/serial.
+        val r = engine.orchestrator.refillTask()
         val total = AccountMode.select(cfg, store).size
-        return "Refill selesai: $ok/$total wallet sukses."
+        return "Refill selesai: ${r.okCount}/$total wallet sukses."
     }
 
     /** list_miner_offers: offers usable saat ini. */

@@ -380,9 +380,21 @@ class RecoveryEngine(
         }
     }
 
+    /**
+     * Entri jurnal yang perlu tindak lanjut (failed / needs_review /
+     * submitted stale) — versi publik untuk ManualTaskOrchestrator.recoveryTask
+     * (grouping per walletId utk rotasi antar-grup; v1.11).
+     */
+    suspend fun needsAttention(): List<SpendEntry> = journal.loadNeedsAttention()
+
     /** Retry semua entri perlu-perhatian (maks [max]); return jumlah sukses.
-     *  Batal kooperatif saat user minta stop (entri tersisa dibiarkan). */
-    suspend fun retryAllPending(max: Int = 5): Int {
+     *  Batal kooperatif saat user minta stop (entri tersisa dibiarkan).
+     *  [onEachEntry] (v1.11): dipanggil per entri dengan (id, status akhir)
+     *  — dipakai orchestrator/pane untuk progress per entri. */
+    suspend fun retryAllPending(
+        max: Int = 5,
+        onEachEntry: suspend (Long, String) -> Unit = { _, _ -> },
+    ): Int {
         val targets = journal.loadNeedsAttention().take(max)
         if (targets.isEmpty()) return 0
         LogHub.info("recovery: proses ${targets.size} entri perlu-perhatian (gagal → jalankan ulang, sudah ada tx → verifikasi)")
@@ -394,6 +406,7 @@ class RecoveryEngine(
                 try {
                     val r = retryEntry(t.id)
                     if (r != null && r.ok) ok++
+                    onEachEntry(t.id, r?.entry?.status ?: "missing")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: StopRequestedException) {

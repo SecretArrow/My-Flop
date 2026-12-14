@@ -637,6 +637,11 @@ class FaucetEngine(
         /** v1.10: true = jalur REFILL (starter/refill manual) — resolve proxy
          *  aktivitas REFILL; false = faucet manual/autorun (aktivitas FAUCET). */
         refill: Boolean = false,
+        /** v1.11: true = LEWATI IpGuard.acquire internal (pemanggil mengelola
+         *  guard sendiri — acquire/release manual, atau bypass penuh saat
+         *  klaim paralel via proxy karena egress tiap wallet berbeda).
+         *  Default false = perilaku lama (guard internal). */
+        guardBypass: Boolean = false,
     ): Boolean {
         if (shouldStop?.invoke() == true) {
             LogHub.info("#${w.id} ${short(w.address)} klaim dibatalkan sebelum mulai (stop)")
@@ -647,7 +652,9 @@ class FaucetEngine(
         // (ipGuardEnabled + airplaneOnlyForGuard) dihitung DI DALAM IpGuard.
         // acquire → IP dipakai wallet lain → peringatan + skip (rotasi
         // pesawat ditangani pemanggil/Autorun).
-        if (ipGuard != null) {
+        // v1.11: guardBypass=true → orchestrator yang mengelola guard
+        // (serial: acquire/release manual; paralel proxy: bypass penuh).
+        if (ipGuard != null && !guardBypass) {
             val allowed = ipGuard.acquire(w.address, "faucet")
             if (!allowed) {
                 LogHub.warn("#${w.id} ${short(w.address)} klaim diblokir IP-Guard — ${ipGuard.state.value.lastBlockedReason ?: "IP dipakai wallet lain"}")

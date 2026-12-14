@@ -126,6 +126,45 @@ class ManualOps(
         return r
     }
 
+    // ============ v1.11: pintu publik untuk ManualTaskOrchestrator ============
+
+    /**
+     * v1.11: jalankan blok di bawah mutex manual (busyKind + clear stopFlag)
+     * — delegasi publik [runOp] supaya ManualTaskOrchestrator (4 tombol
+     * Task Manual) memakai GATE YANG SAMA dengan tombol manual lama (satu
+     * sumber kebenaran "operasi manual sedang berjalan").
+     */
+    suspend fun <T> runUnderMutex(kind: String, address: String?, block: suspend () -> T): T =
+        runOp(kind, address, block)
+
+    /**
+     * v1.11: publish hasil dari luar (delegasi publik [publish]) — dipakai
+     * orchestrator supaya `state.last` + notifikasi service (yang memantau
+     * history ini) tidak berubah perilakunya.
+     */
+    fun publishResult(r: OpResult): OpResult = publish(r)
+
+    /**
+     * v1.11: recovery via mutex manual (busyKind "recovery") — sebelumnya
+     * FlopApp/FlopWorkerService/RecoveryPane memanggil
+     * recovery.retryAllPending(5) langsung, BYPASS mutex sehingga bisa
+     * menyusup di sela operasi manual lain. [onEachEntry] dipanggil per
+     * entri dengan (id, status) untuk progress pane.
+     */
+    suspend fun runRecovery(
+        onEachEntry: suspend (Long, String) -> Unit = { _, _ -> },
+    ): OpResult = runOp("recovery", null) {
+        val ok = recovery?.retryAllPending(5, onEachEntry) ?: 0
+        publish(OpResult(
+            "recovery", ok > 0,
+            when {
+                stopFlag.get() -> "Recovery dihentikan: $ok entri diproses"
+                ok > 0 -> "Recovery: $ok entri dipulihkan"
+                else -> "Recovery: tidak ada entri yang layak diproses"
+            },
+        ))
+    }
+
     // ============ FAUCET (tombol "Request Faucet") ============
 
     /**
