@@ -101,11 +101,21 @@ class SpendSemanticsTest {
     @Test
     fun `urutan belanja - penawaran termurah terpilih, spend secukupnya`() {
         // mirror buildPlan: offers sortedBy minEscrow, first yang terjangkau.
+        // spend = max(minFlop, minEscrow): offer termurah 0.49 < lantai 0.5
+        // → 0.5 (lantai tetap berlaku); bukan drain 1.9 (saldo-reserve).
         val e = engine()
         val offers = listOf(offer(0.49), offer(0.89), offer(1.95)).filter { e.offerUsable(it, cfg) }
         val balance = 2.0
         val best = offers.sortedBy { it.minEscrow }.firstOrNull { it.minEscrow <= balance - cfg.agentSpendReserve }
         val spend = e.computeSpend(balance, best?.minEscrow, cfg)
-        assertEquals(0.49, spend!!, 1e-9) // termurah + secukupnya — bukan 1.9 (drain)
+        assertEquals(0.5, spend!!, 1e-9) // lantai minFlop menang atas offer termurah — bukan 1.9 (drain)
+    }
+
+    @Test
+    fun `urutan belanja - offer di atas lantai menentukan spend`() {
+        // minEscrow 1.95 > minFlop 0.5 → spend mengikuti offer (bukan lantai).
+        val e = engine()
+        val spend = e.computeSpend(3.0, 1.95, cfg)
+        assertEquals(1.95, spend!!, 1e-9) // secukupnya utk offer — bukan 2.9 (drain)
     }
 }
