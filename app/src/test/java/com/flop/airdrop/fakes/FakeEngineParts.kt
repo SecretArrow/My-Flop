@@ -131,8 +131,9 @@ class FakeEngineParts(
 
         // v1.6.0: fase recovery AUTORUN — state via knob, retry default 0 sukses
         // (relaxed mock juga mengizinkan, tapi stub eksplisit agar deterministik).
+        // v1.11: retryAllPending +param onEachEntry → matcher kedua any().
         every { recovery.state } returns recoveryState
-        coEvery { recovery.retryAllPending(any()) } answers { 0 }
+        coEvery { recovery.retryAllPending(any(), any()) } answers { 0 }
     }
 
     /** Bangun engine sungguhan dengan seluruh kolaborator mock. */

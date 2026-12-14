@@ -220,8 +220,10 @@ class AutorunStateDrivenTest {
             balances = mapOf(w.address to 0.0),
         )
         // hitung pemanggilan retryAllPending (stub terakhir menang di mockk)
+        // v1.11: retryAllPending +param onEachEntry — matcher any() kedua
+        // menangkap lambda default (instance baru tiap call).
         val recoveryCalls = AtomicInteger(0)
-        coEvery { parts.recovery.retryAllPending(any()) } answers {
+        coEvery { parts.recovery.retryAllPending(any(), any()) } answers {
             recoveryCalls.incrementAndGet()
             0
         }
@@ -231,7 +233,7 @@ class AutorunStateDrivenTest {
 
         engine.start()
         advanceTimeBy(1) // siklus #1: recovery dipanggil di awal siklus
-        coVerify(atLeast = 1) { parts.recovery.retryAllPending(any()) }
+        coVerify(atLeast = 1) { parts.recovery.retryAllPending(any(), any()) }
         assertEquals(1, recoveryCalls.get())
 
         advanceTimeBy(5_000) // siklus #2 reaktif (klaim sukses → ada aksi) → recovery LAGI

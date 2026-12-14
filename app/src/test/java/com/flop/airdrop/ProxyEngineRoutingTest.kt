@@ -181,6 +181,16 @@ class ProxyEngineRoutingTest {
                 val storage = "0x" + "00".repeat(16) + "ff".repeat(16)
                 RpcResult(result = "\"" + storage + "\"", error = null)
             }
+            // mock relaxed decodeFreeBalance/formatUnits mengembalikan default
+            // (null/"" → saldo 0) sehingga planSpend early-return 'saldo tidak
+            // cukup' SEBELUM rpc — stub eksplisit: 0xff*16 = 65535… u128 →
+            // formatUnits(18 desimal) → saldo ~6.5e37 FLOP.
+            coEvery { net.decodeFreeBalance(any()) } answers {
+                firstArg<String?>()?.let { storage ->
+                    storage.trim('"').removePrefix("0x").takeLast(64).padStart(64, '0')
+                } ?: "0"
+            }
+            coEvery { net.formatUnits(any(), any()) } answers { "6.5535" }
             coEvery { net.httpJson(any(), any(), any(), any(), any(), any()) } answers {
                 seenProxy["C-http"] = arg(4)
                 HttpResult(200, "{}")
