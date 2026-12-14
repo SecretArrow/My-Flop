@@ -113,9 +113,11 @@ class FlopWorkerService : Service() {
      * startForeground Service; helper di companion tidak melihat instance.
      */
     private fun startFgsTyped(id: Int, n: android.app.Notification) {
-        val t = fgsRuntimeType()
-        if (t != 0) {
-            startForeground(id, n, t)
+        // Lint NewApi: 3-arg startForeground butuh API 29 — guard eksplisit
+        // Build.VERSION (bukan t != 0) supaya lint memverifikasinya; type
+        // specialUse sendiri hanya API 34+.
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(id, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(id, n)
         }
