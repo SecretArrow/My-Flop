@@ -2,6 +2,7 @@ package com.flop.airdrop
 
 import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.engine.AgentEngine
+import io.mockk.mockk
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,12 +40,12 @@ class SpendSemanticsTest {
      * Context android diperlukan ctor; mock relaxed cukup (tidak dipakai).
      */
     private fun engine(): AgentEngine = AgentEngine(
-        app = io.mockk.mockk(relaxed = true),
-        settings = io.mockk(relaxed = true),
-        store = io.mockk(relaxed = true),
-        walletManager = io.mockk(relaxed = true),
-        network = io.mockk(relaxed = true),
-        faucetEngine = io.mockk(relaxed = true),
+        app = mockk(relaxed = true),
+        settings = mockk(relaxed = true),
+        store = mockk(relaxed = true),
+        walletManager = mockk(relaxed = true),
+        network = mockk(relaxed = true),
+        faucetEngine = mockk(relaxed = true),
     )
 
     // ================= 1. spend = kebutuhan minimal =================
