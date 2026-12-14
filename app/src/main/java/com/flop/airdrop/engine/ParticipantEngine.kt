@@ -106,8 +106,13 @@ class ParticipantEngine(
     private var job: Job? = null
     private var hooksJob: Job? = null
 
-    /** ID entri jurnal yang SUDAH diterapkan ke profil (hindari dobel-catat). */
-    private val appliedSpendIds = HashSet<Long>()
+    /**
+     * ID entri jurnal yang SUDAH diterapkan ke profil (hindari dobel-catat).
+     * v1.11.1 (audit 02 P2): synchronized set — hooksJob collector dan start()
+     * ulang bisa berjalan di thread scope yang berbeda; HashSet biasa race.
+     */
+    private val appliedSpendIds: MutableSet<Long> =
+        java.util.Collections.synchronizedSet(HashSet<Long>())
 
     // ================= Lifecycle =================
 
@@ -158,17 +163,35 @@ class ParticipantEngine(
     private fun installJournalHook() {
         if (hooksJob?.isActive == true) return
         hooksJob = scope.launch {
+            // v1.11.1 (audit 02 P2): pre-seed dari status TERMINAL yang sudah
+            // tercatat di profil — mencegah replay dobel jurnal lama saat engine
+            // start() ulang / object baru (spendOk/totalFlopSpent menggelembung).
+            // v1.13 (audit 02 NEEDS-INTEGRATOR): idempotensi LINTAS-RESTART —
+            // high-water mark id terminal terakhir di-persist ParticipantStore;
+            // entri dengan id <= mark tidak di-apply ulang setelah restart.
+            val snapshotIds = synchronized(appliedSpendIds) { appliedSpendIds.toSet() }
+            val highWater: Long = runCatching {
+                store.lastAppliedSpendId()?.toLongOrNull() ?: 0L
+            }.getOrDefault(0L)
             engine.spendJournal.entries.collect { list ->
                 for (e in list) {
-                    if (e.id in appliedSpendIds) continue
+                    if (e.id in snapshotIds || e.id in appliedSpendIds) continue
+                    if (e.id <= highWater) {
+                        // Terminal sebelum restart: sudah pernah di-apply —
+                        // cukup tandai in-memory, jangan dobel-catat profil.
+                        appliedSpendIds += e.id
+                        continue
+                    }
                     when (e.status) {
                         SpendJournal.STATUS_CONFIRMED -> {
                             appliedSpendIds += e.id
                             store.applySpend(e.address, e.walletId, ok = true, amountFlop = e.amountFlop)
+                            runCatching { store.saveLastAppliedSpendId(e.id.toString()) }
                         }
                         SpendJournal.STATUS_FAILED -> {
                             appliedSpendIds += e.id
                             store.applySpend(e.address, e.walletId, ok = false, amountFlop = e.amountFlop)
+                            runCatching { store.saveLastAppliedSpendId(e.id.toString()) }
                         }
                     }
                 }

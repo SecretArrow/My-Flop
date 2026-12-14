@@ -57,6 +57,11 @@ class MinerWatchEngine(
     /** v1.9: lease koordinasi network — dipakai fetchMinerCatalog (null=test). */
     private val lease: NetworkLease? = null,
 ) {
+    /** v1.11.1 (audit 02 P0): gate ManualOps — drain TIDAK boleh balapan
+     *  dengan task manual buy/refill yang membeli sesi dari wallet yang sama.
+     *  Late-inject dari FlopEngine (mirror pola orchestrator.autorun). */
+    @Volatile var manualOps: ManualOps? = null
+
     // v1.9: catalog fetch + agent calls dikoordinasikan lewat lease yang sama
     // dengan engine lain (AgentEngine sudah lease-aware di method-nya).
     enum class MinerState { KOSONG, BUSY, OFFLINE, UNKNOWN }
@@ -342,6 +347,14 @@ class MinerWatchEngine(
             var freeMiners = lastMiners.filter { it.state == MinerState.KOSONG }.map { it.miner }
 
             drain@ while (true) {
+                // v1.11.1 (audit 02 P0): operasi manual (buy/refill/spend/recovery)
+                // sedang berjalan → tunda ronde ini. Tanpa gate ini dua sesi bisa
+                // bersaing untuk saldo wallet yang sama (buyTask manual vs drain).
+                val busyKind = manualOps?.state?.value?.busyKind
+                if (busyKind != null) {
+                    LogHub.info("drain: operasi manual berjalan ($busyKind) — tunda ronde")
+                    break
+                }
                 // Setting bisa dimatikan di tengah drain -> hentikan segera.
                 if (!settings.snapshot().minerAutoSpend) {
                     LogHub.warn("drain berhenti: minerAutoSpend dimatikan saat drain")

@@ -260,8 +260,16 @@ class ManualOps(
         publish(OpResult(
             "spend", res.ok,
             if (res.ok) {
-                "Spend %.6f FLOP → %s… (saldo %.4f → %.4f)".format(
-                    res.spentFlop, destAddress.take(8), res.balanceBefore, res.balanceAfter)
+                if (res.verified) {
+                    "Spend %.6f FLOP → %s… (saldo %.4f → %.4f)".format(
+                        res.spentFlop, destAddress.take(8), res.balanceBefore, res.balanceAfter)
+                } else {
+                    // v1.11.1 (audit 02 P2): submit sukses tapi poll verifikasi
+                    // internal belum melihat perubahan on-chain — jangan klaim
+                    // "X→Y" seolah tx mendarat (Y = saldo sebelum, menyesatkan).
+                    "Spend %.6f FLOP → %s… terkirim (tx %s) — konfirmasi on-chain belum terlihat".format(
+                        res.spentFlop, destAddress.take(8), res.txHash?.take(10) ?: "?")
+                }
             } else "Spend gagal: ${res.error ?: "?"}",
             txHash = res.txHash,
         ))

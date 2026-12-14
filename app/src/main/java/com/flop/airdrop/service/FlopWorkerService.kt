@@ -63,6 +63,13 @@ class FlopWorkerService : Service() {
     /** Counter ID notifikasi manual (ID_MANUAL + 0..49, tidak menimpa ID lain). */
     private val manualNotifCounter = AtomicInteger(0)
 
+    /**
+     * Waktu (System.currentTimeMillis) onStartCommand terakhir dipanggil —
+     * grace anti-race stopSelf: bila PAUSE/RESUME baru saja diterima tepat
+     * saat semua engine idle, jangan bunuh diri service (temuan P1-4).
+     */
+    @Volatile private var lastCommandAtMs = 0L
+
     companion object {
         const val ACTION_START = "com.flop.airdrop.action.START"
         const val ACTION_PAUSE = "com.flop.airdrop.action.PAUSE"
@@ -71,14 +78,45 @@ class FlopWorkerService : Service() {
 
         fun start(context: Context) {
             val i = Intent(context, FlopWorkerService::class.java).setAction(ACTION_START)
+            // minSdk 26: startForegroundService selalu tersedia — guard >=26
+            // redundan tapi dipertahankan (gaya sekitar).
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i)
             else context.startService(i)
         }
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, FlopWorkerService::class.java).setAction(ACTION_STOP)
-            )
+            val i = Intent(context, FlopWorkerService::class.java).setAction(ACTION_STOP)
+            // Temuan P1-3: startService dari background saat service sudah mati
+            // melempar IllegalStateException (Android 8+). Dari notifikasi tap
+            // aman, tapi dari call-site non-UI tidak — guard try/catch: bila
+            // app background & service mati, tidak ada yang perlu distop.
+            try {
+                context.startService(i)
+            } catch (_: IllegalStateException) {
+            }
+        }
+
+        /**
+         * Temuan P0-1: tipe FGS runtime (specialUse, Android 14+) — selaras
+         * dengan manifest. Fallback 26-33: 0 → startForeground dua-arg
+         * (type specialUse baru ada di API 34; platform 26-33 tetap valid).
+         */
+        private fun fgsRuntimeType(): Int =
+            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            else 0
+
+        /**
+         * Versi startForeground sadar-versi (dipakai promoteForeground dan
+         * loop notifikasi): dengan type di 34+, tanpa type di 26-33.
+         * Idempotent — aman dipanggil berulang.
+         */
+        private fun startFgsTyped(id: Int, n: android.app.Notification) {
+            val t = fgsRuntimeType()
+            if (t != 0) {
+                startForeground(id, n, t)
+            } else {
+                startForeground(id, n)
+            }
         }
     }
 
@@ -86,6 +124,7 @@ class FlopWorkerService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as FlopApp
+        lastCommandAtMs = System.currentTimeMillis() // grace anti-race stopSelf (P1-4)
         when (intent?.action) {
             ACTION_START -> {
                 userStopRequested = false
@@ -95,6 +134,10 @@ class FlopWorkerService : Service() {
                 startNotificationLoop()
             }
             ACTION_PAUSE -> {
+                // P1-4: pastikan foreground konsisten walau service dibangunkan
+                // ulang oleh tap notifikasi (jalur startService biasa) —
+                // idempotent + murah; mencegah gap status-bar saat race.
+                promoteForeground()
                 app.engine.faucet.pause()
                 startNotificationLoop() // pastikan loop hidup (service baru dibuat ulang)
             }
@@ -128,21 +171,39 @@ class FlopWorkerService : Service() {
         return START_STICKY
     }
 
-    /** startForeground dengan tipe dataSync (wajib segera setelah startForegroundService). */
+    /** startForeground dengan tipe specialUse (wajib segera setelah startForegroundService). */
     private fun promoteForeground() {
         acquireWakeLock()
         val n = Notifications.progressNotification(
             this, "FLOP Airdrop", "Menyiapkan worker…", 0, 0,
             FaucetEngine.Status.RUNNING
         )
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(Notifications.ID_PROGRESS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(Notifications.ID_PROGRESS, n)
-        }
+        startFgsTyped(Notifications.ID_PROGRESS, n)
     }
 
-    /** WakeLock partial tanpa timer — dilepas di onDestroy. */
+    /**
+     * Temuan P0-1: Android 15 memanggil onTimeout(startId, fgsType) saat kuota
+     * tipe FGS habis (dataSync/mediaProcessing: 6 jam/24 jam). Dengan type
+     * specialUse seharusnya tidak pernah terpanggil (tidak ada kuota), TAPI
+     * implementasi wajib tetap ada: bila suatu saat tipe dikembalikan/diubah,
+     * tidak-stop-dalam-beberapa-detik = RemoteServiceException
+     * ("A foreground service of type X did not stop within its timeout") →
+     * crash. Kontrak: simpan state, stopForeground, stopSelf — segera.
+     * (developer.android.com/develop/background-work/services/fgs/timeout)
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        LogHub.warn("FGS timeout (type=$fgsType startId=$startId) — stop service dengan aman")
+        try {
+            // checkpoint faucet (NonCancellable di engine) supaya cursor tidak hilang.
+            (application as? FlopApp)?.engine?.faucet?.stop()
+        } catch (e: Exception) {
+            LogHub.fail("FGS timeout: gagal stop faucet — ${e.message}")
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** WakeLock partial — dipegang selama faucet aktif; dilepas saat standby. */
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
         try {
@@ -153,6 +214,19 @@ class FlopWorkerService : Service() {
             }
         } catch (e: Exception) {
             LogHub.warn("wake-lock gagal: ${e.message}")
+        }
+    }
+
+    /**
+     * Temuan P2-12: wake lock konstan selama service hidup = drain baterai
+     * pada standby berhari-hari. Dipanggil loop utama saat semua engine idle:
+     * doze boleh menidurkan CPU — autorun/miner-watch dijadwalkan ulang oleh
+     * loop (interval standby 30s) saat CPU bangun di maintenance window.
+     */
+    private fun releaseWakeLockQuietly() {
+        try {
+            wakeLock?.takeIf { it.isHeld }?.release()
+        } catch (_: Exception) {
         }
     }
 
@@ -311,14 +385,18 @@ class FlopWorkerService : Service() {
                 // Kondisi keluar loop: faucet berhenti, manual ops tidak sibuk,
                 // dan tidak ada engine lain aktif (autorun/miner-watch) —
                 // kecuali pengguna menekan Stop (tetap menunggu manual selesai).
-                // Grace period 10s hanya untuk startup (faucet.start() async);
-                // Stop dari pengguna boleh keluar segera. Watchdog restart
-                // (v1.4.1) menahan keluar: status faucet sementara STOPPING/
-                // STOPPED saat auto-restart, jangan stopSelf di tengah proses.
-                if (!faucetActive && !manualBusy &&
-                    (userStopRequested || now - loopStartedAt > 10_000L) &&
-                    !watchdog.isRestarting
-                ) {
+            // Grace period 10s hanya untuk startup (faucet.start() async);
+            // Stop dari pengguna boleh keluar segera. Watchdog restart
+            // (v1.4.1) menahan keluar: status faucet sementara STOPPING/
+            // STOPPED saat auto-restart, jangan stopSelf di tengah proses.
+            // v1.12.1 (P1-4): tambahan grace 5s sejak onStartCommand terakhir —
+            // PAUSE/RESUME yang datang tepat saat engine idle tidak lagi membuat
+            // service bunuh diri (pause menguap).
+            if (!faucetActive && !manualBusy &&
+                (userStopRequested || now - loopStartedAt > 10_000L) &&
+                now - lastCommandAtMs > 5_000L &&
+                !watchdog.isRestarting
+            ) {
                     val mw = engine.minerWatch.status.value
                     val autorunOn = cfg?.autorun == true && app.autorun.status.value.running
                     val othersActive = autorunOn || mw.running
@@ -458,16 +536,21 @@ class FlopWorkerService : Service() {
                     val n = Notifications.progressNotification(
                         this@FlopWorkerService, title, text, proc, total, st, sub
                     )
-                    if (Build.VERSION.SDK_INT >= 29) {
-                        startForeground(
-                            Notifications.ID_PROGRESS, n,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                        )
-                    } else {
-                        startForeground(Notifications.ID_PROGRESS, n)
-                    }
+                    startFgsTyped(Notifications.ID_PROGRESS, n)
                 }
-                delay(2000)
+
+                // v1.12.1 (P2-11/12): loop 2 detik selamanya + wake lock konstan
+                // = drain baterai pada standby berhari-hari. Interval adaptif:
+                // cepat saat RUNNING (respon notifikasi), lambat saat standby.
+                // runPausePollSec (AppSettings, milik R3 — hanya getter): frekuensi
+                // polling saat dijeda; sebelumnya dead (tidak pernah dibaca service).
+                // Wake lock hanya dipegang saat faucet benar-benar aktif; saat
+                // standby dilepas supaya doze bisa menidurkan CPU.
+                val pausePollMs = (cachedCfg?.runPausePollSec ?: 2).coerceAtLeast(1) * 1000L
+                val activeInterval = if (st == FaucetEngine.Status.PAUSED) pausePollMs else 2_000L
+                if (faucetActive || manualBusy) acquireWakeLock()
+                else releaseWakeLockQuietly()
+                delay(if (faucetActive || manualBusy) activeInterval else 30_000L)
             }
         }
     }
@@ -576,6 +659,8 @@ class FlopWorkerService : Service() {
                 return@collect
             }
             // v1.7.1: notifikasi jurnal tunduk master toggle + channel ringkasan.
+            // v1.12.1 (P2-16-notif-ID): rentang dipecah — jurnal +50..+59,
+            // realtime log +60..+69 (dulu jurnal +50..+99 menimpa realtime).
             val cfg = app.engine.settings.snapshot()
             if (!cfg.notificationsEnabled || !cfg.notifyBatchSummary) return@collect
             for (e in list) {
@@ -583,7 +668,7 @@ class FlopWorkerService : Service() {
                 if (e.status == SpendJournal.STATUS_FAILED || e.status == SpendJournal.STATUS_NEEDS_REVIEW) {
                     seen += e.id
                     nm.notify(
-                        Notifications.ID_MANUAL + 50 + (e.id % 50).toInt(),
+                        Notifications.ID_MANUAL + 50 + (e.id % 10).toInt(),
                         Notifications.statusNotification(
                             this,
                             "Belanja perlu perhatian",
@@ -603,7 +688,8 @@ class FlopWorkerService : Service() {
         // scope app (FlopEngine/FlopApp) dan tetap hidup selama proses app.
         notifUpdater?.cancel()
         // v1.4: lepas wake-lock (guard isHeld — service bisa di-destroy
-        // sebelum promoteForeground sempat jalan).
+        // sebelum promoteForeground sempat jalan). v1.12.1: wake lock juga
+        // dilepas adaptif saat standby oleh loop utama (P2-12).
         try {
             wakeLock?.takeIf { it.isHeld }?.release()
         } catch (_: Exception) {

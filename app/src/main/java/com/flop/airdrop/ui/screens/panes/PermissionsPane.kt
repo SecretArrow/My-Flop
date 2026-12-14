@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +77,11 @@ fun PermissionsPane(onExit: () -> Unit) {
     // Dialog rationale: teks yang sedang diminta (null = tertutup).
     var rationaleFor by remember { mutableStateOf<String?>(null) }
 
+    // v1.12: feedback inline via StatusBanner (kontrak app "tanpa Toast") —
+    // dulu 10+ Toast.makeText di pane ini; Toast hilang saat user pindah
+    // layar dan tidak bisa dibaca ulang.
+    var banner by remember { mutableStateOf<Pair<BannerKind, String>?>(null) }
+
     // Berapa kali permintaan POST_NOTIFICATIONS ditolak user. Setelah 2x
     // Android menganggap permanen — dialog sistem tidak muncul lagi.
     var notifDeniedCount by remember { mutableStateOf(0) }
@@ -126,11 +130,11 @@ fun PermissionsPane(onExit: () -> Unit) {
     val storageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { ok ->
-        Toast.makeText(
-            context,
-            if (ok) "Izin penyimpanan diberikan" else "Izin penyimpanan ditolak — atur via Pengaturan Aplikasi bila perlu",
-            Toast.LENGTH_SHORT,
-        ).show()
+        banner = if (ok) {
+            BannerKind.SUCCESS to "Izin penyimpanan diberikan"
+        } else {
+            BannerKind.WARN to "Izin penyimpanan ditolak — atur via Pengaturan Aplikasi bila perlu"
+        }
         refresh++
     }
 
@@ -143,8 +147,8 @@ fun PermissionsPane(onExit: () -> Unit) {
             Uri.parse("package:${context.packageName}"),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(i) }
-            .onSuccess { Toast.makeText(context, "Membuka Pengaturan Aplikasi…", Toast.LENGTH_SHORT).show() }
-            .onFailure { Toast.makeText(context, "Gagal membuka Pengaturan Aplikasi", Toast.LENGTH_SHORT).show() }
+            .onSuccess { banner = BannerKind.INFO to "Membuka Pengaturan Aplikasi…" }
+            .onFailure { banner = BannerKind.ERROR to "Gagal membuka Pengaturan Aplikasi" }
     }
 
     // Kirim notifikasi tes (channel status) supaya user bisa memverifikasi
@@ -157,7 +161,7 @@ fun PermissionsPane(onExit: () -> Unit) {
                 Notifications.statusNotification(context, "Tes notifikasi FLOP", "Notifikasi berfungsi ✓"),
             )
         }
-        Toast.makeText(context, "Notifikasi tes terkirim", Toast.LENGTH_SHORT).show()
+        banner = BannerKind.SUCCESS to "Notifikasi tes terkirim"
     }
 
     // Ringkasan banner: jumlah izin OK dari total 4 baris.
@@ -177,6 +181,8 @@ fun PermissionsPane(onExit: () -> Unit) {
                     "$okCount/4 izin siap — sebagian izin (baterai, accessibility, penyimpanan) diatur lewat Settings Android. Status diperiksa ulang otomatis setelah kembali."
                 },
             )
+            // v1.12: banner feedback aksi izin (pengganti Toast).
+            banner?.let { StatusBanner(it.first, it.second) }
         }
 
         // ---------- Notifikasi (POST_NOTIFICATIONS, Android 13+) ----------
@@ -254,7 +260,7 @@ fun PermissionsPane(onExit: () -> Unit) {
                     )
                     try {
                         context.startActivity(i)
-                        Toast.makeText(context, "Membuka pengaturan baterai…", Toast.LENGTH_SHORT).show()
+                        banner = BannerKind.INFO to "Membuka pengaturan baterai…"
                     } catch (e: ActivityNotFoundException) {
                         // OEM tanpa dialog per-app: coba daftar umum, lalu beri tahu manual.
                         runCatching {
@@ -263,7 +269,7 @@ fun PermissionsPane(onExit: () -> Unit) {
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
                         }
-                        Toast.makeText(context, "Buka Pengaturan > Baterai manual", Toast.LENGTH_LONG).show()
+                        banner = BannerKind.WARN to "Buka Pengaturan > Baterai manual"
                     }
                     refresh++
                 },
@@ -305,7 +311,7 @@ fun PermissionsPane(onExit: () -> Unit) {
                     }
                 },
                 onClick = {
-                    Toast.makeText(context, "Membuka pengaturan Accessibility…", Toast.LENGTH_SHORT).show()
+                    banner = BannerKind.INFO to "Membuka pengaturan Accessibility…"
                     com.flop.airdrop.FlopApp.instance.engine.airplane.openAccessibilitySettings()
                     refresh++
                 },
@@ -328,7 +334,7 @@ fun PermissionsPane(onExit: () -> Unit) {
                 onClick = {
                     when {
                         storageFull ->
-                            Toast.makeText(context, "Akses penyimpanan sudah OK — tidak perlu diatur lagi", Toast.LENGTH_SHORT).show()
+                            banner = BannerKind.INFO to "Akses penyimpanan sudah OK — tidak perlu diatur lagi"
                         Build.VERSION.SDK_INT >= 30 -> {
                             // API 30+: halaman "All files access" per-app.
                             // FileGateway sudah fallback ke daftar semua app bila OEM
@@ -338,12 +344,12 @@ fun PermissionsPane(onExit: () -> Unit) {
                                 Uri.fromParts("package", context.packageName, null),
                             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             runCatching { context.startActivity(i) }
-                                .onSuccess { Toast.makeText(context, "Membuka pengaturan penyimpanan…", Toast.LENGTH_SHORT).show() }
-                                .onFailure { Toast.makeText(context, "Gagal membuka — atur via Pengaturan Aplikasi > Izin", Toast.LENGTH_SHORT).show() }
+                                .onSuccess { banner = BannerKind.INFO to "Membuka pengaturan penyimpanan…" }
+                                .onFailure { banner = BannerKind.ERROR to "Gagal membuka — atur via Pengaturan Aplikasi > Izin" }
                         }
                         else -> {
                             // API 29-: manageStorageIntent null — minta WRITE runtime.
-                            Toast.makeText(context, "Meminta izin penyimpanan…", Toast.LENGTH_SHORT).show()
+                            banner = BannerKind.INFO to "Meminta izin penyimpanan…"
                             storageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         }
                     }

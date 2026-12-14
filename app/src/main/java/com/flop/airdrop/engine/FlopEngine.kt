@@ -53,6 +53,9 @@ class FlopEngine(
         settingsRpcUrl = { kotlinx.coroutines.runBlocking { settings.snapshot().rpcUrl } },
         connectTimeoutSec = 15,
         callTimeoutSec = 60,
+        // v1.13 (audit 03 P1): setting proxyRetryAttempts (default 4) kini
+        // benar-benar dipakai sebagai batas attempt retry RPC (dulu dead).
+        rpcRetryLimitProvider = { kotlinx.coroutines.runBlocking { settings.snapshot().proxyRetryAttempts } },
     )
 
     val faucetClient = FaucetClient(network) {
@@ -116,7 +119,6 @@ class FlopEngine(
     // Fitur "Belanja FLOP": transfer native (transfer_keep_alive) via RPC.
     // v1.9: lease diteruskan — spend + liveBalance ikut koordinasi rotasi.
     val transfer = TransferEngine(settings, store, network, lease = networkLease)
-
     // ===== v1.4.0: RECOVERY (jurnal belanja + auto-retry + verifikasi) =====
     // spendJournal & recovery dibangun SEBELUM manualOps karena belanja
     // manual kini berjalan melalui recovery (jurnal + retry + verifikasi).
@@ -137,7 +139,16 @@ class FlopEngine(
         pairProvider = { walletId -> walletWithSeed(walletId) },
         coordinator = proxyCoordinator,
         walletIndexOf = walletIndexOf,
-    )
+    ).also {
+        // v1.11.1 (audit 02 P1): verifikasi on-chain tidak memakai heuristik
+        // saldo dest untuk wallet milik sendiri (false-confirm). Alamat wallet
+        // dimuat ulang tiap kali verifikasi berjalan (relaxed: null saat file
+        // belum terbaca) via provider read-only; sederhana: set awal + refresh
+        // saat composition root dibangun (wallet jaris berubah via import).
+        it.ownWalletAddresses = try {
+            store.loadWallets().map { w -> w.address }.toSet()
+        } catch (_: Exception) { emptySet() }
+    }
 
     // Facade tombol manual (faucet / belanja / refill / refresh saldo);
     // belanja kini via RecoveryEngine (jurnal + auto-retry + verifikasi).
@@ -160,6 +171,8 @@ class FlopEngine(
     // Dibangun SETELAH manualOps (gate-nya mutex manual) — semua dependency
     // sudah tersedia di composition root ini. `autorun` di-late-inject oleh
     // FlopApp setelah AutorunEngine dibangun (cek gate "autorun berjalan").
+    // v1.11.1 (audit 02 P0): minerWatch diberi gate ManualOps yang sama —
+    // drainFreeMiners tidak boleh balapan dengan buy task manual.
     val orchestrator = ManualTaskOrchestrator(
         settings = settings,
         store = store,
@@ -172,6 +185,7 @@ class FlopEngine(
         coordinator = proxyCoordinator,
         walletIndexOf = walletIndexOf,
     )
+    init { minerWatch.manualOps = manualOps }
 
     // ===== v1.4.0: AUTO-GATEWAY (health-check RPC/AI + default endpoint) =====
     val autoGateway = AutoGatewayEngine(settings, network, scope)

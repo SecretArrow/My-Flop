@@ -137,16 +137,43 @@ fun AccountPane(onExit: () -> Unit) {
                             onClick = {
                                 confirmWipe = false
                                 scope.launch(Dispatchers.IO) {
+                                    // v1.12: hentikan SEMUA penulis file dulu —
+                                    // sebelumnya worker/autorun/service tetap hidup
+                                    // dan menulis ulang file yang baru dihapus
+                                    // (data "terhapus" muncul kembali).
+                                    try {
+                                        com.flop.airdrop.FlopApp.instance.autorun.stop()
+                                    } catch (_: Exception) {
+                                    }
+                                    try {
+                                        engine.faucet.stop()
+                                    } catch (_: Exception) {
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        try {
+                                            com.flop.airdrop.service.FlopWorkerService.stop(context)
+                                        } catch (_: Exception) {
+                                        }
+                                    }
+                                    // v1.12: hapus SEMUA file data, bukan 4 —
+                                    // tambah run_state, spend_journal, ip_guard,
+                                    // agent_runs, agent_sessions.
                                     val files = listOf(
                                         engine.store.walletsFile,
                                         engine.store.walletsBackupFile,
                                         engine.store.stateFile,
                                         engine.store.balancesFile,
+                                        engine.store.runStateFile,
+                                        java.io.File(engine.store.dir, com.flop.airdrop.data.SpendJournal.FILE_NAME),
+                                        java.io.File(engine.store.dir, "ip_guard.json"),
+                                        engine.store.agentRunsFile,
+                                        engine.store.agentSessionsFile,
                                     )
                                     var deleted = 0
                                     files.forEach { f -> if (f.exists() && f.delete()) deleted++ }
                                     withContext(Dispatchers.Main) {
-                                        banner = BannerKind.SUCCESS to "$deleted file dihapus — data wallet bersih."
+                                        banner = BannerKind.SUCCESS to
+                                            "$deleted file dihapus — data wallet bersih. Mulai ulang app disarankan."
                                     }
                                 }
                             },

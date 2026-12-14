@@ -146,9 +146,25 @@ class AirplaneAccessibilityService : AccessibilityService(), A11yBridge {
             val candidates = ArrayList<AccessibilityNodeInfo>()
             val root = svc.rootInActiveWindow
             if (root != null) candidates.add(root)
+            // v1.12.1 (temuan P2-15a): traversal lama membaca SEMUA window —
+            // berat di layar ramai dan rawan false-positive node "airplane"
+            // dari app lain. Panel Quick Settings selalu milik SystemUI:
+            // persempit hanya ke window SystemUI (fallback ke semua window
+            // bila tidak ada yang cocok — jangan sampai fitur rotasi pesawat
+            // rusak, karena canRetrieveWindowContent memang diperlukan).
             try {
-                svc.windows?.forEach { w -> w.root?.let { candidates.add(it) } }
+                svc.windows?.forEach { w ->
+                    val r = w.root ?: return@forEach
+                    if (r.packageName == "com.android.systemui") candidates.add(r)
+                }
             } catch (_: Exception) {}
+            if (candidates.size <= 1) {
+                // Fallback defensif (rootInActiveWindow saja tanpa window
+                // SystemUI) — keep behavior lama, tidak pernah lebih buruk.
+                try {
+                    svc.windows?.forEach { w -> w.root?.let { candidates.add(it) } }
+                } catch (_: Exception) {}
+            }
             for (r in candidates) {
                 val node = findNodeByLabels(r) ?: continue
                 return nodeToTile(node)

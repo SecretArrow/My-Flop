@@ -186,7 +186,11 @@ class FaucetEngine(
         // PAUSED melanjutkan dari checkpoint (workerJob lama sudah mati).
         if (_status.value == Status.RUNNING || _status.value == Status.STOPPING) return
         if (workerJob?.isActive == true) return
-        scope.launch { startSuspend() }
+        // v1.11.1 (audit 02 P2): assignment workerJob SEBELUM launch body jalan —
+        // dua start() beruntun (double-tap) sama-sama lolos cek isActive job LAMA
+        // (inactive) dan melahirkan DUA runLoop. Dengan assignment di sini (bukan
+        // di dalam startSuspend), start() kedua melihat job BARU aktif → return.
+        workerJob = scope.launch { startSuspend() }
     }
 
     private suspend fun startSuspend() {
@@ -217,7 +221,9 @@ class FaucetEngine(
         eventsChannel.trySend(Event.StatusChanged(Status.RUNNING))
         LogHub.info("worker START: cursor=${rs.cursor} total=${wallets.size} concurrency=${cfg.concurrency} proxy=${proxyPool?.size ?: 0} loop=${cfg.loop}")
 
-        workerJob = scope.launch { runLoop(cfg, rs, wallets) }
+        // v1.11.1: tanpa launch kedua — startSuspend berjalan DI DALAM workerJob
+        // yang sudah di-assign start() (race double-start ditutup).
+        runLoop(cfg, rs, wallets)
     }
 
     fun pause() {
@@ -239,11 +245,24 @@ class FaucetEngine(
         LogHub.info("stop diminta — checkpoint tersimpan")
     }
 
+    /**
+     * v1.11.1 (audit 02 P1): reset ditolak saat worker hidup — run_state.json
+     * adalah checkpoint worker; menimpanya saat worker berjalan membuat
+     * persist berikutnya menulis ulang state lama (window crash = kemajuan
+     * hilang). Simpan juga kini di scope engine (bukan runBlocking di thread
+     * UI — resetState dipanggil dari click Compose Main).
+     */
     fun resetState() {
+        if (_status.value == Status.RUNNING || _status.value == Status.STOPPING) {
+            LogHub.warn("reset run_state ditolak — worker sedang berjalan (stop dulu)")
+            return
+        }
         val rs = RunState()
-        kotlinx.coroutines.runBlocking { store.saveRunState(rs) }
-        _progress.value = null
-        LogHub.info("run_state di-reset ke cursor 0")
+        scope.launch {
+            store.saveRunState(rs)
+            _progress.value = null
+            LogHub.info("run_state di-reset ke cursor 0")
+        }
     }
 
     private fun persist(rs: RunState) {
@@ -458,6 +477,14 @@ class FaucetEngine(
             }
         }
         val st = states.getOrPut(w.address) { WalletClaimState() }
+        // v1.11.1 (audit 02 P2): wallet yang sudah sukses klaim HARI INI tidak
+        // diklaim ulang oleh worker (klaim faucet idempotent harian — request
+        // berlebih hanya memakai proxy + antrean server). Mirror AutorunEngine
+        // faucetClaimedToday.
+        if (st.success && st.lastAt != null && st.lastAt!!.startsWith(todayIso())) {
+            LogHub.info("#${w.id} ${short(w.address)} sudah sukses klaim hari ini — skip")
+            return
+        }
         // v1.10: proxy FAUCET via coordinator (mode wallet_index/sequential,
         // toggle per-aktivitas). Fallback pool lama bila coordinator null.
         var proxy = resolveProxy(ProxyActivityFAUCET, walletIndexOf(w), legacyPool = true)
@@ -523,10 +550,13 @@ class FaucetEngine(
                         if (outcome == "NET") {
                             reportProxyFailure(ProxyActivityFAUCET, proxy)
                             if (coordinator == null) proxyPool?.markBad(proxy)
+                            // v1.11.1 (audit 02 P1): re-resolve proxy HANYA setelah
+                            // kegagalan NET (proxy dicurigai). BUSY/COOLDOWN/PENDING
+                            // adalah penolakan server, bukan kesalahan proxy —
+                            // memutar proxy tidak membantu tapi menghabiskan cursor
+                            // SEQUENTIAL dan membuat pola egress mudah dideteksi.
+                            proxy = resolveProxy(ProxyActivityFAUCET, walletIndexOf(w), legacyPool = true)
                         }
-                        // v1.10: re-resolve setelah kegagalan NET (router
-                        // memblokir proxy tsb — resolve berikutnya dapat yang lain).
-                        proxy = resolveProxy(ProxyActivityFAUCET, walletIndexOf(w), legacyPool = true)
                         // v1.7.1: delay retry generik kini memakai auto_retry_delay_sec
                         // (kunci v1.3.0 yang sebelumnya tidak pernah dibaca engine);
                         // retry_backoff_sec tetap berlaku utk backoff eksponensial NET.
@@ -548,7 +578,13 @@ class FaucetEngine(
                     }
                     "SIGN" -> {
                         counters.sign.incrementAndGet()
-                        network.faucetChain(cfg.faucetUrl, 0, force = true)
+                        // v1.12.1 (audit 03 P0): refresh genesis harus ikut egress
+                        // proxy FAUCET wallet ini — tanpa param proxy request GET
+                        // /chain keluar DIRECT dari IP perangkat padahal toggle
+                        // proxy FAUCET aktif (IP asli bocor + hasil menimpa cache
+                        // global sehingga klaim proxy berikutnya memakai genesis
+                        // hasil fetch direct).
+                        network.faucetChain(cfg.faucetUrl, 0, force = true, proxy = proxy)
                         st.lastSignatureError = result.body.take(500)
                         if (attempt >= maxAttempts) {
                             st.failed = true; st.http = 401; st.reason = "signature_invalid"
@@ -623,6 +659,9 @@ class FaucetEngine(
     }
 
     fun short(a: String): String = if (a.length > 12) "${a.take(6)}…${a.takeLast(4)}" else a
+
+    /** Tanggal lokal ISO (yyyy-MM-dd) — dipakai skip klaim hari-yang-sama. */
+    private fun todayIso(): String = java.time.LocalDate.now().toString()
 
     /**
      * Satu klaim faucet langsung untuk satu wallet (refill / starter) —
@@ -789,26 +828,56 @@ class FaucetEngine(
     ): Map<String, Double> {
         val cfg = settings.snapshot()
         val wallets = AccountMode.select(cfg, store)
-        val results = LinkedHashMap<String, Double>()
-        for ((i, w) in wallets.withIndex()) {
-            if (shouldStop?.invoke() == true) {
-                LogHub.info("cek voucher dihentikan (stop) pada ${i}/${wallets.size}")
-                break
+        // v1.11.1 (audit 03 P1): voucherConcurrency / voucherRetryAttempts kini
+        // benar-benar dibaca engine (sebelumnya dead settings — cek voucher
+        // serial tanpa retry). Paralel dibatasi Semaphore(voucherConcurrency),
+        // tiap wallet diulang sampai voucherRetryAttempts.
+        val results = java.util.Collections.synchronizedMap(LinkedHashMap<String, Double>())
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        val sem = Semaphore(cfg.voucherConcurrency.coerceAtLeast(1))
+        coroutineScope {
+            for (w in wallets) {
+                if (shouldStop?.invoke() == true) {
+                    LogHub.info("cek voucher dihentikan (stop) pada ${done.get()}/${wallets.size}")
+                    break
+                }
+                launch {
+                    sem.withPermit {
+                        var attempt = 0
+                        val maxAttempts = cfg.voucherRetryAttempts.coerceAtLeast(1)
+                        while (attempt < maxAttempts) {
+                            if (shouldStop?.invoke() == true) return@withPermit
+                            attempt++
+                            val res = try {
+                                lease.withNetworkOrDirect("voucher:${w.address.take(8)}") {
+                                    network.fetchVoucherSummary(w.address)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                null
+                            }
+                            if (res != null && res.code == 200 && res.body.isNotEmpty()) {
+                                try {
+                                    val obj = kotlinx.serialization.json.Json.parseToJsonElement(res.body)
+                                        as? kotlinx.serialization.json.JsonObject
+                                    val summary = obj?.get("summary") as? kotlinx.serialization.json.JsonObject
+                                    val v = summary?.get("agentVouchers")?.toString()?.trim('"')?.toDoubleOrNull()
+                                        ?: summary?.get("freeFlop")?.toString()?.trim('"')?.toDoubleOrNull()
+                                    if (v != null) {
+                                        results[w.address] = v
+                                        break
+                                    }
+                                } catch (e: Exception) { }
+                            }
+                            if (attempt < maxAttempts) delay(500L * attempt)
+                        }
+                        val n = done.incrementAndGet()
+                        onProgress(n, wallets.size)
+                        delay((cfg.voucherMinIntervalSec * 1000).toLong())
+                    }
+                }
             }
-            val res = lease.withNetworkOrDirect("voucher:${w.address.take(8)}") {
-                network.fetchVoucherSummary(w.address)
-            }
-            if (res.code == 200 && res.body.isNotEmpty()) {
-                try {
-                    val obj = kotlinx.serialization.json.Json.parseToJsonElement(res.body)
-                        as? kotlinx.serialization.json.JsonObject
-                    val summary = obj?.get("summary") as? kotlinx.serialization.json.JsonObject
-                    val v = summary?.get("agentVouchers")?.toString()?.trim('"')?.toDoubleOrNull()
-                    if (v != null) results[w.address] = v
-                } catch (e: Exception) { }
-            }
-            onProgress(i + 1, wallets.size)
-            delay((cfg.voucherMinIntervalSec * 1000).toLong())
         }
         val total = results.values.sum()
         LogHub.summary("voucher: ${results.size} wallet, total %.4f FLOP".format(total))

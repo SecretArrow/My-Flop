@@ -61,8 +61,12 @@ fun AirplanePane(onExit: () -> Unit) {
     // Status live: state pesawat sekarang (sumber: Settings.Global via rotator).
     val airplaneNow = rotatorState.airplaneNow
     val a11yEnabledNow = remember(refresh, rotatorState.phase) { rotator.isA11yAvailable() }
+    // v1.12: probe root (`su -c true`) HANYA sekali per pembukaan pane —
+    // dulu dieksekusi tiap 2 detik oleh LaunchedEffect(refresh), mem-spawn
+    // binary su berulang di perangkat non-root. Refresh eksplisit tetap
+    // bisa lewat tombol "Refresh status" di bawah.
     var rootAvailable by remember { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(refresh) { rootAvailable = rotator.isRootAvailable() }
+    LaunchedEffect(Unit) { rootAvailable = rotator.isRootAvailable() }
 
     // Auto-refresh tiap 2s selama pane terbuka (state pesawat bisa berubah
     // oleh user/sistem kapan saja; jangan tampilkan stale).
@@ -180,7 +184,12 @@ fun AirplanePane(onExit: () -> Unit) {
                     OutlinedButton(enabled = !busy, onClick = {
                         scope.launch { rotator.testToggle("pane-tes") ; refresh++ }
                     }) { Text("Tes ON/OFF ringan") }
-                    OutlinedButton(onClick = { refresh++ }) { Text("Refresh status") }
+                    OutlinedButton(onClick = {
+                        // v1.12: root + a11y di-probe ulang di sini (bukan
+                        // otomatis tiap 2s) — refresh eksplisit oleh user.
+                        scope.launch { rootAvailable = rotator.isRootAvailable() }
+                        refresh++
+                    }) { Text("Refresh status") }
                 }
                 Spacer(Modifier.height(4.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

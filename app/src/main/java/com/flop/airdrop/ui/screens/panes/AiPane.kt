@@ -312,32 +312,41 @@ private fun AiModelPicker(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.clickable { manualMode = true },
                 )
-                IconButton(onClick = { manualMode = true }, modifier = Modifier.size(24.dp)) {
+                // v1.12: tanpa Modifier.size(24.dp) — touch target minimum 48dp
+                // (dulu 24dp, di bawah standar Material).
+                IconButton(onClick = { manualMode = true }) {
                     Icon(
                         Icons.Filled.Edit,
                         contentDescription = "Ketik model manual",
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             } else {
-                IconButton(onClick = { manualMode = false }, modifier = Modifier.size(24.dp)) {
+                IconButton(onClick = { manualMode = false }) {
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = "Tutup input manual",
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
         }
         if (manualMode) {
-            var manualText by remember(currentModel, manualMode) { mutableStateOf(currentModel) }
+            // v1.12: state lokal stabil (key hanya manualMode) + commit
+            // eksplisit — dulu tiap ketikan menulis DataStore dan remember
+            // keyed currentModel me-reset text (loop tulis-baca rapat).
+            var manualText by remember(manualMode) { mutableStateOf(currentModel) }
             OutlinedTextField(
                 value = manualText,
-                onValueChange = { manualText = it; onManual(it) },
+                onValueChange = { manualText = it },
                 label = { Text("Model ID (mis. qwen/qwen3-14b)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            androidx.compose.material3.Button(
+                onClick = { onManual(manualText.trim()) },
+                enabled = manualText.isNotBlank(),
+            ) { Text("Simpan model") }
         }
     }
 }
@@ -468,12 +477,14 @@ private fun ModelRow(model: AiModelCatalog.CatalogModel, selected: Boolean, onCl
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (model.isFree) {
+                    // v1.12: token tema (primary) — dulu hijau hardcoded 0xFF2E7D32,
+                    // kontras <2:1 di tema gelap.
                     Text(
                         "FREE",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF2E7D32),
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .background(Color(0xFF2E7D32).copy(alpha = 0.12f), RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(4.dp))
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     )
                 }

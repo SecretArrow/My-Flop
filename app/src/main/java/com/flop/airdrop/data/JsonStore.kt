@@ -18,6 +18,11 @@ import java.util.Locale
  */
 class JsonStore(private val context: Context) {
 
+    companion object {
+        /** Prefix ciphertext SecretCipher (enc:v2) — deteksi file proxy terenkripsi. */
+        const val ENC_PREFIX = "enc:v2:"
+    }
+
     val dir: File get() = context.filesDir
 
     val walletsFile: File get() = File(dir, "wallets.json")
@@ -33,27 +38,82 @@ class JsonStore(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+    /**
+     * v1.13 (audit 03 P0 #3): nama file terakhir yang gagal di-decode —
+     * file ADA tapi isinya korup (bukan sekadar absen). WalletManager /
+     * startup bisa membaca flag ini untuk menahan regenerasi diam-diam
+     * (seed lama masih bisa diselamatkan dari file .corrupt-<ts>/`.bak`).
+     */
+    @Volatile var lastCorruptFile: String? = null
+        private set
+
     fun <T> load(file: File, serializer: KSerializer<T>, fallback: T): T {
         if (!file.exists()) return fallback
-        return try {
-            json.decodeFromString(serializer, file.readText())
-        } catch (e: Exception) {
-            fallback
+        val text = runCatching { file.readText() }.getOrNull()
+        if (text != null) {
+            runCatching { json.decodeFromString(serializer, text) }
+                .onSuccess { return it }
         }
+        // File ADA tapi korup (setengah-tulis / power loss) ≠ kosong:
+        // 1) coba .bak dulu (backup tulis valid terakhir),
+        // 2) pindahkan file korup ke <name>.corrupt-<ts> SEBELUM return
+        //    fallback supaya tidak langsung ditimpa save() berikutnya
+        //    (window regenerasi-butak seed wallet),
+        // 3) log keras — korupsi tidak pernah boleh senyap.
+        val bak = File(file.parentFile, file.name + ".bak")
+        if (bak.exists()) {
+            runCatching { json.decodeFromString(serializer, bak.readText()) }
+                .onSuccess {
+                    quarantineCorrupt(file)
+                    logCorrupt(file, "dipulihkan dari .bak")
+                    return it
+                }
+        }
+        quarantineCorrupt(file)
+        logCorrupt(file, "dan .bak tidak tersedia — data fallback (file korup dipertahankan sbg .corrupt-*)")
+        lastCorruptFile = file.name
+        return fallback
+    }
+
+    /** Pindahkan file korup ke <name>.corrupt-<ts> (best-effort, jangan lempar). */
+    private fun quarantineCorrupt(file: File) {
+        runCatching {
+            val q = File(file.parentFile,
+                file.name + ".corrupt-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()))
+            if (!file.renameTo(q)) file.copyTo(q, overwrite = true)
+        }
+    }
+
+    private fun logCorrupt(file: File, detail: String) {
+        // returnDefaultValues=true → Log.e jadi no-op di JVM unit test, aman.
+        android.util.Log.e("JsonStore", "file ${file.name} KORUP — $detail")
     }
 
     fun <T> save(file: File, serializer: KSerializer<T>, value: T) {
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(json.encodeToString(serializer, value))
-        if (file.exists()) {
-            val bak = File(file.parentFile, file.name + ".bak")
-            bak.delete()
-            file.copyTo(bak, overwrite = true)
+        // Tulis + fsync SEBELUM rename supaya isi tmp benar-benar sampai disk
+        // (writeText tidak menjaminnya; power-loss → rename menempelkan file kosong).
+        java.io.RandomAccessFile(tmp, "rw").use { raf ->
+            raf.setLength(0)
+            raf.write(json.encodeToString(serializer, value).toByteArray(Charsets.UTF_8))
+            raf.fd.sync()
         }
-        if (!tmp.renameTo(file)) {
-            file.writeText(tmp.readText())
-            tmp.delete()
+        if (tmp.renameTo(file)) {
+            // .bak dibuat SETELAH rename sukses — window "tanpa backup" hilang:
+            // file lama valid barusan ter-rename; salin dari file baru itu.
+            runCatching {
+                val prevBak = File(file.parentFile, file.name + ".bak")
+                file.copyTo(prevBak, overwrite = true)
+            }
+            return
         }
+        // rename gagal (filesystem aneh): fallback byte-copy + fsync (bukan
+        // writeText polos) — tetap durable, lalu bersihkan tmp.
+        java.io.FileOutputStream(file).use { fos ->
+            fos.write(tmp.readBytes())
+            fos.fd.sync()
+        }
+        tmp.delete()
     }
 
     fun appendLine(file: File, line: String) {
@@ -65,6 +125,16 @@ class JsonStore(private val context: Context) {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val bak = File(file.parentFile, file.nameWithoutExtension + "_backup_$stamp.${file.extension}")
         file.copyTo(bak, overwrite = true)
+        // v1.13 (audit 05 P2-7): prune — simpan hanya 5 backup terbaru.
+        // Sebelumnya unbounded: 100 eksekusi = 100 file backup bermnemonic
+        // terenkripsi memenuhi filesDir.
+        runCatching {
+            file.parentFile?.listFiles { f ->
+                f.name.startsWith(file.nameWithoutExtension + "_backup_")
+            }?.sortedBy { it.lastModified() }
+                ?.dropLast(5)
+                ?.forEach { it.delete() }
+        }
         return bak
     }
 
@@ -99,11 +169,10 @@ class JsonStore(private val context: Context) {
         save(balancesFile, MapSerializer(String.serializer(), BalanceEntry.serializer()), b)
 
     fun loadProxyLines(): List<String> =
-        if (proxyFile.exists()) proxyFile.readLines().filter { it.isNotBlank() && !it.startsWith("#") }
-        else emptyList()
+        loadProxyText(proxyFile).lines().filter { it.isNotBlank() && !it.startsWith("#") }
 
     fun saveProxyLines(lines: List<String>) {
-        saveRawText(proxyFile, lines.joinToString("\n") + "\n")
+        saveProxyText(proxyFile, lines.joinToString("\n") + "\n")
     }
 
     // ============ v1.10: proxy list per-aktivitas ============
@@ -118,21 +187,66 @@ class JsonStore(private val context: Context) {
         else -> File(dir, "proxy_${activity.lowercase()}.txt")
     }
 
-    fun loadProxyLinesFor(activity: String): List<String> {
-        val f = proxyFileFor(activity)
-        return if (f.exists()) f.readLines().filter { it.isNotBlank() && !it.startsWith("#") }
-        else emptyList()
-    }
+    fun loadProxyLinesFor(activity: String): List<String> =
+        loadProxyText(proxyFileFor(activity)).lines().filter { it.isNotBlank() && !it.startsWith("#") }
 
     fun saveProxyLinesFor(activity: String, lines: List<String>) {
-        saveRawText(proxyFileFor(activity), lines.joinToString("\n") + "\n")
+        saveProxyText(proxyFileFor(activity), lines.joinToString("\n") + "\n")
     }
+
+    // ============ v1.13 (audit 05 P0-2): enkripsi at-rest file proxy ============
+    // Baris proxy berkredensial (user:pass@host:port / host:port:user:pass)
+    // tidak lagi ditulis plaintext ke filesDir. Bila SALAH SATU baris
+    // berkredensial, SELURUH file dibungkus enc:v2 dengan kunci SecretBox
+    // (hex-64 per-install) — file proxy*.txt yang tercopy/ter-export
+    // sendirian tidak bisa dibaca. File tanpa kredensial tetap plaintext
+    // (tanpa biaya enkripsi). load mendeteksi prefix enc:v2: → dekripsi
+    // (migrasi transparan: file plaintext lama tetap terbaca, dan
+    // terenkripsi lagi pada save berikutnya bila berkredensial).
+
+    private fun hasCredentials(lines: List<String>): Boolean =
+        lines.any { it.contains("@") || it.split(':').size >= 4 }
+
+    private fun loadProxyText(file: File): String {
+        val raw = if (file.exists()) runCatching { file.readText() }.getOrNull() ?: "" else ""
+        if (raw.startsWith(ENC_PREFIX)) {
+            return try {
+                com.flop.airdrop.crypto.SecretCipher.decrypt(raw, secretBoxKey())
+            } catch (e: Exception) {
+                // Kunci hilang/ganti ( reinstall bersih filesDir berbeda) —
+                // jangan crash proxy manager; anggap kosong, user paste ulang.
+                android.util.Log.e("JsonStore",
+                    "file proxy ${file.name} gagal dekripsi (kunci SecretBox berubah?) — diabaikan")
+                ""
+            }
+        }
+        return raw
+    }
+
+    private fun saveProxyText(file: File, plain: String) {
+        val lines = plain.lines().filter { it.isNotBlank() }
+        val content =
+            if (hasCredentials(lines))
+                com.flop.airdrop.crypto.SecretCipher.encrypt(plain, secretBoxKey())
+            else plain
+        saveRawText(file, content)
+    }
+
+    private fun secretBoxKey(): String = secretBoxKeyRef.get() ?: SecretBox(dir).key().also { secretBoxKeyRef.set(it) }
+    private val secretBoxKeyRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
     fun saveRawText(file: File, content: String) {
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(content)
+        java.io.RandomAccessFile(tmp, "rw").use { raf ->
+            raf.setLength(0)
+            raf.write(content.toByteArray(Charsets.UTF_8))
+            raf.fd.sync()
+        }
         if (!tmp.renameTo(file)) {
-            file.writeText(content)
+            java.io.FileOutputStream(file).use { fos ->
+                fos.write(tmp.readBytes())
+                fos.fd.sync()
+            }
             tmp.delete()
         }
     }

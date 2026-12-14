@@ -59,7 +59,7 @@ fun AgentScreen() {
     ) {
         // ---------- Header ----------
         item {
-            FlopHeaderBar("Agent", "Rencana & sesi spend agent per wallet")
+            FlopHeaderBar("Agen", "Rencana & sesi spend agent per wallet")
         }
 
         // ---------- Banner + aksi manual ----------
@@ -200,8 +200,13 @@ fun AgentScreen() {
                 FlopListRow(
                     leading = Icons.Filled.AutoAwesome,
                     title = "#${item.wallet.id} ${item.wallet.address}",
-                    subtitle = "status=${item.status} saldo=%.2f spend=%.2f offer=${item.offer?.miner ?: "-"} escrow=${item.offer?.minEscrow ?: "-"}"
-                        .format(item.balanceFlop, item.spendFlop),
+                    // v1.12: bukan String.format pada string hasil interpolasi —
+                    // ID miner (data eksternal flopmesh) yang mengandung '%'
+                    // memicu UnknownFormatConversionException. Nilai numerik
+                    // tetap diformat %.2f secara terpisah.
+                    subtitle = "status=${item.status} saldo=" + "%.2f".format(item.balanceFlop) +
+                        " spend=" + "%.2f".format(item.spendFlop) +
+                        " offer=${item.offer?.miner ?: "-"} escrow=${item.offer?.minEscrow ?: "-"}",
                     trailing = {
                         FlopBadge(item.status, ok = item.status == "planned")
                     },

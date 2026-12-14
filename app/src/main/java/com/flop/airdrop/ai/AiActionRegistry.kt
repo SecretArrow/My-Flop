@@ -161,6 +161,16 @@ class AiActionRegistry(
                     val enabled = args.bool("enabled")
                         ?: return "ERROR: arg enabled (boolean) wajib diisi"
                     settings.setAutorun(enabled)
+                    // v1.13 (audit 02): flag saja tidak membangunkan loop yang
+                    // belum jalan (FlopApp hanya start() saat boot dengan flag
+                    // ON) — panggil start()/stop() eksplisit seperti Dashboard.
+                    try {
+                        val ar = com.flop.airdrop.FlopApp.instance.autorun
+                        if (enabled) ar.start() else ar.stop()
+                    } catch (_: Exception) {
+                        // instance belum siap (mis. JVM test) / race boot —
+                        // flag tetap tersimpan; loop berikutnya membacanya.
+                    }
                     LogHub.ok("AI aksi set_autorun: $enabled")
                     "AUTORUN ${if (enabled) "diaktifkan" else "dinonaktifkan"}."
                 }

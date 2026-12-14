@@ -90,7 +90,8 @@ fun MinersScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // ---------- Header ----------
-        FlopHeaderBar("Miners", "Pemantauan miner flopmesh real-time")
+        // v1.12: label Indonesia (dulu "Miners") — konsisten dengan nav.
+        FlopHeaderBar("Penambang", "Pemantauan miner flopmesh real-time")
 
         // Banner status pemantau
         if (status.running) {

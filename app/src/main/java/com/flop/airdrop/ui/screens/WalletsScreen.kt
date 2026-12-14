@@ -108,6 +108,10 @@ fun WalletsScreen() {
     var busyVoucher by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     var showImport by remember { mutableStateOf(false) }
+    // v1.12 (security R1): export PLAINTEXT/CSV menulis seed phrase polos ke
+    // Downloads publik — kini digated dialog konfirmasi bahaya dua langkah.
+    // FITUR TETAP ADA, hanya digated konfirmasi (pola danger-zone AccountPane).
+    var pendingPlainMode by remember { mutableStateOf<WalletIo.ExportMode?>(null) }
     var fullAccess by remember { mutableStateOf(FileGateway.isFullStorageAccess(context)) }
     // v1.8.0: density UI — Minimalis menyembunyikan hint/kartu sekunder,
     // Detail menampilkan alamat penuh & hash tx tanpa elipsis.
@@ -126,11 +130,15 @@ fun WalletsScreen() {
 
     // Refresh status izin setiap kali screen jadi aktif lagi (kembali dari
     // Settings "All files access" tidak memicu recompose apa pun).
+    // v1.12: reload() juga dipanggil di sini — WalletDetailActivity bisa
+    // mengubah data wallet (mis. rename/faucet); sebelumnya disk read
+    // dijalankan langsung di body komposisi pada SETIAP recomposisi.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 fullAccess = FileGateway.isFullStorageAccess(context)
+                reload()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -143,7 +151,9 @@ fun WalletsScreen() {
             withContext(Dispatchers.Main) { wallets = w }
         }
     }
-    reload()
+    // v1.12: side-effect dipindah keluar dari body komposisi — dulu
+    // reload() dieksekusi tiap recomposisi (disk read berulang).
+    LaunchedEffect(Unit) { reload() }
 
     /** Export semua wallet ke Downloads/FLOP-Airdrop sesuai mode. */
     fun exportJson(mode: WalletIo.ExportMode) {
@@ -196,6 +206,9 @@ fun WalletsScreen() {
                             val (baru, res) = WalletIo.importFromText(txt, engine.store.loadWallets())
                             if (res.imported > 0) {
                                 engine.store.saveWallets(baru)
+                                // v1.13: refresh set alamat own-wallet recovery —
+                                // import runtime tidak lagi membuat false-confirm.
+                                engine.recovery.ownWalletAddresses = baru.map { it.address }.toSet()
                             }
                             val base = when {
                                 res.imported > 0 ->
@@ -237,7 +250,7 @@ fun WalletsScreen() {
         // ---------- Header ----------
         item {
             // v1.8.0: Minimalis — subjudul header disembunyikan.
-            FlopHeaderBar("Wallets", if (density.isCompact) null else "Kelola wallet, export/import, dan DID")
+            FlopHeaderBar("Dompet", if (density.isCompact) null else "Kelola wallet, export/import, dan DID")
         }
 
         item {
@@ -295,11 +308,43 @@ fun WalletsScreen() {
                     Button(onClick = { exportJson(WalletIo.ExportMode.FULL_ENCRYPTED) }, enabled = !busy) {
                         Text("JSON terenkripsi")
                     }
-                    OutlinedButton(onClick = { exportJson(WalletIo.ExportMode.PLAINTEXT) }, enabled = !busy) {
+                    OutlinedButton(
+                        onClick = { pendingPlainMode = WalletIo.ExportMode.PLAINTEXT },
+                        enabled = !busy,
+                    ) {
                         Text("JSON plaintext")
                     }
-                    OutlinedButton(onClick = { exportJson(WalletIo.ExportMode.CSV) }, enabled = !busy) {
+                    OutlinedButton(
+                        onClick = { pendingPlainMode = WalletIo.ExportMode.CSV },
+                        enabled = !busy,
+                    ) {
                         Text("CSV")
+                    }
+                }
+                // v1.12 (security R1): konfirmasi bahaya untuk export seed
+                // polos — sebelumnya satu tap langsung menulis seed semua
+                // wallet ke Downloads publik tanpa konfirmasi apa pun.
+                pendingPlainMode?.let { mode ->
+                    StatusBanner(
+                        BannerKind.WARN,
+                        "Export ${mode.name.lowercase()} menulis SEED PHRASE POLOS semua wallet " +
+                            "ke Downloads/FLOP-Airdrop — bisa dibaca app lain dan terkirim ke cloud. " +
+                            "Hapus file-nya setelah dipindah. Yakin lanjut?",
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        OutlinedButton(onClick = { pendingPlainMode = null }) {
+                            Text("Batal")
+                        }
+                        Button(onClick = {
+                            val m = mode
+                            pendingPlainMode = null
+                            exportJson(m)
+                        }) {
+                            Text("Ya, export seed polos")
+                        }
                     }
                 }
                 if (busy) LoadingRow("Menulis file…")
@@ -337,6 +382,8 @@ fun WalletsScreen() {
                                 val (baru, res) = WalletIo.importFromText(importText, existing)
                                 if (res.imported > 0) {
                                     engine.store.saveWallets(baru)
+                                    // v1.13: refresh set alamat own-wallet recovery.
+                                    engine.recovery.ownWalletAddresses = baru.map { it.address }.toSet()
                                 }
                                 val base = when {
                                     res.imported > 0 ->
@@ -420,7 +467,11 @@ fun WalletsScreen() {
                                     else -> cfg.activeWalletAddress.take(16) + "…"
                                 }
                                 MonoText(
-                                    "Mode Satu Wallet — ketuk wallet untuk menjadikannya aktif ($aktif):",
+                                    // v1.12: klik baris membuka detail (v1.6.0)
+                                    // — satu-satunya cara set aktif adalah
+                                    // radio di kanan baris; hint lama mengajarkan
+                                    // aksi yang salah.
+                                    "Mode Satu Wallet — ketuk tombol radio di kanan baris untuk menjadikannya aktif ($aktif):",
                                     maxLines = 2,
                                 )
                             }
@@ -663,7 +714,10 @@ fun WalletsScreen() {
                 else (w.faucetTxHash?.take(10) ?: "-")
             FlopListRow(
                 leading = Icons.Filled.AccountBalanceWallet,
-                title = "#${w.id} ${w.address}",
+                // v1.12: alamat SS58 ±48 char membuat baris 2-3 baris teks di
+                // layar sempit — Standart ringkas (take(10)…takeLast(4)),
+                // Detail tetap penuh (kontrak density v1.8.0).
+                title = "#${w.id} " + (if (density.showRaw) w.address else "${w.address.take(10)}…${w.address.takeLast(4)}"),
                 // v1.8.0: Minimalis — subjudul metadata wallet disembunyikan.
                 subtitle = if (density.isCompact) null else
                     "DID: ${w.did?.let { "ada" } ?: "belum"} • tx: $txHash • attempts: ${w.faucetAttempts ?: 0}",

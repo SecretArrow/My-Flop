@@ -138,6 +138,10 @@ private fun ProxyManagerScreen(onBack: () -> Unit, initialActivity: String?) {
 
     var banner by remember { mutableStateOf<Pair<BannerKind, String>?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // v1.12 (security R1): export TXT/JSON menulis baris proxy MENTAH
+    // (termasuk user:pass) ke Downloads publik tanpa konfirmasi — kini
+    // digated konfirmasi bahaya. FITUR TETAP ADA, hanya digated.
+    var pendingExport by remember { mutableStateOf<(() -> Unit)?>(null) }
     var activityKey by remember {
         mutableStateOf(
             initialActivity?.lowercase()?.takeIf { k -> ProxyActivity.values().any { it.name.lowercase() == k } }
@@ -193,7 +197,11 @@ private fun ProxyManagerScreen(onBack: () -> Unit, initialActivity: String?) {
                 try {
                     FileGateway.readTextFromUri(context, uri)
                         .onSuccess { txt ->
-                            val (lines, note) = parseImported(txt, uri.toString().substringAfterLast('.').lowercase())
+                            val (lines, note) = parseImported(
+                                txt,
+                                uri.toString().substringAfterLast('.').lowercase(),
+                                activityKey,
+                            )
                             withContext(Dispatchers.Main) {
                                 if (lines != null) {
                                     updateTab { it.copy(lines = lines.toMutableList()) }
@@ -280,6 +288,21 @@ private fun ProxyManagerScreen(onBack: () -> Unit, initialActivity: String?) {
                 StatusBanner(banner!!.first, banner!!.second)
             }
             if (busy) LoadingRow("Memproses…")
+            pendingExport?.let { runExport ->
+                StatusBanner(
+                    BannerKind.WARN,
+                    "Export menulis baris proxy MENTAH (termasuk user:pass) ke " +
+                        "Downloads/FLOP-Airdrop — bisa dibaca app lain dan mudah tersinkron ke cloud. " +
+                        "Hapus file-nya setelah dipindah. Yakin lanjut?",
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { pendingExport = null }) { Text("Batal") }
+                    Button(onClick = {
+                        pendingExport = null
+                        runExport()
+                    }) { Text("Ya, export (termasuk kredensial)") }
+                }
+            }
 
             ProxyManagerBody(
                 activityKey = activityKey,
@@ -333,13 +356,19 @@ private fun ProxyManagerScreen(onBack: () -> Unit, initialActivity: String?) {
                     } else banner = BannerKind.ERROR to msg
                 },
                 onDelete = { idx ->
+                    // v1.12: guard indeks — dua hapus beruntun sebelum frame
+                    // berikutnya memakai indeks stale -> removeAt OOB crash.
+                    val t = cur()
+                    if (idx !in t.lines.indices) return@ProxyManagerBody
                     updateTab { it.copy(lines = it.lines.toMutableList().also { l -> l.removeAt(idx) }) }
                     banner = BannerKind.INFO to "baris #${idx + 1} dihapus (belum tersimpan — Simpan)"
                 },
                 onImport = { importLauncher.launch(arrayOf("*/*")) },
-                onExportTxt = { exportCurrentTxt() },
-                onExportJson = { exportJson(all = false) },
-                onExportJsonAll = { exportJson(all = true) },
+                // v1.12 (security R1): ketiga export digated konfirmasi
+                // bahaya (kredensial proxy plaintext ke Downloads publik).
+                onExportTxt = { pendingExport = { exportCurrentTxt() } },
+                onExportJson = { pendingExport = { exportJson(all = false) } },
+                onExportJsonAll = { pendingExport = { exportJson(all = true) } },
                 onDismissBanner = { banner = null },
             )
         }
@@ -404,7 +433,19 @@ private fun ProxyManagerBody(
                         ProxyRow(
                             index = idx + 1,
                             initial = raw,
-                            display = spec?.toString() ?: "INVALID: ${raw.take(40)}",
+                            // v1.12 (security R1): masking tampilan — baris berkredensial
+                            // tampil "scheme://user:•••@host:port" (username ikut terlihat,
+                            // password disamarkan) alih-alih scheme://host:port polos yang
+                            // membuat user lupa baris itu membawa kredensial.
+                            display = spec?.let { s ->
+                                s.toString() + if (s.username != null) {
+                                    // sisipkan user:•••@ setelah scheme://
+                                    s.toString().replaceFirst(
+                                        "://",
+                                        "://${s.username}:•••@",
+                                    )
+                                } else ""
+                            } ?: "INVALID: ${raw.take(40)}",
                             valid = spec != null,
                             onCommit = { v -> onEdit(idx, v) },
                             onDelete = { onDelete(idx) },
@@ -486,7 +527,9 @@ private fun ProxyRow(
                 modifier = Modifier.weight(1f),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             )
-            IconButton(onClick = { onCommit(value); editing = false }) { Icon(Icons.Filled.Save, null) }
+            IconButton(onClick = { onCommit(value); editing = false }) {
+                Icon(Icons.Filled.Save, contentDescription = "Simpan baris proxy")
+            }
         } else {
             MonoText(
                 display,
@@ -494,9 +537,13 @@ private fun ProxyRow(
                 modifier = Modifier.weight(1f),
                 color = if (valid) Color.Unspecified else MaterialTheme.colorScheme.error,
             )
-            IconButton(onClick = { editing = true }) { Icon(Icons.Filled.Edit, null) }
+            IconButton(onClick = { editing = true }) {
+                Icon(Icons.Filled.Edit, contentDescription = "Edit baris proxy")
+            }
         }
-        IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, null) }
+        IconButton(onClick = onDelete) {
+            Icon(Icons.Filled.Delete, contentDescription = "Hapus baris proxy")
+        }
     }
 }
 
@@ -627,13 +674,19 @@ fun computeProxyLineStats(lines: List<String>): ProxyLineStats {
     return ProxyLineStats(lines.size, valid, invalid, dup, bad)
 }
 
-/** Parse hasil import: TXT → list mentah; JSON → list + catatan mode/toggle. */
-private fun parseImported(txt: String, ext: String): Pair<List<String>?, String> {
+/** Parse hasil import: TXT → list mentah; JSON → list + catatan mode/toggle.
+ *  v1.12: cek kecocokan field "activity" — file export tab lain tidak lagi
+ *  diam-diam mengganti list tab aktif. */
+private fun parseImported(txt: String, ext: String, activityKey: String): Pair<List<String>?, String> {
     return try {
         if (ext == "json") {
             val obj = Json.parseToJsonElement(txt).jsonObject
             val arr = obj["proxies"] as? kotlinx.serialization.json.JsonArray
                 ?: return null to "JSON tidak punya field \"proxies\" (array)"
+            val fileActivity = (obj["activity"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+            if (fileActivity != null && fileActivity.lowercase() != activityKey) {
+                return null to "file milik aktivitas \"$fileActivity\" — buka tab ${fileActivity.lowercase()} dulu (aktif: $activityKey)"
+            }
             val lines = arr.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                 .ifEmpty { return null to "array proxies kosong" }
             lines to "JSON: ${lines.size} proxy (assignment mode ikut tombol Settings — JSON hanya list)"

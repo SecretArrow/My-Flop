@@ -83,7 +83,7 @@ object Notifications {
         subText: String? = null,
     ): Notification {
         val b = NotificationCompat.Builder(context, FlopApp.CHANNEL_PROGRESS)
-            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setSmallIcon(R.drawable.ic_stat_flop)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -123,7 +123,7 @@ object Notifications {
     /** Notifikasi hasil (batch summary / wallet done) — channel status. */
     fun statusNotification(context: Context, title: String, text: String): Notification =
         NotificationCompat.Builder(context, FlopApp.CHANNEL_STATUS)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_stat_flop)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -134,7 +134,7 @@ object Notifications {
     /** Notifikasi kritis (crash, worker berhenti, error beruntun). */
     fun criticalNotification(context: Context, title: String, text: String): Notification =
         NotificationCompat.Builder(context, FlopApp.CHANNEL_CRITICAL)
-            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setSmallIcon(R.drawable.ic_stat_flop_err)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.12.1 (temuan P2-16): varian error dari ic_stat_flop — tanda seru
+     putih polos (channel CRITICAL). Flat tanpa latar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50,20 L58,20 L58,64 L50,64 Z"/>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,78 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 Z"/>
+</vector>

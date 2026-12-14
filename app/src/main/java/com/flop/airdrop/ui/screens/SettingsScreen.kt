@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Wallet
 import androidx.compose.material.icons.outlined.BugReport
@@ -110,6 +111,13 @@ fun SettingsScreen(onOpenPane: ((String) -> Unit)? = null) {
         HubItem(
             SettingsItemActivity.PANE_ENDPOINT, "Endpoint & Jaringan",
             "RPC URL, faucet, timeout request", Icons.Filled.Dns,
+        ),
+        // v1.12: pane Proxy sebelumnya tidak punya pintu masuk sama sekali
+        // (PANE_PROXY di-route tapi tak pernah dipanggil) — toggle global
+        // useProxy & mode assignment per-aktivitas tidak terjangkau user.
+        HubItem(
+            SettingsItemActivity.PANE_PROXY, "Proxy",
+            "Routing per-aktivitas (Faucet/Belanja/Recovery/Refill) + Proxy Manager", Icons.Filled.VpnKey,
         ),
         HubItem(
             SettingsItemActivity.PANE_DISPLAY, "Tampilan",

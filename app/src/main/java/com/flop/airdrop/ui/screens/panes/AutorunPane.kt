@@ -78,8 +78,10 @@ fun AutorunPane(onExit: () -> Unit) {
                     subtitle = "Retry faucet mengikuti aturan server (retryAfter).",
                     checked = cfg.autoRetryUntilSuccess,
                 ) { state.edit { setAutoRetryUntilSuccess(it) } }
-                // v1.10: toggle proxy dipindah ke Settings > Proxy (per-aktivitas).
-                HintText("Proxy: lihat Settings → Proxy (global + per-aktivitas + mode assignment).")
+                // v1.10: toggle proxy dipindah ke Settings → Proxy (per-aktivitas).
+                // v1.12: pane Proxy kini punya pintu masuk dari Settings hub —
+                // hint ini dulu mengarah ke menu yang tidak pernah ada.
+                HintText("Proxy: buka Settings → Proxy (global + per-aktivitas + mode assignment) — sekarang ada di daftar Settings, antara Endpoint & Tampilan.")
             }
         }
     }

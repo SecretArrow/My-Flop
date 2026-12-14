@@ -175,14 +175,21 @@ class IpGuard(
         return true
     }
 
-    /** Lepas reservasi IP (setelah tugas tuntas). */
+    /**
+     * Lepas reservasi IP (setelah tugas tuntas).
+     * v1.11.1 (audit 03 P2): key map adalah IP sedangkan pencarian by-ADDRESS —
+     * wallet A acquire di IP-X, app pindah jaringan, A release → tidak ketemu
+     * (assignment IP-X menggantung sampai stale 10 menit). Sekarang: hapus
+     * SEMUA entry milik wallet ini (find-first single → removeAll by address).
+     */
     suspend fun release(walletAddress: String, task: String? = null) = mutex.withLock {
         if (!guardActive(settings.snapshot())) return
         val map = load()
-        val ip = map.entries.find {
+        val targets = map.entries.filter {
             it.value.address == walletAddress && (task == null || it.value.task == task)
-        }?.key ?: return
-        map.remove(ip)
+        }
+        if (targets.isEmpty()) return
+        targets.forEach { map.remove(it.key) }
         save(map)
         _state.value = _state.value.copy(currentWallet = null, currentTask = null)
     }

@@ -114,6 +114,16 @@ class RecoveryEngine(
 
     private val keyring = Sr25519Keyring()
 
+    /**
+     * v1.11.1 (audit 02 P1): alamat wallet milik sendiri — verifikasi on-chain
+     * TIDAK boleh memakai heuristik saldo dest untuk wallet sendiri (bisa
+     * menerima klaim faucet/refill dari sumber lain → false-confirm).
+     * Late-inject dari FlopEngine; null/test = perilaku lama.
+     */
+    @Volatile var ownWalletAddresses: Set<String>? = null
+    private val ownAddresses: Set<String>
+        get() = ownWalletAddresses ?: emptySet()
+
     // ================= Stop kooperatif (v1.5) =================
 
     /**
@@ -295,9 +305,22 @@ class RecoveryEngine(
             if (expectedAfter > 0.0 && src <= expectedAfter + submitted.amountFlop * 0.01) {
                 confirmed = true; break
             }
-            val destBal = transfer.liveBalanceFlop(submitted.dest, proxy)
-            if (destBal >= submitted.amountFlop * 0.999) {
-                confirmed = true; break
+            // v1.11.1 (audit 02/03 P1): heuristik saldo absolut dest mudah
+            // FALSE-POSITIVE (dest menerima transfer lain / sudah kaya sejak
+            // awal → "confirmed" padahal tx tidak pernah mendarat → guard anti
+            // double-spend lalu MENOLAK re-spend selamanya → dana hilang).
+            // Pertajam: hanya percaya dest bila dest BUKAN wallet milik sendiri
+            // (wallet sendiri bisa menerima klaim faucet/refill dari sumber lain
+            // dalam window verifikasi) — dan bila expectedAfter tidak diketahui
+            // (verifyEntry, expectedAfter=0.0) minta saldo dest NAIK melebihi
+            // baseline-nya sendiri tidak bisa dibuktikan; jadi untuk dest milik
+            // sendiri hanya jalur src (expectedAfter) yang berlaku.
+            val destIsOwnWallet = ownAddresses.contains(submitted.dest)
+            if (!destIsOwnWallet) {
+                val destBal = transfer.liveBalanceFlop(submitted.dest, proxy)
+                if (destBal >= submitted.amountFlop * 0.999) {
+                    confirmed = true; break
+                }
             }
         }
         val entry = submitted.copy(

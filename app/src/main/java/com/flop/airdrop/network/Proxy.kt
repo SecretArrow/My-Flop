@@ -41,6 +41,18 @@ object ProxyParser {
     /** Skema yang benar-benar bisa dipakai factory (socks bare tidak bisa connect). */
     private val SUPPORTED_SCHEMES = setOf("http", "https", "socks4", "socks4a", "socks5", "socks5h")
 
+    /**
+     * v1.13 (audit 05 P1-5): host ketat — hostname DNS (alnum/./_/-, <= 253)
+     * ATAU literal IPv6 (hex+colon, dari bracket [::1]). Menolak karakter
+     * asing (`@`, spasi, skema ganda hasil salah-parse) yang membuat koneksi
+     * pergi ke server yang tidak diharapkan user. Nama pendek TANPA dot tetap
+     * diterima (test vektor "http://a:1" dianggap valid — LAN hostname).
+     */
+    private val HOST_RE = Regex("^[A-Za-z0-9._-]{1,253}$|^[0-9a-fA-F:]{2,45}$")
+
+    private fun isValidHost(host: String): Boolean =
+        host.contains(':') || HOST_RE.matches(host)
+
     fun normalize(lineRaw: String): ProxySpec? {
         var line = lineRaw.trim().trim('"', '\'')
         if (line.isEmpty() || line.startsWith("#")) return null
@@ -67,26 +79,36 @@ object ProxyParser {
 
         val atIdx = line.lastIndexOf('@')
         if (atIdx >= 0) {
+            // user:pass@host:port — userinfo di KIRI @ terakhir, host:port di
+            // kanan. "http://host@evil.com:1080" diparse host=evil.com user=host
+            // (userinfo eksplisit, bukan host ambigu) — password mengandung ':'
+            // tetap utuh karena split hanya pada ':' PERTAMA di userinfo.
             val userinfo = line.substring(0, atIdx)
             hostPort = line.substring(atIdx + 1)
             val c = userinfo.indexOf(':')
             user = if (c >= 0) userinfo.substring(0, c) else userinfo
             pass = if (c >= 0) userinfo.substring(c + 1) else null
         } else {
+            // Format 4-kolom host:port:user:pass — password boleh mengandung
+            // ':' (v1.13, audit 05 P1-5): "1.2.3.4:1080:u:p:q" → pass="p:q".
+            // Syarat: kolom-0 harus tampak seperti host (ada '.' / hex-colon)
+            // supaya baris 5-kolom tanpa host valid tidak salah jadi proxy.
             val parts = line.split(':')
-            if (parts.size == 4) {
+            if (parts.size >= 4 && (parts[0].contains('.') || parts[0].contains(':'))) {
                 hostPort = "${parts[0]}:${parts[1]}"
                 user = parts[2]
-                pass = parts[3]
+                pass = parts.subList(3, parts.size).joinToString(":")
             }
         }
 
+        // Bracket IPv6: [::1]:1080 — lastColon tetap benar (port setelah ']' ),
+        // tapi bracket dibuang dari host supaya validasi & koneksi konsisten.
         val lastColon = hostPort.lastIndexOf(':')
         if (lastColon < 0) return null
-        val host = hostPort.substring(0, lastColon)
+        val host = hostPort.substring(0, lastColon).removePrefix("[").removeSuffix("]")
         val portStr = hostPort.substring(lastColon + 1)
         val port = portStr.toIntOrNull() ?: return null
-        if (host.isBlank()) return null
+        if (host.isBlank() || !isValidHost(host)) return null
 
         val finalScheme = scheme ?: "http"
         val finalPort = port.takeIf { portStr.isNotEmpty() } ?: (DEFAULT_PORTS[finalScheme] ?: 80)

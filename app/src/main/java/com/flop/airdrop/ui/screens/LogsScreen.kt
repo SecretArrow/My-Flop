@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -82,7 +82,7 @@ fun LogsScreen() {
         item {
             // Minimalis: subjudul header disembunyikan.
             FlopHeaderBar(
-                "Logs",
+                "Log",
                 if (density.isCompact) null else "Log live engine (ring buffer ${2000} baris)",
             )
         }
@@ -143,7 +143,13 @@ fun LogsScreen() {
         }
 
         // ---------- Baris log (MonoText + warna tag) ----------
-        items(reversed, key = { it.time.toString() + it.message.hashCode() }) { e ->
+        // v1.12: indeks ikut key — dua log identik pada ms yang sama dari
+        // worker paralel tidak lagi menghasilkan key duplikat (crash
+        // IllegalArgumentException "Key was already used").
+        itemsIndexed(
+            reversed,
+            key = { i, e -> "$i:${e.time}:${e.tag.name}:${e.message.hashCode()}" },
+        ) { _, e ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

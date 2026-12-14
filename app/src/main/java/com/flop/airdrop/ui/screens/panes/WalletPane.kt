@@ -95,7 +95,16 @@ fun WalletPane(onExit: () -> Unit) {
                     }
                 }) { Text("Simpan master mnemonic") }
                 if (showMnemonic) {
-                    MonoText(cfg.masterMnemonic.ifBlank { "(kosong — belum diatur)" }, maxLines = 4)
+                    // v1.12 (security R1): mnemonic tidak lagi dirender polos —
+                    // tampil masked "kata pertama …4 kata tengah… kata terakhir"
+                    // (12/24 kata penuh hanya terlihat di field edit user sendiri).
+                    val words = cfg.masterMnemonic.split(Regex("\\s+")).filter { it.isNotBlank() }
+                    val masked = when {
+                        cfg.masterMnemonic.isBlank() -> "(kosong — belum diatur)"
+                        words.size <= 3 -> "${words.first()} … ${words.last()}"
+                        else -> "${words.first()} … ${words[words.size / 2]} … ${words.last()} (${words.size} kata)"
+                    }
+                    MonoText(masked, maxLines = 4)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -103,9 +112,16 @@ fun WalletPane(onExit: () -> Unit) {
                             val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                                 as? android.content.ClipboardManager
                             if (cm != null && cfg.masterMnemonic.isNotBlank()) {
-                                cm.setPrimaryClip(
-                                    android.content.ClipData.newPlainText("mnemonic", cfg.masterMnemonic)
-                                )
+                                // v1.12 (security R1): label netral + tandai
+                                // sensitive di Android 13+ (EXTRA_IS_SENSITIVE)
+                                // agar isi tidak terlihat di panel clipboard.
+                                val clip = android.content.ClipData.newPlainText("teks", cfg.masterMnemonic)
+                                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                    clip.description.extras = android.os.PersistableBundle().apply {
+                                        putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                    }
+                                }
+                                cm.setPrimaryClip(clip)
                                 banner = BannerKind.SUCCESS to "mnemonic disalin ke clipboard"
                             } else {
                                 banner = BannerKind.WARN to "tidak ada yang disalin — mnemonic kosong"

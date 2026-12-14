@@ -120,6 +120,9 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     var showSpendDialog by remember { mutableStateOf(false) }
     var spendFrom by remember { mutableStateOf("") }
     var spendDest by remember { mutableStateOf("") }
+    // v1.12: default dari setting agentMinFlop (samakan WalletDetailScreen),
+    // bukan hardcode "0.5" — user yang menaikkan spend minimum tetap ditawari
+    // nilai settingnya. Reset saat dialog dibuka agar perubahan setting terlihat.
     var spendAmount by remember { mutableStateOf("0.5") }
     var spendError by remember { mutableStateOf<String?>(null) }
 
@@ -335,6 +338,9 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                             if (wallets.none { it.address == spendFrom }) {
                                 spendFrom = wallets.firstOrNull()?.address ?: ""
                             }
+                            // v1.12: isi dari setting (bukan hardcode 0.5).
+                            spendAmount = cfg.agentMinFlop.toString()
+                            spendDest = "" // v1.12: reset tujuan lama.
                             spendError = null
                             showSpendDialog = true
                         }

@@ -8,6 +8,10 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.flop.airdrop.crypto.SecretCipher
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -22,6 +26,45 @@ private val Context.dataStore by preferencesDataStore(name = "flop_settings")
  * setAgentRepeatSec (kunci sudah ada sejak v1.3.0).
  */
 class AppSettings(private val context: Context) {
+
+    // ============ v1.13 (audit 05 P0-1): secret at-rest ============
+    // master_mnemonic / ai_opencode_password / ai_openrouter_key disimpan
+    // sebagai ciphertext enc:v2 dengan kunci SecretBox (hex-64 per-install,
+    // filesDir/.secretbox_key — pola yang sama dengan file proxy berkredensial).
+    // snapshotFlow mendekripsi transparan — signature Snapshot TIDAK berubah,
+    // engine/UI tetap menerima plaintext (kontrak master//N tak tersentuh).
+    // String kosong tetap kosong (tidak dienkripsi) supaya "belum diatur"
+    // tetap terlihat kosong di file.
+    private val secretBoxKeyRef = AtomicReference<String?>(null)
+    private fun secretKey(): String =
+        secretBoxKeyRef.get() ?: SecretBox(File(context.filesDir, ".")).key().also { secretBoxKeyRef.set(it) }
+
+    private fun seal(v: String): String =
+        if (v.isEmpty()) "" else SecretCipher.encrypt(v, secretKey())
+
+    private fun unseal(v: String?): String =
+        when {
+            v == null || v.isEmpty() -> ""
+            v.startsWith(SECRET_PREFIX) ->
+                try { SecretCipher.decrypt(v, secretKey()) } catch (e: Exception) {
+                    // Kunci berubah (reinstall data tersisa) — jangan crash app:
+                    // anggap kosong, user men-set ulang.
+                    ""
+                }
+            else -> v // nilai plaintext lama (pra-v1.13) — dibaca apa adanya,
+            // dimigrasi oleh ensureSecretsSealed di snapshot berikutnya.
+        }
+
+    companion object {
+        /** Prefix ciphertext SecretCipher di DataStore. */
+        const val SECRET_PREFIX = "enc:v2:"
+
+        /** Flag DataStore: migrasi plaintext→enc:v2 sudah pernah dijalankan. */
+        private val SECRETS_SEALED_FLAG = booleanPreferencesKey("secrets_sealed_v113")
+
+        /** Guard migrasi one-shot dalam hidup proses (AtomicBoolean, tanpa call-site baru). */
+        private val secretsSealed = AtomicBoolean(false)
+    }
 
     private object Keys {
         val walletCount = intPreferencesKey("wallet_count")
@@ -380,16 +423,16 @@ class AppSettings(private val context: Context) {
             aiEnabled = p[Keys.aiEnabled] ?: false,
             aiProvider = p[Keys.aiProvider] ?: "opencode",
             aiOpenCodeUrl = p[Keys.aiOpenCodeUrl] ?: "",
-            aiOpenCodePassword = p[Keys.aiOpenCodePassword] ?: "",
+            aiOpenCodePassword = unseal(p[Keys.aiOpenCodePassword]),
             aiOpenCodeModel = p[Keys.aiOpenCodeModel] ?: "",
-            aiOpenRouterKey = p[Keys.aiOpenRouterKey] ?: "",
+            aiOpenRouterKey = unseal(p[Keys.aiOpenRouterKey]),
             aiOpenRouterModel = p[Keys.aiOpenRouterModel] ?: "",
             aiMaxToolSteps = p[Keys.aiMaxToolSteps] ?: 12,
             notificationsEnabled = p[Keys.notificationsEnabled] ?: true,
             notifyBatchSummary = p[Keys.notifyBatchSummary] ?: true,
             notifyCritical = p[Keys.notifyCritical] ?: true,
             autoStartOnBoot = p[Keys.autoStartOnBoot] ?: false,
-            masterMnemonic = p[Keys.masterMnemonic] ?: "",
+            masterMnemonic = unseal(p[Keys.masterMnemonic]),
             oneSeedPerWallet = p[Keys.oneSeedPerWallet] ?: true,
             genesisHash = p[Keys.genesisHash]
                 ?: "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
@@ -422,7 +465,44 @@ class AppSettings(private val context: Context) {
         )
     }
 
-    suspend fun snapshot(): Snapshot = snapshotFlow.first()
+    suspend fun snapshot(): Snapshot {
+        ensureSecretsSealed() // v1.13: one-shot migrasi plaintext → enc:v2
+        return snapshotFlow.first()
+    }
+
+    /**
+     * Migrasi one-shot (v1.13, audit 05 P0-1): baca mentah DataStore; bila ada
+     * secret yang masih plaintext (pra-v1.13), enkripsi tulis balik, lalu
+     * setel flag `secrets_sealed_v113` supaya tidak berulang. AtomicBoolean
+     * guard mencegah double-run dalam satu proses; snapshot() adalah satu-
+     * satunya pintu (semua engine & UI lewat sini — tanpa call-site baru).
+     */
+    private suspend fun ensureSecretsSealed() {
+        if (secretsSealed.get()) return
+        if (!secretsSealed.compareAndSet(false, true)) return
+        try {
+            val raw = context.dataStore.data.first()
+            if (raw[SECRETS_SEALED_FLAG] == true) return
+            val plainSecrets = listOf(
+                Keys.masterMnemonic to raw[Keys.masterMnemonic],
+                Keys.aiOpenCodePassword to raw[Keys.aiOpenCodePassword],
+                Keys.aiOpenRouterKey to raw[Keys.aiOpenRouterKey],
+            ).filter { it.second != null && it.second!!.isNotEmpty() &&
+                !it.second!!.startsWith(SECRET_PREFIX) }
+            if (plainSecrets.isNotEmpty()) {
+                context.dataStore.edit { p ->
+                    plainSecrets.forEach { (k, v) -> p[k] = seal(v!!) }
+                }
+            }
+            context.dataStore.edit { it[SECRETS_SEALED_FLAG] = true }
+        } catch (e: Exception) {
+            // Migrasi best-effort: kegagalan baca/tulis DataStore tidak boleh
+            // mematikan snapshot() — nilai plaintext lama tetap terbaca via
+            // jalur fallback `else -> v` di unseal(). Reset guard supaya
+            // dicoba lagi di snapshot berikutnya.
+            secretsSealed.set(false)
+        }
+    }
 
     suspend fun <T> set(key: androidx.datastore.preferences.core.Preferences.Key<T>, value: T) {
         context.dataStore.edit { it[key] = value }
@@ -450,7 +530,7 @@ class AppSettings(private val context: Context) {
     suspend fun setNotifyBatchSummary(v: Boolean) = set(Keys.notifyBatchSummary, v)
     suspend fun setNotifyCritical(v: Boolean) = set(Keys.notifyCritical, v)
     suspend fun setAutoStartOnBoot(v: Boolean) = set(Keys.autoStartOnBoot, v)
-    suspend fun setMasterMnemonic(v: String) = set(Keys.masterMnemonic, v)
+    suspend fun setMasterMnemonic(v: String) = set(Keys.masterMnemonic, seal(v))
     suspend fun setOneSeedPerWallet(v: Boolean) = set(Keys.oneSeedPerWallet, v)
     suspend fun setAgentOfferMaxEscrow(v: Double) = set(Keys.agentOfferMaxEscrow, v)
     suspend fun setAgentMinFlop(v: Double) = set(Keys.agentMinFlop, v)
@@ -477,9 +557,9 @@ class AppSettings(private val context: Context) {
     suspend fun setAiEnabled(v: Boolean) = set(Keys.aiEnabled, v)
     suspend fun setAiProvider(v: String) = set(Keys.aiProvider, v)
     suspend fun setAiOpenCodeUrl(v: String) = set(Keys.aiOpenCodeUrl, v)
-    suspend fun setAiOpenCodePassword(v: String) = set(Keys.aiOpenCodePassword, v)
+    suspend fun setAiOpenCodePassword(v: String) = set(Keys.aiOpenCodePassword, seal(v))
     suspend fun setAiOpenCodeModel(v: String) = set(Keys.aiOpenCodeModel, v)
-    suspend fun setAiOpenRouterKey(v: String) = set(Keys.aiOpenRouterKey, v)
+    suspend fun setAiOpenRouterKey(v: String) = set(Keys.aiOpenRouterKey, seal(v))
     suspend fun setAiOpenRouterModel(v: String) = set(Keys.aiOpenRouterModel, v)
     suspend fun setAiMaxToolSteps(v: Int) = set(Keys.aiMaxToolSteps, v)
     suspend fun setIpGuardEnabled(v: Boolean) = set(Keys.ipGuardEnabled, v)

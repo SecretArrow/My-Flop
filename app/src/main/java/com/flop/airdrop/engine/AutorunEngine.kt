@@ -679,7 +679,7 @@ class AutorunEngine(
                     .format(balance, cfg.agentMinFlop)
             )
             recordClaimAttempt(w.address)
-            val ok = gatedClaim(cfg, w)
+            val ok = gatedClaim(cfg, w, refill = true)
             if (ok) {
                 okCount.incrementAndGet()
                 // perbarui map attempt: refill sukses barusan = attempt terakhir
@@ -719,8 +719,12 @@ class AutorunEngine(
     /**
      * Klaim faucet dengan jarak minimal antar mulai klaim
      * (cfg.agentFaucetMinIntervalSec) — gate global untuk fase faucet & refill.
+     * v1.11.1 (audit 02 P1): [refill] true = fase REFILL — singleClaim memakai
+     * proxy aktivitas REFILL (konsisten dengan toggle proxy per-aktivitas);
+     * IpGuard task mengikuti ("refill" vs "faucet").
      */
-    private suspend fun gatedClaim(cfg: AppSettings.Snapshot, w: Wallet): Boolean {
+    private suspend fun gatedClaim(cfg: AppSettings.Snapshot, w: Wallet, refill: Boolean = false): Boolean {
+        val guardTask = if (refill) "refill" else "faucet"
         val minSec = cfg.agentFaucetMinIntervalSec.coerceAtLeast(0)
         if (minSec > 0) {
             claimGate.withLock {
@@ -739,13 +743,13 @@ class AutorunEngine(
         // DI DALAM IpGuard.acquire — tidak lagi pre-check di sini supaya rotasi
         // hanya dipicu KEBUTUHAN guard bila flag "hanya saat pesawat" aktif.
         if (ipGuard != null) {
-            var allowed = ipGuard.acquire(w.address, "faucet")
+            var allowed = ipGuard.acquire(w.address, guardTask)
             if (!allowed) {
                 if (cfg.airplaneEnabled && airplane != null) {
                     LogHub.info("AUTORUN: IP dipakai wallet lain — rotasi mode pesawat untuk #${w.id}")
-                    val rot = airplane.rotateOnce("faucet #${w.id} ${short(w.address)}")
+                    val rot = airplane.rotateOnce("$guardTask #${w.id} ${short(w.address)}")
                     if (rot.ok) {
-                        allowed = ipGuard.acquire(w.address, "faucet")
+                        allowed = ipGuard.acquire(w.address, guardTask)
                     } else {
                         LogHub.warn("AUTORUN: rotasi pesawat gagal (${rot.error}) — #${w.id} di-SKIP")
                     }
@@ -755,11 +759,11 @@ class AutorunEngine(
                     return false
                 }
             }
-            val ok = faucetEngine.singleClaim(w)
-            ipGuard.release(w.address, "faucet")
+            val ok = faucetEngine.singleClaim(w, refill = refill)
+            ipGuard.release(w.address, guardTask)
             return ok
         }
-        return faucetEngine.singleClaim(w)
+        return faucetEngine.singleClaim(w, refill = refill)
     }
 
     /** True bila wallet / claim state menandakan faucet sukses pada hari ini. */

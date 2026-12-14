@@ -112,7 +112,9 @@ class FakeEngineParts(
                 )
             }
         }
-        coEvery { faucetMock.singleClaim(any(), any(), any()) } answers { claimOk(firstArg<Wallet>()) }
+        // v1.11.1: 5-arg matcher — refill fase kini memanggil singleClaim(refill=true);
+        // matcher 3-arg lama hanya cocok utk refill=false dan relaxed-throw utk true.
+        coEvery { faucetMock.singleClaim(any(), any(), any(), any(), any()) } answers { claimOk(firstArg<Wallet>()) }
         coEvery { faucetMock.checkAllVouchers(any(), any()) } answers { emptyMap<String, Double>() }
 
         coEvery { agentMock.liveBalanceFlop(any()) } answers {

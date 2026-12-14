@@ -42,6 +42,20 @@ class FlopApp : Application() {
         ).also { engine.orchestrator.autorun = it }
     }
 
+    /** CHAT AI (v1.12): hoisted ke app-level — instance sebelumnya dibuat
+     *  ulang lewat remember { AiOrchestrator(...) } di AiChatScreen sehingga
+     *  riwayat percakapan hilang setiap pindah tab (popUpTo dispose composable).
+     *  Lazy: tidak dibangun bila user tidak pernah membuka tab AI. */
+    val aiOrchestrator: com.flop.airdrop.ai.AiOrchestrator by lazy {
+        val e = engine
+        com.flop.airdrop.ai.AiOrchestrator(
+            settings = e.settings,
+            engine = e,
+            registry = com.flop.airdrop.ai.AiActionRegistry(e, e.settings),
+            scope = e.scope,
+        )
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this

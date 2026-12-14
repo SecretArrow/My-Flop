@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,8 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.flop.airdrop.FlopApp
-import com.flop.airdrop.ai.AiActionRegistry
-import com.flop.airdrop.ai.AiOrchestrator
 import com.flop.airdrop.ai.AiUiMessage
 import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.ui.components.BannerKind
@@ -60,16 +59,11 @@ fun AiChatScreen() {
     val app = FlopApp.instance
     val engine = app.engine
 
-    // Scope orchestrator pakai scope app-level (bukan composition scope)
-    // agar percakapan tidak hilang saat UI diperbarui.
-    val orchestrator = remember {
-        AiOrchestrator(
-            engine.settings,
-            engine,
-            AiActionRegistry(engine, engine.settings),
-            engine.scope,
-        )
-    }
+    // v1.12: orchestrator di-hoist ke FlopApp (app-level singleton).
+    // Sebelumnya remember { AiOrchestrator(...) } — instance (pemegang _state
+    // riwayat percakapan) dibuat ulang setiap kali tab AI di-dispose oleh
+    // navigasi bottom-nav (popUpTo), sehingga riwayat chat hilang antar tab.
+    val orchestrator = remember { app.aiOrchestrator }
 
     val ui by orchestrator.state.collectAsState()
     var input by remember { mutableStateOf("") }
@@ -177,8 +171,14 @@ fun AiChatScreen() {
                     )
                 }
             }
-            items(ui.messages.size) { idx ->
-                MessageBubble(ui.messages[idx])
+            // v1.12: key + expand-on-tap — dulu tanpa key (recompose seluruh
+            // daftar saat satu pesan berubah) dan maxLines=30 memotong balasan
+            // AI panjang tanpa cara membuka penuh.
+            itemsIndexed(
+                ui.messages,
+                key = { i, m -> "$i:${m.timeText}:${m.text.hashCode()}" },
+            ) { _, m ->
+                MessageBubble(m)
             }
             if (ui.busy) {
                 item {
@@ -260,10 +260,12 @@ fun AiChatScreen() {
     }
 }
 
-/** Bubble pesan: user kanan (surfaceVariant), assistant kiri (surface + outline) — rounded 16dp. */
+/** Bubble pesan: user kanan (surfaceVariant), assistant kiri (surface + outline) — rounded 16dp.
+ *  v1.12: ketuk bubble toggle maxLines 30 ↔ unlimited (balasan AI panjang). */
 @Composable
 private fun MessageBubble(msg: AiUiMessage) {
     val isUser = msg.role == "user"
+    var expanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
@@ -276,13 +278,15 @@ private fun MessageBubble(msg: AiUiMessage) {
             },
             border = if (isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.widthIn(max = 320.dp),
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .clickable { expanded = !expanded },
         ) {
             Column(
                 modifier = Modifier.padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                MonoText(msg.text, maxLines = 30)
+                MonoText(msg.text, maxLines = if (expanded) Int.MAX_VALUE else 30)
                 Text(
                     msg.timeText,
                     style = MaterialTheme.typography.labelSmall,

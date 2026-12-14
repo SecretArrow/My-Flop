@@ -657,13 +657,20 @@ class ManualTaskOrchestrator(
     ): TaskResult {
         val kind = TaskKind.AGENT_SESSION
         val cfg = settings.snapshot()
-        // targets null → rencana buildPlan (saldo live + offer termurah);
-        // targets diberikan → bungkus PlanItem ringan tanpa offer lookup
-        // (runSession butuh offer; wallet tanpa offer gagal jujur "no_offer").
+        // v1.11.1 (audit 02 P1): targets diberikan → buildPlan untuk semua lalu
+        // filter ke targets — SEBELUMNYA PlanItem dibuat tanpa offer (offer=null)
+        // yang PASTI gagal "no_offer" di runSession (fitur setengah jadi).
         val items: List<AgentEngine.PlanItem> = if (targets != null) {
-            targets.map { w ->
-                AgentEngine.PlanItem(w, 0.0, 0.0, null, "planned")
+            val plan = try {
+                agent.buildPlan().filter { it.status == "planned" }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogHub.fail("task-manual buy: buildPlan gagal — ${e.message}")
+                emptyList()
             }
+            val wanted = targets.map { it.address }.toSet()
+            plan.filter { it.wallet.address in wanted }
         } else {
             agent.buildPlan().filter { it.status == "planned" }
         }

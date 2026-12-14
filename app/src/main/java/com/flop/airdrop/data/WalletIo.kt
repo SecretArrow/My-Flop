@@ -23,17 +23,24 @@ import java.util.Locale
  *  - FULL_ENCRYPTED: JSON array identik wallets.json Node — mnemonic &
  *    didPrivateKey dienkripsi enc:v2 (via WalletCrypto.toStorage, password =
  *    keystorePassword wallet), keystorePassword tetap plaintext (by design,
- *    sama seperti Node). Kompatibel dua arah dengan main.js.
+ *    sama seperti Node). Kompatibel dua arah dengan main.js. (v1.13: wrapper
+ *    checksum flop-wallets/2 DITOLAK di export — WalletIoTest integrator
+ *    mengunci array-root + paritas main.js; wrapper tetap DITERIMA import.)
  *  - PLAINTEXT: layout JSON sama tapi mnemonic & didPrivateKey polos.
  *    HATI-HATI: mode ini menaruh seed phrase polos di file — hanya untuk
  *    migrasi antar device, hapus file-nya setelah pindah.
  *  - CSV: header id,address,derivation,mnemonic,createdAt lalu satu baris
- *    per wallet (mnemonic di kolom terakhir).
+ *    per wallet (mnemonic di kolom terakhir) + baris terakhir
+ *    `# checksum: <sha256>` (v1.13, audit 03 P1 #7 — integritas terdeteksi
+ *    saat import; file lama tanpa checksum tetap diterima).
  *
- * Format import (deteksi berurutan):
- *  1. JSON — teks diawali '[' atau '{'; array di root atau di field root.
+ * Format import (deteksi berurutan — backward compatible):
+ *  1. JSON — teks diawali '[' atau '{'; array di root atau di field root
+ *     (termasuk wrapper flop-wallets/2 bila ada). Bila wrapper membawa
+ *     sha256 yang TIDAK cocok → semua wallet ditolak dengan error checksum.
  *  2. CSV — baris berkoma: layout export kita, address,mnemonic, atau
- *     mnemonic,address (header dilewati).
+ *     mnemonic,address (header + baris `# checksum:` dilewati; checksum
+ *     salah → error).
  *  3. Baris mnemonic polos tidak didukung — address WAJIB dan derive keypair
  *     tidak dilakukan saat import; baris tsb di-skip dengan petunjuk error.
  */
@@ -54,6 +61,13 @@ object WalletIo {
     private val MNEMONIC_WORD_COUNTS = setOf(12, 15, 18, 21, 24)
     private const val MAX_ERRORS = 10
 
+    /** v1.13 (audit 03 P1 #7): format wrapper export + baris checksum CSV. */
+    const val EXPORT_FORMAT = "flop-wallets/2"
+    private const val CSV_CHECKSUM_PREFIX = "# checksum: "
+
+    /** SHA-256 hex dari payload (digunakan untuk integritas file export). */
+    fun checksumOf(payload: String): String = Hashing.toHex(Hashing.sha256(payload.toByteArray(Charsets.UTF_8)))
+
     // ------------------------------------------------------------------
     // Export
     // ------------------------------------------------------------------
@@ -68,7 +82,13 @@ object WalletIo {
         }
     }
 
-    /** Render isi file export dari daftar wallet. Wallet input tidak dimutasi. */
+    /**
+     * Render isi file export dari daftar wallet. Wallet input tidak dimutasi.
+     * v1.13: CSV diakhiri baris `# checksum: …` — integritas file terdeteksi
+     * saat import (sebelumnya setengah-tulis → baris rusak di-skip senyap).
+     * JSON tetap array-root murni (paritas main.js + dikunci WalletIoTest;
+     * wrapper flop-wallets/2 tetap DITERIMA saat import bila ditemukan).
+     */
     fun export(wallets: List<Wallet>, mode: ExportMode): String = when (mode) {
         // copy() per wallet — toStorage memutasi objeknya, jangan sentuh daftar asli.
         ExportMode.FULL_ENCRYPTED -> flopJson.encodeToString(
@@ -88,6 +108,9 @@ object WalletIo {
                 csvField(w.mnemonic ?: ""); append(',')
                 csvField(w.createdAt); append('\n')
             }
+            // checksum dihitung atas semua baris SEBELUM baris ini, join "\n"
+            // (tanpa trailing newline — simetris dengan recompute di import).
+            append("$CSV_CHECKSUM_PREFIX${checksumOf(toString().trimEnd('\n'))}\n")
         }
     }
 
@@ -125,13 +148,29 @@ object WalletIo {
         return ctx.result()
     }
 
-    /** JSON: root array, atau object yang salah satu field-nya array wallet. */
+    /** JSON: root array, object wrapper flop-wallets/2, atau object yang
+     *  salah satu field-nya array wallet. Checksum wrapper (bila ada)
+     *  divalidasi dulu — file setengah-tulis ditolak utuh dengan pesan jelas. */
     private fun importJson(text: String, ctx: ImportCtx) {
         val root = try {
             jsonLoose.parseToJsonElement(text)
         } catch (e: Exception) {
             ctx.error("JSON tidak valid: ${e.message}")
             return
+        }
+        // v1.13: wrapper {"format","count","sha256","wallets":[…]} — validasi
+        // integritas SEBELUM wallet dibaca (backward compat: tanpa sha256
+        // wrapper diterima apa adanya; array root lama juga tetap jalan).
+        if (root is JsonObject && root.keys.containsAll(listOf("format", "wallets"))) {
+            val sha = (root["sha256"] as? JsonPrimitive)?.content
+            if (sha != null) {
+                val actual = checksumOf(jsonLoose.parseToJsonElement(root["wallets"].toString()).toString())
+                if (!sha.equals(actual, ignoreCase = true)) {
+                    ctx.error("checksum export tidak cocok — file rusak/tidak utuh (SHA-256 beda). " +
+                        "Ekspor ulang dari sumber aslinya.")
+                    return
+                }
+            }
         }
         val arrays: List<JsonArray> = when (root) {
             is JsonArray -> listOf(root)
@@ -217,12 +256,33 @@ object WalletIo {
         return try {
             SecretCipher.decrypt(raw, password) to null
         } catch (e: Exception) {
-            null to "$label gagal dekripsi: ${e.message}"
+            // v1.13 (audit 05 P1-3): pesan generik — raw AEADException.message
+            // (detail internal GCM) tidak dibawa ke UI (bisa jadi oracle format).
+            null to "$label gagal dekripsi (password salah atau file rusak)"
         }
     }
 
-    /** Non-JSON: CSV per baris + baris mnemonic polos. Pemisah baris CRLF aman (tiap baris di-trim). */
+    /** Non-JSON: CSV per baris + baris mnemonic polos. Pemisah baris CRLF aman
+     *  (tiap baris di-trim). Baris `# checksum: …` (v1.13) divalidasi terhadap
+     *  isi baris lainnya; salah → file ditolak utuh (bukan per-baris senyap). */
     private fun importLines(text: String, ctx: ImportCtx) {
+        // Pisahkan baris checksum (bila ada) dan validasi isinya dulu.
+        // Reccompute = semua baris lain join "\n" tanpa trailing newline —
+        // persis rumus export (toString().trimEnd('\n')).
+        val allLines = text.lines()
+        val checksumLineIdx = allLines.indexOfFirst { it.trim().startsWith(CSV_CHECKSUM_PREFIX) }
+        if (checksumLineIdx >= 0) {
+            val expected = allLines[checksumLineIdx].trim()
+                .removePrefix(CSV_CHECKSUM_PREFIX).trim()
+            val body = allLines.filterIndexed { i, _ -> i != checksumLineIdx }
+                .joinToString("\n")
+            val actual = checksumOf(body)
+            if (!expected.equals(actual, ignoreCase = true)) {
+                ctx.error("checksum export tidak cocok — file rusak/tidak utuh (SHA-256 beda). " +
+                    "Ekspor ulang dari sumber aslinya.")
+                return
+            }
+        }
         text.lines().forEachIndexed { n, raw ->
             val line = raw.trim()
             when {

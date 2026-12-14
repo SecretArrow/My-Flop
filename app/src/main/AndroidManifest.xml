@@ -6,7 +6,13 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- v1.12.1: dataSync salah untuk worker berhari-hari — kuota 6 jam/24 jam
+         (Android 15) + larangan start dari BOOT_COMPLETED (Android 15) +
+         crash ForegroundServiceDidNotStopInTimeException tanpa onTimeout().
+         Ganti specialUse (Android 14+): tidak kenal kuota 6 jam, TIDAK termasuk
+         daftar tipe yang diblokir dari BOOT_COMPLETED (behavior-changes-15).
+         Permission FOREGROUND_SERVICE_SPECIAL_USE menggantikan DATA_SYNC -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -59,10 +65,22 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
 
+        <!-- v1.12.1: specialUse (bukan dataSync) — worker dirancang jalan
+             berhari-hari; dataSync kena kuota 6 jam/24 jam di Android 15
+             (onTimeout → wajib stopSelf cepat) dan DILARANG dimulai dari
+             BOOT_COMPLETED. specialUse tidak punya kuota waktu dan tidak
+             termasuk daftar tipe yang diblokir dari BOOT_COMPLETED.
+             Runtime: promoteForeground() memakai SPECIAL_USE di API 34+,
+             fallback ke tanpa type di 26-33 (guard Build.VERSION).
+             Subtype wajib di bawah ini dilihat review Play Console. -->
         <service
             android:name=".service.FlopWorkerService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="continuous_airdrop_worker" />
+        </service>
 
         <!-- v1.9: AccessibilityService NATIVE untuk toggle Mode Pesawat.
              Deklarasi lengkap + benar (akar masalah lama v1.6: exported=false
@@ -99,19 +117,17 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <!-- v1.12.1: quickboot (HTC/Xiaomi/AOSP quick boot) — tanpa ini
+                     reboot cepat tidak memicu autostart (temuan P2-9). -->
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
 
-        <provider
-            android:name="androidx.startup.InitializationProvider"
-            android:authorities="${applicationId}.androidx-startup"
-            android:exported="false"
-            tools:node="merge"
-            xmlns:tools="http://schemas.android.com/tools">
-            <meta-data
-                android:name="androidx.work.WorkManagerInitializer"
-                android:value="androidx.startup"
-                tools:node="remove" />
-        </provider>
+        <!-- v1.12.1: WorkManager kini benar-benar dipakai (BootAutostartWorker
+             sebagai fallback start FGS dari boot, temuan P0-2/P1-8). Blok
+             <provider> yang me-remove WorkManagerInitializer HARUS hilang
+             supaya androidx.startup meng-initialize WorkManager otomatis —
+             tidak ada pemanggil WorkManager.initialize manual di kode. -->
     </application>
 </manifest>

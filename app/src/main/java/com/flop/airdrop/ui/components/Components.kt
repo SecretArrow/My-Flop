@@ -162,6 +162,9 @@ fun MonoText(
         style = MaterialTheme.typography.bodySmall,
         color = color,
         maxLines = maxLines,
+        // v1.12: overflow Ellipsis — teks panjang (alamat/tx/status) berakhir
+        // "…", bukan terpotong horizontal setengah huruf.
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         modifier = modifier,
     )
 }

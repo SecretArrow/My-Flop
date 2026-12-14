@@ -40,6 +40,11 @@ class TransferEngine(
         val spentFlop: Double = 0.0,
         val balanceBefore: Double = 0.0,
         val balanceAfter: Double = 0.0,
+        /** v1.11.1 (audit 02 P2): true bila poll verifikasi internal benar-benar
+         *  melihat perubahan on-chain (saldo turun / dest naik). ok=true +
+         *  verified=false berarti submit sukses tapi konfirmasi belum terlihat —
+         *  caller jangan mengklaim "X→Y" seolah tx mendarat. */
+        val verified: Boolean = false,
     )
 
     data class SpendPlan(
@@ -260,18 +265,20 @@ class TransferEngine(
 
         // 6) verifikasi: poll saldo sumber turun / tujuan naik (maks ~30s)
         var after = plan.balanceFlop
+        var verified = false
         for (i in 1..10) {
             delay(3000)
             after = liveBalanceFlop(plan.wallet.address, proxy)
-            if (after < plan.balanceFlop - plan.amountFlop * 0.5) break
+            if (after < plan.balanceFlop - plan.amountFlop * 0.5) { verified = true; break }
             val destBal = liveBalanceFlop(plan.destAddress, proxy)
-            if (destBal >= plan.amountFlop * 0.999) break
+            if (destBal >= plan.amountFlop * 0.999) { verified = true; break }
         }
         return TransferResult(
             ok = true, txHash = txHash,
             spentFlop = plan.amountFlop,
             balanceBefore = plan.balanceFlop,
             balanceAfter = after,
+            verified = verified,
         )
     }
 

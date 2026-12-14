@@ -33,6 +33,18 @@ data class SpendEntry(
     val error: String? = null,
     val createdAtMs: Long,
     val updatedAtMs: Long,
+    /**
+     * v1.13 (permintaan R2): nonce akun pengirim pada saat submit — kunci
+     * verifikasi deterministik on-chain (system_accountNextIndex > nilai ini
+     * = tx benar-benar terkirim), pengganti heuristik saldo dest yang bisa
+     * false-confirm. Null = entri lama pra-v1.13 (serialisasi backward-
+     * compat: ignoreUnknownKeys lama + default null → file lama tetap load).
+     */
+    val nonceAtSubmit: Long? = null,
+    /** v1.13 (permintaan R2): id run sesi/starter/refill pemilik entri —
+     *  dipakai idempotency POST non-idempoten (beli ulang hanya bila run
+     *  sama belum punya hasil). Null = entri pra-v1.13. */
+    val runId: String? = null,
 )
 
 /**
@@ -78,7 +90,9 @@ class SpendJournal(private val store: JsonStore) {
         nextId = (list.maxOfOrNull { it.id } ?: 0L) + 1L
     }
 
-    /** Tambah entri baru dengan status awal (default pending) + persist atomik. */
+    /** Tambah entri baru dengan status awal (default pending) + persist atomik.
+     *  v1.13: [nonceAtSubmit]/[runId] opsional (verifikasi on-chain + idempotency
+     *  run — dibaca RecoveryEngine/AgentEngine R2; default null = perilaku lama). */
     suspend fun append(
         walletId: Int,
         address: String,
@@ -88,6 +102,8 @@ class SpendJournal(private val store: JsonStore) {
         attempts: Int = 0,
         txHash: String? = null,
         error: String? = null,
+        nonceAtSubmit: Long? = null,
+        runId: String? = null,
     ): SpendEntry = mutex.withLock {
         val now = System.currentTimeMillis()
         val e = SpendEntry(
@@ -102,6 +118,8 @@ class SpendJournal(private val store: JsonStore) {
             error = error,
             createdAtMs = now,
             updatedAtMs = now,
+            nonceAtSubmit = nonceAtSubmit,
+            runId = runId,
         )
         val list = (_entries.value + e).takeLast(MAX_ENTRIES)
         persistLocked(list)

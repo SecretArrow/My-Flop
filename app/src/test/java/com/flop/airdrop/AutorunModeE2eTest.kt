@@ -83,7 +83,8 @@ class AutorunModeE2eTest {
     }
 
     private fun faucetMock(): FaucetEngine = mockk<FaucetEngine>(relaxed = true).also {
-        coEvery { it.singleClaim(any(), any(), any()) } answers {
+        // v1.11.1: 5-arg matcher — refill fase memanggil singleClaim(refill=true).
+        coEvery { it.singleClaim(any(), any(), any(), any(), any()) } answers {
             val w = firstArg<Wallet>()
             claimed.add(w.address)
             true

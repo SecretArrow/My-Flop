@@ -212,8 +212,10 @@ fun EndpointPane(onExit: () -> Unit) {
                     FlopBadge(if (sehat) "SEHAT" else "GAGAL", ok = sehat)
                     Spacer(Modifier.height(6.dp))
                 }
-                MonoText("timeout request: ${cfg.requestTimeoutSec}s", maxLines = 1)
-                MonoText("delay antar request: ${cfg.requestDelaySec}s", maxLines = 1)
+                // v1.12: requestTimeoutSec/requestDelaySec bertipe Double —
+                // tampil "60s"/"0.3s", bukan "60.0s".
+                MonoText("timeout request: ${cfg.requestTimeoutSec}s".replace(".0s", "s"), maxLines = 1)
+                MonoText("delay antar request: ${cfg.requestDelaySec}s".replace(".0s", "s"), maxLines = 1)
                 MonoText("retry backoff: ${cfg.retryBackoffSec}s (max ${cfg.maxRetryAttempts}x)", maxLines = 1)
                 FlopBadge("FAUCET CACHE ${cfg.faucetCacheSec}S", ok = true)
                 Spacer(

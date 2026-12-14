@@ -191,28 +191,40 @@ class ProxyRouter(private val store: JsonStore) {
 
     // ================= Blacklist TTL =================
 
+    /**
+     * Key blacklist per (aktivitas, proxy) — v1.13 FIX (audit 03 P2 #10):
+     * key kini MENYERTAKAN username. Dua proxy berbeda kredensial pada
+     * host:port sama (kunci cache client FlopNetwork sudah membedakan
+     * username sejak v1.10) tadinya saling menimpa blokir — satu gagal
+     * auth = keduanya diblokir / blokir satu menghapus blokir lainnya.
+     * Key internal (raw username tidak pernah keluar kelas; blockedSummary
+     * tetap memotong ke host:port).
+     */
+    private fun blockKey(activity: ProxyActivity, spec: ProxySpec): String =
+        "${activity.name}:${spec.scheme}://${spec.host}:${spec.port}/u=${spec.username ?: "-"}"
+
     /** Blokir proxy (per aktivitas) selama TTL — key internal raw, tidak keluar. */
     fun markFailed(activity: ProxyActivity, spec: ProxySpec?, ttlMs: Long = BLACKLIST_TTL_MS) {
         if (spec == null) return
-        blocked["${activity.name}:${spec.scheme}://${spec.host}:${spec.port}"] =
-            System.currentTimeMillis() + ttlMs
+        blocked[blockKey(activity, spec)] = System.currentTimeMillis() + ttlMs
     }
 
     fun isBlocked(activity: ProxyActivity, spec: ProxySpec): Boolean {
-        val deadline = blocked["${activity.name}:${spec.scheme}://${spec.host}:${spec.port}"]
-            ?: return false
+        val deadline = blocked[blockKey(activity, spec)] ?: return false
         if (System.currentTimeMillis() >= deadline) {
-            blocked.remove("${activity.name}:${spec.scheme}://${spec.host}:${spec.port}")
+            blocked.remove(blockKey(activity, spec))
             return false
         }
         return true
     }
 
-    /** Daftar proxy terblokir per aktivitas (raw DIREDAKSI — untuk UI/diagnostik). */
+    /** Daftar proxy terblokir per aktivitas (raw DIREDAKSI — untuk UI/diagnostik).
+     *  v1.13: key kini berisi /u=<username> — potong sebelum output. */
     fun blockedSummary(activity: ProxyActivity): List<String> =
         blocked.keys.filter { it.startsWith("${activity.name}:") }
-            .map { it.substringAfter(':') } // scheme://host:port — tanpa kredensial
-            .map { it.substringAfter("://") } // host:port
+            .map { it.substringAfter(':') }              // scheme://host:port/u=… (tanpa kredensial)
+            .map { it.substringBefore("/u=") }           // buang segmen username
+            .map { it.substringAfter("://") }            // host:port
             .sorted()
 
     // ================= Resolve utama =================

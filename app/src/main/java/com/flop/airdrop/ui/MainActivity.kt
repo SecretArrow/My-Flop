@@ -72,6 +72,12 @@ class MainActivity : ComponentActivity() {
                 FlopRoot()
             }
         }
+        // v1.12 (android R1): POST_NOTIFICATIONS runtime permission (API 33+)
+        // tidak pernah diminta di jalur normal — notifikasi progres worker
+        // (fitur inti) diam-diam tidak muncul di Android 13+ bila user tidak
+        // pernah membuka pane Permissions. ensurePermission no-op bila sudah
+        // granted / SDK < 33, aman dipanggil tiap onCreate.
+        com.flop.airdrop.service.Notifications.ensurePermission(this)
     }
 }
 
@@ -79,20 +85,22 @@ class MainActivity : ComponentActivity() {
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 // 4 tab utama yang selalu tampil langsung di bottom bar.
+// v1.12: label dikonsistenkan ke bahasa Indonesia (dulu campur EN/ID —
+// "Wallets/Worker/Settings" vs "Partisipan" di satu sheet).
 private val mainTabs = listOf(
-    Tab("dashboard", "Dashboard", Icons.Filled.Assessment),
-    Tab("wallets", "Wallets", Icons.Filled.Wallet),
+    Tab("dashboard", "Dasbor", Icons.Filled.Assessment),
+    Tab("wallets", "Dompet", Icons.Filled.Wallet),
     Tab("worker", "Worker", Icons.Filled.PlayCircle),
     Tab("ai", "AI", Icons.Filled.AutoAwesome),
 )
 
 // Tab sisanya — tidak lagi memakan slot bar bawah, dibuka lewat sheet "More".
 private val moreTabs = listOf(
-    Tab("miners", "Miners", Icons.Filled.Computer),
-    Tab("agent", "Agent", Icons.Filled.ReceiptLong),
+    Tab("miners", "Penambang", Icons.Filled.Computer),
+    Tab("agent", "Agen", Icons.Filled.ReceiptLong),
     Tab("participants", "Partisipan", Icons.Filled.Groups),
-    Tab("settings", "Settings", Icons.Filled.Settings),
-    Tab("logs", "Logs", Icons.Filled.Article),
+    Tab("settings", "Pengaturan", Icons.Filled.Settings),
+    Tab("logs", "Log", Icons.Filled.Article),
 )
 
 @Composable
@@ -140,8 +148,8 @@ private fun FlopRoot() {
                 NavigationBarItem(
                     selected = moreTabs.any { it.route == currentRoute },
                     onClick = { moreOpen = true },
-                    icon = { Icon(Icons.Filled.Apps, contentDescription = "More") },
-                    label = { Text("More") },
+                    icon = { Icon(Icons.Filled.Apps, contentDescription = "Lainnya") },
+                    label = { Text("Lainnya") },
                 )
             }
         },
@@ -191,7 +199,7 @@ private fun MoreSheet(
                 .padding(start = 20.dp, end = 8.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("More", style = MaterialTheme.typography.titleMedium)
+            Text("Lainnya", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onDismiss) { Text("Tutup") }
         }

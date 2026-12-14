@@ -22,7 +22,10 @@ class WalletManager(
 ) {
     private val keyring = Sr25519Keyring()
     private val random = SecureRandom()
-    private val pairCache = HashMap<String, KeyPairFlop>()
+    // v1.11.1 (audit 02 P2): ConcurrentHashMap — pairOf dipanggil dari banyak
+    // thread (faucet worker Dispatchers paralel, singleClaim autorun, recovery,
+    // manual ops). HashMap biasa race korupsi under concurrent put.
+    private val pairCache = java.util.concurrent.ConcurrentHashMap<String, KeyPairFlop>()
 
     /** Pair sr25519 wallet (cache per address). */
     fun pairOf(wallet: Wallet): KeyPairFlop {
@@ -113,6 +116,17 @@ class WalletManager(
         backup: Boolean,
     ): List<Wallet> {
         val wallets = store.loadWallets()
+        // v1.13 (audit 03 NEEDS-INTEGRATOR): wallets.json korup terdeteksi —
+        // seed lama masih bisa diselamatkan dari file .corrupt-*. JANGAN
+        // regen diam-diam (akan mengganti seed lama); gagal jujur supaya
+        // user pulihkan/import dulu.
+        if (store.lastCorruptFile == store.walletsFile.name) {
+            throw IllegalStateException(
+                "wallets.json korup terdeteksi — pemulihan manual diperlukan " +
+                    "(lihat ${store.lastCorruptFile}.corrupt-*); generate ulang akan " +
+                    "mengganti seed lama. Pulihkan/import dulu, lalu coba lagi."
+            )
+        }
         if (wallets.size > 0 && backup) store.backupTimestamped(store.walletsFile)
         if (wallets.size >= targetCount) return wallets
 

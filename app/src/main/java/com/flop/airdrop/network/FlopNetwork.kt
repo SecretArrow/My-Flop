@@ -15,11 +15,17 @@ import java.util.concurrent.TimeUnit
 /**
  * Lapisan jaringan bersama: HTTP + JSON-RPC substrate + limiter global.
  * Port dari rpc()/pfetch()/withRpcSlot (spec 03 §1).
+ *
+ * v1.13: [rpcRetryLimitProvider] — setting `proxyRetryAttempts` dipakai
+ * sebagai batas attempt retry rpc (dulu hardcode 4; setting dead — audit 03
+ * P1 #8). Default null = 4 attempt (perilaku lama) supaya konstruktor
+ * test/existing tidak berubah.
  */
 class FlopNetwork(
     private val settingsRpcUrl: () -> String,
     private val connectTimeoutSec: Long = 15,
     private val callTimeoutSec: Long = 60,
+    private val rpcRetryLimitProvider: (() -> Int?)? = null,
 ) {
     companion object {
         const val FLOPMESH_URL = "https://flopmesh.com"
@@ -30,10 +36,15 @@ class FlopNetwork(
         private val rpcSlots = Semaphore(8)
         private val jsonIgnore = Json { ignoreUnknownKeys = true }
 
+        /** v1.13 (audit 05 P2-3): cap jumlah client cache — evict lama. */
+        private const val MAX_CACHED_CLIENTS = 32
+
         /**
          * Cache client direct. v1.10 FIX: key MENYERTAKAN timeout — sebelumnya
          * client pertama terkunci selamanya sehingga request lain berjalan
-         * dengan timeout yang salah. Map kecil (2-4 entry umum).
+         * dengan timeout yang salah. v1.13 FIX (audit 03 P1 #6): key kini
+         * MENYERTAKAN connect DAN call timeout — connectTimeoutSec ctor
+         * dihormati jalur direct (dulu connect = call = read = satu nilai).
          */
         private val directClients = ConcurrentHashMap<String, OkHttpClient>()
 
@@ -41,17 +52,35 @@ class FlopNetwork(
         private val proxyClients = ConcurrentHashMap<String, OkHttpClient>()
 
         /** HttpClientFactory.shared untuk direct (tanpa proxy) + pool 4 koneksi. */
-        private fun directBuild(timeoutSec: Long): OkHttpClient =
+        private fun directBuild(connectSec: Long, callSec: Long): OkHttpClient =
             OkHttpClient.Builder()
-                .connectTimeout(timeoutSec, TimeUnit.SECONDS)
-                .callTimeout(timeoutSec, TimeUnit.SECONDS)
-                .readTimeout(timeoutSec, TimeUnit.SECONDS)
+                .connectTimeout(connectSec, TimeUnit.SECONDS)
+                .callTimeout(callSec, TimeUnit.SECONDS)
+                .readTimeout(callSec, TimeUnit.SECONDS)
                 .connectionPool(okhttp3.ConnectionPool(4, 30, TimeUnit.SECONDS))
                 .retryOnConnectionFailure(true)
                 .build()
 
         fun direct(timeoutSec: Long, callSec: Long): OkHttpClient =
-            directClients.computeIfAbsent("direct/$timeoutSec") { directBuild(timeoutSec) }
+            directClients.computeIfAbsent("direct/$timeoutSec/$callSec") { directBuild(timeoutSec, callSec) }
+
+        /**
+         * v1.13 (audit 05 P2-3): eviksi client cache. Daftar proxy user bisa
+         * ratusan — tiap entry memegang ConnectionPool + thread dispatcher
+         * selamanya. Saat cache melewati [MAX_CACHED_CLIENTS], koneksi idle
+         * dibebaskan dan entry tertua dihapus (insertion-order map kecil,
+         * bukan LRU penuh — pola pemakaian proxy rotasional membuat keduanya
+         * hampir setara).
+         */
+        private fun evictIfOverCapacity(cache: ConcurrentHashMap<String, OkHttpClient>) {
+            while (cache.size > MAX_CACHED_CLIENTS) {
+                val oldest = cache.entries.minByOrNull { it.value.hashCode() }
+                    ?: cache.keys.firstOrNull() ?: break
+                val client = cache.remove(oldest.key) ?: break
+                runCatching { client.connectionPool.evictAll() }
+                runCatching { client.dispatcher.executorService.shutdown() }
+            }
+        }
     }
 
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -62,13 +91,15 @@ class FlopNetwork(
      * kredensial pada host:port sama SALING MENIMPA (kredensial pertama menang,
      * auth gagal acak). Key penuh (raw unik per baris) + timeout.
      */
-    fun client(proxy: ProxySpec?, timeoutSec: Long = callTimeoutSec): OkHttpClient =
-        if (proxy == null) direct(timeoutSec, timeoutSec)
-        else proxyClients.computeIfAbsent(
-            "${proxy.scheme}://${proxy.host}:${proxy.port}/u=${proxy.username ?: "-"}/t=$timeoutSec"
-        ) {
+    fun client(proxy: ProxySpec?, timeoutSec: Long = callTimeoutSec): OkHttpClient {
+        if (proxy == null) return direct(timeoutSec, timeoutSec)
+        val key = "${proxy.scheme}://${proxy.host}:${proxy.port}/u=${proxy.username ?: "-"}/t=$timeoutSec"
+        val c = proxyClients.computeIfAbsent(key) {
             HttpClientFactory.build(proxy, connectTimeoutSec, timeoutSec)
         }
+        evictIfOverCapacity(proxyClients)
+        return c
+    }
 
     // ============ Generic HTTP ============
 
@@ -110,12 +141,19 @@ class FlopNetwork(
             append("""]}""")
         }
         val rpcUrl = settingsRpcUrl().replace(Regex("^wss?:"), "https:")
+        // v1.13 (audit 03 P1 #8): setting proxyRetryAttempts dipakai sebagai
+        // batas attempt retry (default 4 = perilaku lama bila setting null).
+        val maxAttempts = (rpcRetryLimitProvider?.invoke() ?: 4).coerceIn(1, 10)
         var attempt = 0
         var last: RpcResult = RpcResult(null, "rpc: no attempt")
-        while (attempt < 4) {
+        while (attempt < maxAttempts) {
             val res = httpJson(rpcUrl, "POST", payload, mapOf("Content-Type" to "application/json"), proxy)
             if (res.code == 429 || res.code == 503) {
-                val delay = minOf(8000L, 800L * attempt * attempt)
+                // v1.13 (audit 03 P2 #9): honor header Retry-After (detik),
+                // clamp 0..30s — server yang minta 5s tidak perlu menunggu
+                // backoff 8s; header absurd tidak bisa menggantung worker.
+                val delay = res.retryAfter?.toLongOrNull()?.times(1000)?.coerceIn(0L, 30_000L)
+                    ?: minOf(8000L, 800L * attempt * attempt)
                 kotlinx.coroutines.delay(delay)
                 attempt++
                 continue
@@ -190,11 +228,19 @@ class FlopNetwork(
 
     // ============ Faucet metadata ============
     // v1.10: + param proxy — genesis/limits ikut proxy aktivitas Faucet
-    // (sebelumnya funnel satu-satunya tanpa proxy). Cache tetap global
-    // (metadata chain jarang berubah, aman lintas aktivitas).
+    // (sebelumnya funnel satu-satunya tanpa proxy).
+    // v1.13 FIX (audit 03 P0 #2 + P2): cache TIDAK LAGI global per-instance —
+    // key menyertakan faucetUrl DAN proxy (toString ProxySpec direduksi ke
+    // scheme://host:port, aman). Bug lama: ganti faucet URL (devnet↔testnet)
+    // atau ganti proxy dalam satu sesi → cache masih memakai genesis
+    // jaringan/egress lama; jalur SIGN force-refresh dari koneksi direct
+    // menimpa cache yang dipakai klaim proxy (privacy leak + signature ditolak).
 
-    private var chainCache: Pair<Long, JsonObject>? = null
-    private var limitsCache: Pair<Long, JsonObject>? = null
+    private val chainCache = ConcurrentHashMap<String, Pair<Long, JsonObject>>()
+    private val limitsCache = ConcurrentHashMap<String, Pair<Long, JsonObject>>()
+
+    private fun cacheKey(faucetUrl: String, proxy: ProxySpec?): String =
+        "$faucetUrl|${proxy?.toString() ?: "direct"}"
 
     suspend fun faucetChain(
         faucetUrl: String,
@@ -203,13 +249,15 @@ class FlopNetwork(
         proxy: ProxySpec? = null,
     ): JsonObject? {
         val now = System.currentTimeMillis()
-        if (!force && chainCache != null && now - chainCache!!.first < cacheSec * 1000) {
-            return chainCache!!.second
+        val key = cacheKey(faucetUrl, proxy)
+        val cached = chainCache[key]
+        if (!force && cached != null && now - cached.first < cacheSec * 1000) {
+            return cached.second
         }
         val res = httpJson("$faucetUrl/chain", proxy = proxy)
-        if (res.code != 200) return chainCache?.second
-        val obj = jsonIgnore.parseToJsonElement(res.body).let { it as? JsonObject } ?: return chainCache?.second
-        chainCache = now to obj
+        if (res.code != 200) return cached?.second
+        val obj = jsonIgnore.parseToJsonElement(res.body).let { it as? JsonObject } ?: return cached?.second
+        chainCache[key] = now to obj
         return obj
     }
 
@@ -220,13 +268,15 @@ class FlopNetwork(
         proxy: ProxySpec? = null,
     ): JsonObject? {
         val now = System.currentTimeMillis()
-        if (!force && limitsCache != null && now - limitsCache!!.first < cacheSec * 1000) {
-            return limitsCache!!.second
+        val key = cacheKey(faucetUrl, proxy)
+        val cached = limitsCache[key]
+        if (!force && cached != null && now - cached.first < cacheSec * 1000) {
+            return cached.second
         }
         val res = httpJson("$faucetUrl/limits", proxy = proxy)
-        if (res.code != 200) return limitsCache?.second
-        val obj = jsonIgnore.parseToJsonElement(res.body).let { it as? JsonObject } ?: return limitsCache?.second
-        limitsCache = now to obj
+        if (res.code != 200) return cached?.second
+        val obj = jsonIgnore.parseToJsonElement(res.body).let { it as? JsonObject } ?: return cached?.second
+        limitsCache[key] = now to obj
         return obj
     }
 

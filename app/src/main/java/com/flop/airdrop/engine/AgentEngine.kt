@@ -101,8 +101,13 @@ class AgentEngine(
             parseOffers(res.body)
         }
 
-    /** Parse body offers (murni, tanpa network) — dipisah agar testabel. */
-    private fun parseOffers(body: String): List<Offer> = try {
+    /**
+     * Parse body offers (murni, tanpa network) — dipisah agar testabel.
+     * v1.12.1: internal (bukan private) supaya regresi test JVM dapat
+     * menguji parsing wei-string langsung (audit 03 P0) — tidak dipakai luar
+     * modul app selain test.
+     */
+    internal fun parseOffers(body: String): List<Offer> = try {
         // Format live flopmesh: {"data":[{"offer":{...}}]} — objek nyata
         // nested di bawah key "offer"; elemen langsung juga didukung.
         val root = json.parseToJsonElement(body).jsonObject
@@ -114,15 +119,20 @@ class AgentEngine(
                 ?: el as? JsonObject ?: return@mapNotNull null
             val minEscrowRaw = o["minEscrow"]?.jsonPrimitive?.content
                 ?: o["minEscrowFlop"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            // minEscrow live berupa wei-string ("580000000000000000")
-            // → konversi ke FLOP (18 decimals) bila nilainya sangat besar.
-            val minEscrow = minEscrowRaw.toDoubleOrNull()
-                ?: minEscrowRaw.toBigDecimalOrNull()?.let {
-                    // nilai > 1e12 dianggap wei (18 desimal) → FLOP
-                    if (it > java.math.BigDecimal(1e12)) {
-                        it.divide(java.math.BigDecimal.TEN.pow(18)).toDouble()
-                    } else it.toDouble()
-                } ?: return@mapNotNull null
+            // v1.12.1 (audit 03 P0): minEscrow live berupa STRING WEI
+            // ("890000000000000000") — toDoubleOrNull() BERHASIL mem-parse-nya
+            // sebagai 8.9e17 sehingga cabang BigDecimal wei→FLOP di bawahnya
+            // DEAD CODE dan semua offer ditolak offerUsable (minEscrow > batas)
+            // → pipeline spend/refill mati. Fix: parse BigDecimal dulu; nilai
+            // >= 1e12 pasti wei (18 desimal), bukan FLOP harfiah → /1e18.
+            // "890000000000000000" → 0.89 FLOP; "1.80" (minEscrowFlop live
+            // /api/miners) → 1.80 FLOP apa adanya.
+            val minEscrow = runCatching {
+                val bd = minEscrowRaw.toBigDecimal()
+                val v = if (bd >= java.math.BigDecimal(1_000_000_000_000L))
+                    bd.divide(java.math.BigDecimal.TEN.pow(18)) else bd
+                v.toDouble()
+            }.getOrNull() ?: return@mapNotNull null
             Offer(
                 id = o["id"]?.jsonPrimitive?.content ?: UUID.randomUUID().toString(),
                 miner = o["miner"]?.jsonPrimitive?.content
