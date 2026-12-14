@@ -67,7 +67,7 @@ fun AgentPane(onExit: () -> Unit) {
                         "spend = max(minimum ini, escrow penawaran), bukan sebanyak saldo wallet.",
                 )
                 DebouncedNumberField("Concurrency agent", cfg.agentConcurrency.toString()) {
-                    it.toIntOrNull()?.let { v -> state.edit { setAgentConcurrency(v.coerceIn(1, 16)) }
+                    it.toIntOrNull()?.let { v -> state.edit { setAgentConcurrency(v.coerceIn(1, 16)) } }
                 }
                 MonoText(
                     "Reserve saldo untuk fee: ${cfg.agentSpendReserve} FLOP — jangan diatur 0: " +
