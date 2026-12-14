@@ -141,8 +141,11 @@ class R2EngineRegressionTest {
         val dest = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
         // dest tidak pernah terlihat menerima (saldo 0) supaya heuristic dest
         // tidak men-toggle verified — yang diuji justru verified=false.
-        coEvery { net.freeBalance(dest, any()) } returns com.flop.airdrop.network.RpcResult(null, null)
+        // URUTAN PENTING (mockk last-wins): stub umum freeBalance(any()) harus
+        // dipasang DULU, stub khusus dest TERAKHIR — kalau terbalik, stub umum
+        // menimpa stub dest → destBal=10 → verified=true (assert gagal).
         coEvery { net.freeBalance(any(), any()) } returns com.flop.airdrop.network.RpcResult("0xdead", null)
+        coEvery { net.freeBalance(dest, any()) } returns com.flop.airdrop.network.RpcResult(null, null)
         coEvery { net.decodeFreeBalance(any()) } returns "10000000000000000000"
         coEvery { net.formatUnits(any(), any()) } returns "10" // saldo TIDAK turun
         coEvery { net.rpc("state_getRuntimeVersion", any(), any()) } returns com.flop.airdrop.network.RpcResult("""{"specVersion":"1014049","transactionVersion":"2"}""", null)

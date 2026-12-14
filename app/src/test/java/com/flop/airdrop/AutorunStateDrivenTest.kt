@@ -84,13 +84,13 @@ class AutorunStateDrivenTest {
         // langsung mencoba ulang state-driven (backoff 0 via cfg) dan sukses
         // (percobaan #2) → siklus menghasilkan aksi → jeda reaktif 5s.
         advanceTimeBy(1)
-        coVerify(atLeast = 1) { parts.faucetEngine.singleClaim(w, any(), any()) }
-        coVerify(exactly = 2) { parts.faucetEngine.singleClaim(any(), any(), any()) }
+        coVerify(atLeast = 1) { parts.faucetEngine.singleClaim(w, any(), any(), any(), any()) }
+        coVerify(exactly = 2) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
 
         // clock 5_001: siklus #2 datang setelah 5 detik REAKTIF (interval 60s
         // TIDAK ditunggu penuh) → klaim dipanggil LAGI (percobaan #3, sukses).
         advanceTimeBy(5_000)
-        coVerify(exactly = 3) { parts.faucetEngine.singleClaim(any(), any(), any()) }
+        coVerify(exactly = 3) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
 
         // wallet kini "sudah klaim hari ini": status success + lastAt hari ini
         w.faucetStatus = "success"
@@ -99,13 +99,13 @@ class AutorunStateDrivenTest {
         // clock 10_001: siklus #3 (reaktif) jalan — TIDAK mengklaim ulang
         // karena sudah sukses hari ini (SKIP_CLAIMED_TODAY).
         advanceTimeBy(5_000)
-        coVerify(exactly = 3) { parts.faucetEngine.singleClaim(any(), any(), any()) }
+        coVerify(exactly = 3) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
 
         // siklus #3 tanpa aksi → tunggu interval penuh 60s (siklus #4 due 70_001)
         advanceTimeBy(59_998) // clock 69_999 — siklus #4 belum tiba, jumlah tetap
-        coVerify(exactly = 3) { parts.faucetEngine.singleClaim(any(), any(), any()) }
+        coVerify(exactly = 3) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
         advanceTimeBy(3) // clock 70_002 — siklus #4 jalan, tetap skip (sudah klaim)
-        coVerify(exactly = 3) { parts.faucetEngine.singleClaim(any(), any(), any()) }
+        coVerify(exactly = 3) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
 
         engine.stop()
     }
@@ -125,7 +125,7 @@ class AutorunStateDrivenTest {
         engine.start()
         // t=1, siklus #1: klaim pertama sukses (percobaan #1) → ada aksi.
         advanceTimeBy(1)
-        coVerify(exactly = 1) { parts.faucetEngine.singleClaim(w, any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.singleClaim(w, any(), any(), any(), any()) }
         coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
 
         // clock 5_001: siklus #2 jalan REAKTIF (5s — bukan interval 60s) TAPI
@@ -134,13 +134,13 @@ class AutorunStateDrivenTest {
         // virtual tidak menggerakkannya → skip ini deterministik sepanjang test.
         advanceTimeBy(5_000)
         coVerify(exactly = 2) { parts.faucetEngine.checkAllBalances(any(), any()) }
-        coVerify(exactly = 1) { parts.faucetEngine.singleClaim(any(), any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
 
         // siklus #2 tanpa aksi → interval penuh; siklus #3 (due 65_001) tetap
         // diblok backoff — singleClaim tidak pernah bertambah.
         advanceTimeBy(60_000)
         coVerify(exactly = 3) { parts.faucetEngine.checkAllBalances(any(), any()) }
-        coVerify(exactly = 1) { parts.faucetEngine.singleClaim(any(), any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
 
         engine.stop()
     }
@@ -161,7 +161,7 @@ class AutorunStateDrivenTest {
         advanceTimeBy(30_000) // ±6 siklus penuh — semua harus skip terminal
 
         // SKIP_TERMINAL dicegah lebih dulu daripada CLAIM → klaim tak pernah jalan
-        coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any()) }
+        coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
         assertTrue(
             "beberapa siklus harus tetap jalan: ${engine.status.value.cycle}",
             engine.status.value.cycle >= 4,
@@ -185,11 +185,11 @@ class AutorunStateDrivenTest {
         // t=1, siklus #1: fase faucet meng-klaim wallet tanpa FLOP; fase refill
         // TIDAK menghantam ulang wallet yang sama (claimedThisCycle) → total 1.
         advanceTimeBy(1)
-        coVerify(exactly = 1) { parts.faucetEngine.singleClaim(w, any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.singleClaim(w, any(), any(), any(), any()) }
 
         // siklus #2 (reaktif): wallet masih belum klaim hari ini → dicoba lagi.
         advanceTimeBy(5_000)
-        coVerify(exactly = 2) { parts.faucetEngine.singleClaim(w, any(), any()) }
+        coVerify(exactly = 2) { parts.faucetEngine.singleClaim(w, any(), any(), any(), any()) }
         engine.stop()
     }
 
@@ -205,7 +205,7 @@ class AutorunStateDrivenTest {
 
         engine.start()
         advanceTimeBy(1) // siklus #1: fase REFILL memanggil singleClaim
-        coVerify(exactly = 1) { parts.faucetEngine.singleClaim(w, any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.singleClaim(w, any(), any(), any(), any()) }
         engine.stop()
     }
 
@@ -273,14 +273,14 @@ class AutorunStateDrivenTest {
         engine.start()
         advanceTimeBy(1) // siklus #1: saldo cukup + recovery idle → tanpa aksi
         coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
-        coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any()) }
+        coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
 
         advanceTimeBy(59_998) // t=59_999 — interval 60s belum habis: masih 1 siklus
         coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
 
         advanceTimeBy(2) // t=60_001 → interval habis → siklus #2
         coVerify(exactly = 2) { parts.faucetEngine.checkAllBalances(any(), any()) }
-        coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any()) }
+        coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
         engine.stop()
     }
 }

@@ -274,7 +274,12 @@ object WalletIo {
         if (checksumLineIdx >= 0) {
             val expected = allLines[checksumLineIdx].trim()
                 .removePrefix(CSV_CHECKSUM_PREFIX).trim()
+            // dropLastWhile blank: lines() pada file ber-trailing-newline
+            // menghasilkan elemen "" di akhir — tanpa ini body berbeda dari
+            // payload export (yang di-trimEnd '\n') → checksum SELALU dianggap
+            // tak cocok pada file hasil export sendiri (roundtrip gagal).
             val body = allLines.filterIndexed { i, _ -> i != checksumLineIdx }
+                .dropLastWhile { it.isBlank() }
                 .joinToString("\n")
             val actual = checksumOf(body)
             if (!expected.equals(actual, ignoreCase = true)) {
