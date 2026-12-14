@@ -380,8 +380,18 @@ class ManualTaskOrchestrator(
                     continue
                 }
             }
+            // v1.14.2 (crash fix): claim bisa melempar (ProxyUnavailable saat
+            // semua proxy ter-blacklist mid-task, decode, dsb.) — sebelumnya
+            // hanya try/finally sehingga exception menjalar sampai
+            // scope.launch UI dan mematikan app. Tangkap: wallet = FAIL,
+            // task lanjut ke wallet berikutnya.
             val (done, txHash) = try {
                 claim(w)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogHub.fail("task-manual $kind #${w.id}: error — ${e.message}")
+                false to null
             } finally {
                 if (mode == ExecMode.AIRPLANE_SERIAL) {
                     // release SELALU dipanggil (mirror AutorunEngine.gatedClaim)

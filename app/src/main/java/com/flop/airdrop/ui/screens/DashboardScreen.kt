@@ -321,7 +321,7 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         }
                     },
-                    onClick = { if (!busy) scope.launch { engine.manualOps.requestFaucet() } },
+                    onClick = { if (!busy) scope.launch(Dispatchers.IO) { engine.manualOps.requestFaucet() } },
                 )
                 FlopListRow(
                     leading = Icons.Filled.ShoppingCart,
@@ -355,7 +355,7 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         }
                     },
-                    onClick = { if (!busy) scope.launch { engine.manualOps.refill() } },
+                    onClick = { if (!busy) scope.launch(Dispatchers.IO) { engine.manualOps.refill() } },
                 )
                 FlopListRow(
                     leading = Icons.Filled.Paid,
@@ -366,7 +366,7 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         }
                     },
-                    onClick = { if (!busy) scope.launch { engine.manualOps.refreshBalances() } },
+                    onClick = { if (!busy) scope.launch(Dispatchers.IO) { engine.manualOps.refreshBalances() } },
                 )
                 if (busy) {
                     // Detail: alamat wallet yang diproses ditampilkan penuh.
@@ -548,7 +548,7 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 }
                 if (spendError == null && amt != null) {
                     showSpendDialog = false
-                    scope.launch {
+                    scope.launch(Dispatchers.IO) {
                         engine.manualOps.spendFlop(
                             address = spendFrom.ifBlank { null },
                             destAddress = dest,

@@ -435,7 +435,7 @@ fun WalletDetailScreen(address: String, onBack: () -> Unit) {
                             subtitle = "Klaim faucet hanya untuk wallet ini",
                             onClick = {
                                 if (!busy) {
-                                    scope.launch { engine.manualOps.requestFaucet(address) }
+                                    scope.launch(Dispatchers.IO) { engine.manualOps.requestFaucet(address) }
                                 }
                             },
                         )
@@ -445,7 +445,7 @@ fun WalletDetailScreen(address: String, onBack: () -> Unit) {
                             subtitle = "Klaim faucet ulang tanpa cek saldo — wallet ini",
                             onClick = {
                                 if (!busy) {
-                                    scope.launch { engine.manualOps.refill(address) }
+                                    scope.launch(Dispatchers.IO) { engine.manualOps.refill(address) }
                                 }
                             },
                         )
@@ -484,7 +484,7 @@ fun WalletDetailScreen(address: String, onBack: () -> Unit) {
                                     else -> null
                                 }
                                 if (spendError == null && amt != null) {
-                                    scope.launch {
+                                    scope.launch(Dispatchers.IO) {
                                         engine.manualOps.spendFlop(
                                             address = address,
                                             destAddress = dest,

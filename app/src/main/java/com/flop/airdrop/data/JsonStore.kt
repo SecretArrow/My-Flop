@@ -93,27 +93,35 @@ class JsonStore(private val context: Context) {
         val tmp = File(file.parentFile, file.name + ".tmp")
         // Tulis + fsync SEBELUM rename supaya isi tmp benar-benar sampai disk
         // (writeText tidak menjaminnya; power-loss → rename menempelkan file kosong).
-        java.io.RandomAccessFile(tmp, "rw").use { raf ->
-            raf.setLength(0)
-            raf.write(json.encodeToString(serializer, value).toByteArray(Charsets.UTF_8))
-            raf.fd.sync()
-        }
-        if (tmp.renameTo(file)) {
-            // .bak dibuat SETELAH rename sukses — window "tanpa backup" hilang:
-            // file lama valid barusan ter-rename; salin dari file baru itu.
-            runCatching {
-                val prevBak = File(file.parentFile, file.name + ".bak")
-                file.copyTo(prevBak, overwrite = true)
+        // v1.14.2 (worker-error fix): save kini best-effort — IOException (disk
+        // penuh, direktori hilang) tidak meledak ke loop worker sebagai
+        // "worker error (percobaan ke-N)" berulang; log keras + data .bak tetap.
+        try {
+            java.io.RandomAccessFile(tmp, "rw").use { raf ->
+                raf.setLength(0)
+                raf.write(json.encodeToString(serializer, value).toByteArray(Charsets.UTF_8))
+                raf.fd.sync()
             }
-            return
+            if (tmp.renameTo(file)) {
+                // .bak dibuat SETELAH rename sukses — window "tanpa backup" hilang:
+                // file lama valid barusan ter-rename; salin dari file baru itu.
+                runCatching {
+                    val prevBak = File(file.parentFile, file.name + ".bak")
+                    file.copyTo(prevBak, overwrite = true)
+                }
+                return
+            }
+            // rename gagal (filesystem aneh): fallback byte-copy + fsync (bukan
+            // writeText polos) — tetap durable, lalu bersihkan tmp.
+            java.io.FileOutputStream(file).use { fos ->
+                fos.write(tmp.readBytes())
+                fos.fd.sync()
+            }
+            tmp.delete()
+        } catch (e: Exception) {
+            runCatching { tmp.delete() }
+            logCorrupt(file, "save GAGAL — ${e.message ?: e.javaClass.simpleName}")
         }
-        // rename gagal (filesystem aneh): fallback byte-copy + fsync (bukan
-        // writeText polos) — tetap durable, lalu bersihkan tmp.
-        java.io.FileOutputStream(file).use { fos ->
-            fos.write(tmp.readBytes())
-            fos.fd.sync()
-        }
-        tmp.delete()
     }
 
     fun appendLine(file: File, line: String) {

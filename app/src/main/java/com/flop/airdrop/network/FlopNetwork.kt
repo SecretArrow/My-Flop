@@ -1,7 +1,9 @@
 package com.flop.airdrop.network
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -113,12 +115,17 @@ class FlopNetwork(
         headers: Map<String, String> = emptyMap(),
         proxy: ProxySpec? = null,
         timeoutSec: Long = callTimeoutSec,
-    ): HttpResult {
+    ): HttpResult = withContext(Dispatchers.IO) {
+        // v1.14.2 (crash fix): OkHttp execute() sinkron WAJIB di luar thread
+        // pemanggil — tombol manual (rememberCoroutineScope = Main) memanggil
+        // jalur ini langsung; di Main = NetworkOnMainThreadException → crash
+        // instan saat tombol "Request Faucet" ditekan. Bungkus IO sekali di
+        // sini membenarkan SEMUA call-site tanpa mengubah tanda fungsi.
         val req = Request.Builder().url(url)
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .method(method, body?.toRequestBody("application/json".toMediaType()))
             .build()
-        return try {
+        try {
             val resp = client(proxy, timeoutSec).newCall(req).execute()
             resp.use { r ->
                 val text = r.body?.string() ?: ""

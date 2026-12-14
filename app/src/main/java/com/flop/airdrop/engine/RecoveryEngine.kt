@@ -287,41 +287,61 @@ class RecoveryEngine(
         proxy: com.flop.airdrop.network.ProxySpec? = null,
     ): RecoveryOutcome {
         var confirmed = false
-        for (i in 1..VERIFY_MAX_TRIES) {
-            waitInterruptible(VERIFY_INTERVAL_MS)
-            if (stopFlag.get()) {
-                // stop saat menunggu konfirmasi — tx sudah tersubmit; tandai
-                // needs_review supaya user bisa verifikasi ulang nanti.
-                val entry = submitted.copy(
-                    status = SpendJournal.STATUS_NEEDS_REVIEW,
-                    error = "dihentikan user saat verifikasi — tx ${short(submitted.txHash)} sudah tersubmit",
-                    updatedAtMs = System.currentTimeMillis(),
-                )
-                journal.update(entry)
-                LogHub.warn("TX #${entry.id}: NEEDS_REVIEW — verifikasi dihentikan user")
-                return outcome(false, "Dihentikan saat verifikasi — tx sudah dikirim, cek ulang nanti", entry)
-            }
-            val src = transfer.liveBalanceFlop(submitted.address, proxy)
-            if (expectedAfter > 0.0 && src <= expectedAfter + submitted.amountFlop * 0.01) {
-                confirmed = true; break
-            }
-            // v1.11.1 (audit 02/03 P1): heuristik saldo absolut dest mudah
-            // FALSE-POSITIVE (dest menerima transfer lain / sudah kaya sejak
-            // awal → "confirmed" padahal tx tidak pernah mendarat → guard anti
-            // double-spend lalu MENOLAK re-spend selamanya → dana hilang).
-            // Pertajam: hanya percaya dest bila dest BUKAN wallet milik sendiri
-            // (wallet sendiri bisa menerima klaim faucet/refill dari sumber lain
-            // dalam window verifikasi) — dan bila expectedAfter tidak diketahui
-            // (verifyEntry, expectedAfter=0.0) minta saldo dest NAIK melebihi
-            // baseline-nya sendiri tidak bisa dibuktikan; jadi untuk dest milik
-            // sendiri hanya jalur src (expectedAfter) yang berlaku.
-            val destIsOwnWallet = ownAddresses.contains(submitted.dest)
-            if (!destIsOwnWallet) {
-                val destBal = transfer.liveBalanceFlop(submitted.dest, proxy)
-                if (destBal >= submitted.amountFlop * 0.999) {
+        // v1.14.2 (crash fix): seluruh polling dibungkus — liveBalanceFlop →
+        // freeBalance → systemAccountKey bisa melempar (alamat SS58 korup /
+        // decode hex) dan jalur ini berada DI LUAR try/catch submit di
+        // spendWithRecovery. Kegagalan verifikasi = needs_review (tx sudah
+        // tersubmit — tidak boleh jadi crash app / double-spend).
+        try {
+            for (i in 1..VERIFY_MAX_TRIES) {
+                waitInterruptible(VERIFY_INTERVAL_MS)
+                if (stopFlag.get()) {
+                    // stop saat menunggu konfirmasi — tx sudah tersubmit; tandai
+                    // needs_review supaya user bisa verifikasi ulang nanti.
+                    val entry = submitted.copy(
+                        status = SpendJournal.STATUS_NEEDS_REVIEW,
+                        error = "dihentikan user saat verifikasi — tx ${short(submitted.txHash)} sudah tersubmit",
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                    journal.update(entry)
+                    LogHub.warn("TX #${entry.id}: NEEDS_REVIEW — verifikasi dihentikan user")
+                    return outcome(false, "Dihentikan saat verifikasi — tx sudah dikirim, cek ulang nanti", entry)
+                }
+                val src = transfer.liveBalanceFlop(submitted.address, proxy)
+                if (expectedAfter > 0.0 && src <= expectedAfter + submitted.amountFlop * 0.01) {
                     confirmed = true; break
                 }
+                // v1.11.1 (audit 02/03 P1): heuristik saldo absolut dest mudah
+                // FALSE-POSITIVE (dest menerima transfer lain / sudah kaya sejak
+                // awal → "confirmed" padahal tx tidak pernah mendarat → guard anti
+                // double-spend lalu MENOLAK re-spend selamanya → dana hilang).
+                // Pertajam: hanya percaya dest bila dest BUKAN wallet milik sendiri
+                // (wallet sendiri bisa menerima klaim faucet/refill dari sumber lain
+                // dalam window verifikasi) — dan bila expectedAfter tidak diketahui
+                // (verifyEntry, expectedAfter=0.0) minta saldo dest NAIK melebihi
+                // baseline-nya sendiri tidak bisa dibuktikan; jadi untuk dest milik
+                // sendiri hanya jalur src (expectedAfter) yang berlaku.
+                val destIsOwnWallet = ownAddresses.contains(submitted.dest)
+                if (!destIsOwnWallet) {
+                    val destBal = transfer.liveBalanceFlop(submitted.dest, proxy)
+                    if (destBal >= submitted.amountFlop * 0.999) {
+                        confirmed = true; break
+                    }
+                }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // verifikasi error (RPC/decode) — tx SUDAH tersubmit: needs_review,
+            // jangan crash dan jangan re-spend.
+            val entry = submitted.copy(
+                status = SpendJournal.STATUS_NEEDS_REVIEW,
+                error = "verifikasi error: ${e.message ?: e.javaClass.simpleName}",
+                updatedAtMs = System.currentTimeMillis(),
+            )
+            journal.update(entry)
+            LogHub.fail("TX #${entry.id}: NEEDS_REVIEW — verifikasi error: ${e.message}")
+            return outcome(false, "Spend tersubmit tapi verifikasi error — cek ulang nanti", entry)
         }
         val entry = submitted.copy(
             status = if (confirmed) SpendJournal.STATUS_CONFIRMED else SpendJournal.STATUS_NEEDS_REVIEW,

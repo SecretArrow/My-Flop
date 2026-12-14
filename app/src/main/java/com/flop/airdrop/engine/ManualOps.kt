@@ -114,6 +114,28 @@ class ManualOps(
         }
     }
 
+    /**
+     * v1.14.2 (crash fix): eksekusi op manual dengan jaring-kestamatan —
+     * exception apa pun dari engine (proxy unavailable, RPC, wallet korup,
+     * decode alamat) diubah OpResult gagal + log, BUKAN exception ke
+     * scope.launch UI (Dispatchers.Main) yang mematikan app. Cancellation
+     * tetap diteruskan (stop/pause kooperatif).
+     */
+    private suspend fun runOpGuarded(
+        kind: String,
+        address: String?,
+        block: suspend () -> OpResult,
+    ): OpResult {
+        val r = try {
+            block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            publish(OpResult(kind, false, "$kind gagal: ${e.message ?: e.javaClass.simpleName}"))
+        }
+        return r
+    }
+
     private fun publish(r: OpResult): OpResult {
         LogHub.log(
             if (r.ok) LogHub.Tag.OK else LogHub.Tag.FAIL,
@@ -153,16 +175,18 @@ class ManualOps(
      */
     suspend fun runRecovery(
         onEachEntry: suspend (Long, String) -> Unit = { _, _ -> },
-    ): OpResult = runOp("recovery", null) {
-        val ok = recovery?.retryAllPending(5, onEachEntry) ?: 0
-        publish(OpResult(
-            "recovery", ok > 0,
-            when {
-                stopFlag.get() -> "Recovery dihentikan: $ok entri diproses"
-                ok > 0 -> "Recovery: $ok entri dipulihkan"
-                else -> "Recovery: tidak ada entri yang layak diproses"
-            },
-        ))
+    ): OpResult = runOpGuarded("recovery", null) {
+        runOp("recovery", null) {
+            val ok = recovery?.retryAllPending(5, onEachEntry) ?: 0
+            publish(OpResult(
+                "recovery", ok > 0,
+                when {
+                    stopFlag.get() -> "Recovery dihentikan: $ok entri diproses"
+                    ok > 0 -> "Recovery: $ok entri dipulihkan"
+                    else -> "Recovery: tidak ada entri yang layak diproses"
+                },
+            ))
+        }
     }
 
     // ============ FAUCET (tombol "Request Faucet") ============
@@ -171,7 +195,8 @@ class ManualOps(
      * Klaim faucet manual. Address null → semua wallet eligible (automatic)
      * atau wallet aktif (manual mode).
      */
-    suspend fun requestFaucet(address: String? = null): OpResult = runOp("faucet", address) {
+    suspend fun requestFaucet(address: String? = null): OpResult = runOpGuarded("faucet", address) {
+        runOp("faucet", address) {
         val cfg = settings.snapshot()
         val all = store.loadWallets()
         val targets: List<Wallet> = if (address != null) {
@@ -204,6 +229,7 @@ class ManualOps(
             detail = targets.joinToString("\n") { "#${it.id}: ${it.faucetStatus ?: "-"}" },
             txHash = targets.firstOrNull { it.faucetTxHash != null }?.faucetTxHash,
         ))
+        }
     }
 
     // ============ SPEND / BELANJA (tombol "Belanja FLOP") ============
@@ -216,7 +242,8 @@ class ManualOps(
         address: String? = null,
         destAddress: String,
         amountFlop: Double,
-    ): OpResult = runOp("spend", address) {
+    ): OpResult = runOpGuarded("spend", address) {
+        runOp("spend", address) {
         val cfg = settings.snapshot()
         val all = store.loadWallets()
         val wallet: Wallet = if (address != null) {
@@ -273,6 +300,7 @@ class ManualOps(
             } else "Spend gagal: ${res.error ?: "?"}",
             txHash = res.txHash,
         ))
+        }
     }
 
     // ============ REFILL (tombol "Refill") ============
@@ -281,7 +309,8 @@ class ManualOps(
      * Refill manual — klaim faucet ulang tanpa cek saldo (mirror menu 6.2).
      * Address null → semua wallet eligible serial (jeda agentFaucetMinIntervalSec).
      */
-    suspend fun refill(address: String? = null): OpResult = runOp("refill", address) {
+    suspend fun refill(address: String? = null): OpResult = runOpGuarded("refill", address) {
+        runOp("refill", address) {
         val cfg = settings.snapshot()
         val all = store.loadWallets()
         if (address != null) {
@@ -307,18 +336,21 @@ class ManualOps(
                 },
             ))
         }
+        }
     }
 
     // ============ BALANCES (tombol "Refresh Saldo") ============
 
-    suspend fun refreshBalances(): OpResult = runOp("balances", null) {
-        val result = faucet.checkAllBalances({ _, _ -> }, shouldStop = { stopFlag.get() })
-        val total = result.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum()
-        val stopped = stopFlag.get()
-        publish(OpResult(
-            "balances", true,
-            if (stopped) "Cek saldo dihentikan: %.4f FLOP (parsial)".format(total)
-            else "Saldo di-refresh: %.4f FLOP total".format(total),
-        ))
+    suspend fun refreshBalances(): OpResult = runOpGuarded("balances", null) {
+        runOp("balances", null) {
+            val result = faucet.checkAllBalances({ _, _ -> }, shouldStop = { stopFlag.get() })
+            val total = result.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum()
+            val stopped = stopFlag.get()
+            publish(OpResult(
+                "balances", true,
+                if (stopped) "Cek saldo dihentikan: %.4f FLOP (parsial)".format(total)
+                else "Saldo di-refresh: %.4f FLOP total".format(total),
+            ))
+        }
     }
 }

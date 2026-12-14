@@ -51,6 +51,7 @@ import com.flop.airdrop.ui.components.SectionCard
 import com.flop.airdrop.ui.components.StatusBanner
 import com.flop.airdrop.ui.isCompact
 import com.flop.airdrop.ui.showRaw
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
@@ -96,7 +97,7 @@ fun TaskManualCard() {
             subtitle = if (density.isCompact) null else "Klaim faucet semua wallet eligible",
             active = manual.busyKind == "faucet",
             enabled = !busy,
-            onClick = { scope.launch { engine.orchestrator.faucetTask() } },
+            onClick = { scope.launch(Dispatchers.IO) { engine.orchestrator.faucetTask() } },
         )
 
         TaskManualRow(
@@ -116,12 +117,12 @@ fun TaskManualCard() {
             TaskBuyForm(
                 busy = busy,
                 onSpend = { dest, amt ->
-                    scope.launch {
+                    scope.launch(Dispatchers.IO) {
                         // address null → wallet eligible otomatis (ManualOps).
                         engine.manualOps.spendFlop(destAddress = dest, amountFlop = amt)
                     }
                 },
-                onSession = { scope.launch { engine.orchestrator.buyTask() } },
+                onSession = { scope.launch(Dispatchers.IO) { engine.orchestrator.buyTask() } },
             )
         }
 
@@ -131,7 +132,7 @@ fun TaskManualCard() {
             subtitle = if (density.isCompact) null else "Pulihkan belanja gagal (jurnal + retry)",
             active = manual.busyKind == "recovery",
             enabled = !busy,
-            onClick = { scope.launch { engine.orchestrator.recoveryTask() } },
+            onClick = { scope.launch(Dispatchers.IO) { engine.orchestrator.recoveryTask() } },
         )
 
         TaskManualRow(
@@ -140,7 +141,7 @@ fun TaskManualCard() {
             subtitle = if (density.isCompact) null else "Klaim ulang faucet semua wallet",
             active = manual.busyKind == "refill",
             enabled = !busy,
-            onClick = { scope.launch { engine.orchestrator.refillTask() } },
+            onClick = { scope.launch(Dispatchers.IO) { engine.orchestrator.refillTask() } },
         )
 
         // ---------- Area progress (sembunyi saat idle) ----------

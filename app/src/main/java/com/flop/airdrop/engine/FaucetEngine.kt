@@ -165,6 +165,33 @@ class FaucetEngine(
         }
     }
 
+    /**
+     * v1.14.2 (crash fix): hasil resolve proxy untuk jalur KLAIM. Beda dengan
+     * [resolveProxy] (yang melempar ProxyUnavailableException): di sini
+     * Unavailable diubah gagal jujur per-wallet (unavailable=true + log),
+     * supaya exception tidak menjalar sampai scope.launch UI dan mematikan
+     * app saat tombol "Request Faucet"/"Refill" ditekan dengan toggle proxy
+     * aktif tapi list proxy kosong (default useProxy=true).
+     * Direct (proxy OFF) tetap spec=null, unavailable=false.
+     */
+    private class ClaimProxy(val spec: ProxySpec?, val unavailable: Boolean)
+
+    private suspend fun resolveProxyForClaim(
+        activity: com.flop.airdrop.network.ProxyActivity,
+        walletIdx: Int,
+        w: Wallet,
+    ): ClaimProxy {
+        val coord = coordinator
+            ?: return ClaimProxy(
+                if (settings.snapshot().useProxy) proxyPool?.next() else null, false)
+        return try {
+            ClaimProxy(coord.specOrNull(activity, walletIdx), false)
+        } catch (e: com.flop.airdrop.network.ProxyUnavailableException) {
+            LogHub.fail("#${w.id} ${short(w.address)} klaim dibatalkan — ${e.message}")
+            ClaimProxy(null, true)
+        }
+    }
+
     /** Laporkan kegagalan proxy ke router (blacklist TTL per aktivitas). */
     private fun reportProxyFailure(activity: com.flop.airdrop.network.ProxyActivity, p: ProxySpec?) {
         val coord = coordinator ?: return
@@ -267,7 +294,16 @@ class FaucetEngine(
 
     private fun persist(rs: RunState) {
         rs.updatedAt = Instant.now().toString()
-        kotlinx.coroutines.runBlocking { store.saveRunState(rs) }
+        // v1.14.2 (worker-error fix): IO disk gagal (storage penuh / fs aneh)
+        // tidak boleh meledak jadi "worker error (percobaan ke-N)" berulang —
+        // checkpoint terbaik-effort; runState di-memori tetap dipakai.
+        try {
+            kotlinx.coroutines.runBlocking { store.saveRunState(rs) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogHub.warn("run_state persist gagal: ${e.message}")
+        }
     }
 
     // ================= Worker =================
@@ -487,7 +523,14 @@ class FaucetEngine(
         }
         // v1.10: proxy FAUCET via coordinator (mode wallet_index/sequential,
         // toggle per-aktivitas). Fallback pool lama bila coordinator null.
-        var proxy = resolveProxy(ProxyActivityFAUCET, walletIndexOf(w), legacyPool = true)
+        // v1.14.2: Unavailable → gagal jujur wallet ini (worker tetap hidup),
+        // bukan exception yang meledak di loop worker per wallet.
+        val initial = resolveProxyForClaim(ProxyActivityFAUCET, walletIndexOf(w), w)
+        if (initial.unavailable) {
+            counters.fail.incrementAndGet()
+            return
+        }
+        var proxy = initial.spec
         var rounds = 0
         var attemptsTotal = 0
         val maxRounds = if (cfg.faucetMaxRounds <= 0) 1 else cfg.faucetMaxRounds
@@ -555,7 +598,10 @@ class FaucetEngine(
                             // adalah penolakan server, bukan kesalahan proxy —
                             // memutar proxy tidak membantu tapi menghabiskan cursor
                             // SEQUENTIAL dan membuat pola egress mudah dideteksi.
-                            proxy = resolveProxy(ProxyActivityFAUCET, walletIndexOf(w), legacyPool = true)
+                            // v1.14.2: re-resolve aman — Unavailable mengembalikan
+                            // null + log (klaim attempt berikut direct jujur TIDAK
+                            // terjadi: null di sini hanya dari proxy OFF).
+                            proxy = resolveProxyForClaim(ProxyActivityFAUCET, walletIndexOf(w), w).spec
                         }
                         // v1.7.1: delay retry generik kini memakai auto_retry_delay_sec
                         // (kunci v1.3.0 yang sebelumnya tidak pernah dibaca engine);
@@ -702,7 +748,13 @@ class FaucetEngine(
         }
         // v1.10: singleClaim dipakai faucet manual + REFILL (starter/autorun).
         // Refill path dikenali lewat param [refill]: resolve REFILL kalau true.
-        var proxy = resolveProxy(if (refill) ProxyActivityREFILL else ProxyActivityFAUCET, walletIndexOf(w), legacyPool = true)
+        // v1.14.2: ProxyUnavailable (toggle proxy aktif + list kosong/semua
+        // terblokir) → gagal jujur wallet ini (false), bukan exception yang
+        // menjalar ke scope.launch UI dan mematikan app.
+        val act0 = if (refill) ProxyActivityREFILL else ProxyActivityFAUCET
+        val initial = resolveProxyForClaim(act0, walletIndexOf(w), w)
+        if (initial.unavailable) return false
+        var proxy = initial.spec
         var attempt = 0
         while (attempt < maxAttempts) {
             if (shouldStop?.invoke() == true) {
@@ -739,7 +791,9 @@ class FaucetEngine(
                 outcome == "NET" -> {
                     if (coordinator == null) proxyPool?.markBad(proxy)
                     reportProxyFailure(act, proxy)
-                    proxy = resolveProxy(act, walletIndexOf(w), legacyPool = true)
+                    // v1.14.2: re-resolve aman (Unavailable → null + log, klaim
+                    // berikutnya tetap digate proxy-OFF vs gagal di awal).
+                    proxy = resolveProxyForClaim(act, walletIndexOf(w), w).spec
                     waitInterruptible(1000, shouldStop)
                 }
                 outcome in setOf("BUSY", "COOLDOWN", "PENDING", "RETRY") -> {
@@ -790,22 +844,36 @@ class FaucetEngine(
                         sem.withPermit {
                             var attempt = 0
                             var entry = com.flop.airdrop.data.BalanceEntry(w.address)
-                            while (attempt <= cfg.balanceRetryAttempts) {
-                                val res = lease.withNetworkOrDirect("balance:${w.address.take(8)}") {
-                                    network.freeBalance(w.address)
+                            // v1.14.2 (crash fix): alamat wallet korup (checksum
+                            // SS58 salah hasil import longgar) membuat
+                            // systemAccountKey → Ss58Codec.decode melempar
+                            // IllegalArgumentException; tanpa catch di sini
+                            // exception menjalar ke tombol "Refresh Saldo" dan
+                            // mematikan app. Catat sebagai error saldo wallet
+                            // tersebut, lanjut wallet lain.
+                            try {
+                                while (attempt <= cfg.balanceRetryAttempts) {
+                                    val res = lease.withNetworkOrDirect("balance:${w.address.take(8)}") {
+                                        network.freeBalance(w.address)
+                                    }
+                                    if (res.result != null) {
+                                        val raw = network.decodeFreeBalance(res.result)
+                                        entry = com.flop.airdrop.data.BalanceEntry(
+                                            w.address, res.result,
+                                            raw?.let { network.formatUnits(it) }
+                                        )
+                                        break
+                                    } else {
+                                        entry = com.flop.airdrop.data.BalanceEntry(w.address, null, null, res.error)
+                                        attempt++
+                                        if (attempt <= cfg.balanceRetryAttempts) delay(500L * attempt)
+                                    }
                                 }
-                                if (res.result != null) {
-                                    val raw = network.decodeFreeBalance(res.result)
-                                    entry = com.flop.airdrop.data.BalanceEntry(
-                                        w.address, res.result,
-                                        raw?.let { network.formatUnits(it) }
-                                    )
-                                    break
-                                } else {
-                                    entry = com.flop.airdrop.data.BalanceEntry(w.address, null, null, res.error)
-                                    attempt++
-                                    if (attempt <= cfg.balanceRetryAttempts) delay(500L * attempt)
-                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                entry = com.flop.airdrop.data.BalanceEntry(
+                                    w.address, null, null, e.message ?: e.javaClass.simpleName)
                             }
                             mutex.withLock { out[w.address] = entry }
                         }
