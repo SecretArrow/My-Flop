@@ -56,6 +56,7 @@ class WalletIoLegacyJsonTest {
     private fun s(o: JsonObject, key: String): String = o[key]!!.jsonPrimitive.content
 
     private val mnemonic12 = "bottom drive obey lake curtain smoke basket hold race lonely fit walk"
+    private val mnemonic12B = "veteran oyster this wagon canyon tape velvet mixed hero sand dilemma purse"
 
     private val legacyText: String get() = s(vectors, "walletsJsonV1LegacyText")
     private val masterKey: String get() = s(case("v1_master_hex64"), "masterKey")
@@ -186,6 +187,9 @@ class WalletIoLegacyJsonTest {
         )
 
         // Entri 2 — mode master/derivasi (derivation 50), faucet gagal.
+        // mnemonic SAMA dengan entri 1 — itu disengaja: dedup v1.14 = pasangan
+        // (mnemonic, derivation), bukan mnemonic saja, supaya file master-mode
+        // Node (satu master mnemonic, banyak wallet //N) tetap terimpor utuh.
         val w2 = wallets.first { it.id == 51 }
         assertEquals(50, w2.derivation)
         assertEquals("5Cr7LjsgiYk3urx4D5QKRqxp7D6EW3FkCFbVeXVRuUUCUjvy", w2.address)
@@ -219,9 +223,11 @@ class WalletIoLegacyJsonTest {
         assertTrue(a.did!!.startsWith("did:key:z6Mk"))
 
         // Entri 202 (old-old): mnemonic masih enc:v1 (key = master key),
-        // field DID tidak ada sama sekali.
+        // field DID tidak ada sama sekali. Mnemonic-nya BEDA dari entri 201 —
+        // keduanya derivation null, jadi dedup (mnemonic, derivation) menuntut
+        // mnemonic berbeda agar keduanya sah diimpor.
         val b = wallets.first { it.id == 202 }
-        assertEquals(mnemonic12, b.mnemonic)
+        assertEquals(mnemonic12B, b.mnemonic)
         assertTrue(
             "keystorePassword legacy kedua = hex-64",
             Regex("^[0-9a-fA-F]{64}$").matches(b.keystorePassword),

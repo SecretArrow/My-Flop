@@ -231,7 +231,8 @@ object WalletIo {
             ctx.skip("$label: mnemonic tidak valid (${wordCount(mnemonic)} kata, harus 12/15/18/21/24)")
             return
         }
-        if (isDuplicate(address, mnemonic, ctx)) {
+        val derivation = obj.int("derivation")
+        if (isDuplicate(address, mnemonic, derivation, ctx)) {
             ctx.skip()
             return
         }
@@ -239,7 +240,7 @@ object WalletIo {
             Wallet(
                 id = ctx.allocateId(obj.int("id")),
                 mnemonic = mnemonic,
-                derivation = obj.int("derivation"),
+                derivation = derivation,
                 address = address,
                 createdAt = obj.str("createdAt") ?: Instant.now().toString(),
                 userAgent = obj.str("userAgent"),
@@ -409,7 +410,8 @@ object WalletIo {
             ctx.skip("$label: mnemonic tidak valid (${wordCount(mnemonic)} kata, harus 12/15/18/21/24)")
             return
         }
-        if (isDuplicate(address, mnemonic, ctx)) {
+        val derivation = fields[2].trim().toIntOrNull()
+        if (isDuplicate(address, mnemonic, derivation, ctx)) {
             ctx.skip()
             return
         }
@@ -417,7 +419,7 @@ object WalletIo {
             Wallet(
                 id = ctx.allocateId(fields[0].trim().toIntOrNull()),
                 mnemonic = mnemonic,
-                derivation = fields[2].trim().toIntOrNull(),
+                derivation = derivation,
                 address = address,
                 createdAt = fields.getOrNull(4)?.trim()?.takeIf { it.isNotEmpty() } ?: Instant.now().toString(),
                 keystorePassword = randomHex64(),
@@ -435,7 +437,7 @@ object WalletIo {
             ctx.skip("$label: mnemonic tidak valid (${wordCount(mnemonic)} kata, harus 12/15/18/21/24)")
             return
         }
-        if (isDuplicate(address, mnemonic, ctx)) {
+        if (isDuplicate(address, mnemonic, null, ctx)) {
             ctx.skip()
             return
         }
@@ -490,9 +492,18 @@ object WalletIo {
 
     private fun isValidMnemonic(m: String): Boolean = wordCount(m) in MNEMONIC_WORD_COUNTS
 
-    /** Duplikat bila address sama, atau mnemonic sama dengan existing / baris sebelumnya. */
-    private fun isDuplicate(address: String, mnemonic: String?, ctx: ImportCtx): Boolean =
-        address in ctx.seenAddress || (mnemonic != null && mnemonic in ctx.seenMnemonic)
+    /**
+     * Duplikat bila address sama, ATAU pasangan (mnemonic, derivation) sudah ada.
+     * Mnemonic SAJA tidak cukup menandai duplikat: file master/derivasi Node
+     * memakai satu master mnemonic untuk banyak wallet dengan derivation
+     * berbeda (spec main.js §4/§5) dan semuanya wallet sah yang harus diimpor.
+     * Derivation null adalah kunci yang sah (mode one-seed: mnemonic = wallet
+     * itu sendiri). Dua entri ber-mnemonic sama dengan derivation sama pun
+     * tentu address-nya sama, jadi tetap tertangkap dedup address.
+     */
+    private fun isDuplicate(address: String, mnemonic: String?, derivation: Int?, ctx: ImportCtx): Boolean =
+        address in ctx.seenAddress ||
+            (mnemonic != null && ctx.seenMnDeriv.containsKey(mnemonic) && ctx.seenMnDeriv[mnemonic] == derivation)
 
     /** Baca field string longgar: primitive apa pun diterima; absen/null/kosong -> null. */
     private fun JsonObject.str(key: String): String? {
@@ -511,7 +522,12 @@ object WalletIo {
     private class ImportCtx(existing: List<Wallet>) {
         val out = existing.toMutableList()
         val seenAddress: MutableSet<String> = existing.map { it.address }.toMutableSet()
-        val seenMnemonic: MutableSet<String> = existing.mapNotNull { it.mnemonic }.toMutableSet()
+        // v1.14: (mnemonic → derivation) — mnemonic saja tidak menandai duplikat
+        // (file master/derivasi Node: satu master mnemonic, derivation beda).
+        // Derivation null adalah kunci sah (mode one-seed).
+        val seenMnDeriv: MutableMap<String, Int?> = mutableMapOf<String, Int?>().apply {
+            existing.filter { it.mnemonic != null }.forEach { put(it.mnemonic!!, it.derivation) }
+        }
         private val usedIds: MutableSet<Int> = existing.map { it.id }.toMutableSet()
         private var nextSeq = (existing.maxOfOrNull { it.id } ?: -1) + 1
         private val errors = mutableListOf<String>()
@@ -535,7 +551,7 @@ object WalletIo {
             out.add(wallet)
             imported++
             seenAddress.add(wallet.address)
-            wallet.mnemonic?.let { seenMnemonic.add(it) }
+            wallet.mnemonic?.let { seenMnDeriv[it] = wallet.derivation }
         }
 
         /** Lewati satu entri; msg null = duplikat biasa (skipped++ tanpa error terpisah). */
