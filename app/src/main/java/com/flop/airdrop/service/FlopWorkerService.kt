@@ -101,22 +101,23 @@ class FlopWorkerService : Service() {
          * dengan manifest. Fallback 26-33: 0 → startForeground dua-arg
          * (type specialUse baru ada di API 34; platform 26-33 tetap valid).
          */
-        private fun fgsRuntimeType(): Int =
+        fun fgsRuntimeType(): Int =
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             else 0
+    }
 
-        /**
-         * Versi startForeground sadar-versi (dipakai promoteForeground dan
-         * loop notifikasi): dengan type di 34+, tanpa type di 26-33.
-         * Idempotent — aman dipanggil berulang.
-         */
-        private fun startFgsTyped(id: Int, n: android.app.Notification) {
-            val t = fgsRuntimeType()
-            if (t != 0) {
-                startForeground(id, n, t)
-            } else {
-                startForeground(id, n)
-            }
+    /**
+     * Versi startForeground sadar-versi (dipakai promoteForeground dan
+     * loop notifikasi): dengan type di 34+, tanpa type di 26-33.
+     * Idempotent — aman dipanggil berulang. METHOD INSTANCE: butuh akses
+     * startForeground Service; helper di companion tidak melihat instance.
+     */
+    private fun startFgsTyped(id: Int, n: android.app.Notification) {
+        val t = fgsRuntimeType()
+        if (t != 0) {
+            startForeground(id, n, t)
+        } else {
+            startForeground(id, n)
         }
     }
 

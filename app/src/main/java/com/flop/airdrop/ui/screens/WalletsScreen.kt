@@ -128,6 +128,15 @@ fun WalletsScreen() {
     }
     val selected: Set<String> = cfg.selectedWalletAddresses
 
+    // v1.13: deklarasi harus di atas pemanggil — local function Kotlin tidak
+    // mendukung forward reference (DisposableEffect di bawah memanggil ini).
+    fun reload() {
+        scope.launch(Dispatchers.IO) {
+            val w = engine.store.loadWallets()
+            withContext(Dispatchers.Main) { wallets = w }
+        }
+    }
+
     // Refresh status izin setiap kali screen jadi aktif lagi (kembali dari
     // Settings "All files access" tidak memicu recompose apa pun).
     // v1.12: reload() juga dipanggil di sini — WalletDetailActivity bisa
@@ -145,12 +154,6 @@ fun WalletsScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun reload() {
-        scope.launch(Dispatchers.IO) {
-            val w = engine.store.loadWallets()
-            withContext(Dispatchers.Main) { wallets = w }
-        }
-    }
     // v1.12: side-effect dipindah keluar dari body komposisi — dulu
     // reload() dieksekusi tiap recomposisi (disk read berulang).
     LaunchedEffect(Unit) { reload() }

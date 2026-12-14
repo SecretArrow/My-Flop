@@ -74,9 +74,12 @@ class FlopNetwork(
          */
         private fun evictIfOverCapacity(cache: ConcurrentHashMap<String, OkHttpClient>) {
             while (cache.size > MAX_CACHED_CLIENTS) {
-                val oldest = cache.entries.minByOrNull { it.value.hashCode() }
-                    ?: cache.keys.firstOrNull() ?: break
-                val client = cache.remove(oldest.key) ?: break
+                // Tipe eksplisit: elvis `keys.firstOrNull()` dulu mencampur
+                // Map.Entry dengan String → `oldest` jadi Any? (Unresolved .key).
+                val oldest: MutableMap.MutableEntry<String, OkHttpClient>? =
+                    cache.entries.minByOrNull { it.value.hashCode() }
+                val key: String = oldest?.key ?: cache.keys.firstOrNull() ?: break
+                val client = cache.remove(key) ?: break
                 runCatching { client.connectionPool.evictAll() }
                 runCatching { client.dispatcher.executorService.shutdown() }
             }
