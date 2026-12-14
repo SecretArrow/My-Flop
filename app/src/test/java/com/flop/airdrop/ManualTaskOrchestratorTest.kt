@@ -95,22 +95,22 @@ class ManualTaskOrchestratorTest {
     private class FakeCoordinator(
         var enabled: Boolean = false,
         var unavailable: String? = null,
+        /** Spec yang dikembalikan resolve() saat tidak unavailable. */
+        private val assignedSpec: ProxySpec = ProxySpec(
+            raw = "http://p1.example.com:8080", scheme = "http",
+            host = "p1.example.com", port = 8080,
+        ),
     ) {
         fun asMock(): ProxyCoordinator {
             val m = mockk<ProxyCoordinator>()
             every { m.activityEnabled(any(), any()) } answers { enabled }
             coEvery { m.resolve(any(), any()) } answers {
                 unavailable?.let { throw ProxyUnavailableException(it) }
-                ProxyCoordinator.Resolution.Assigned(spec)
+                ProxyCoordinator.Resolution.Assigned(assignedSpec)
             }
             return m
         }
     }
-
-    private val spec = ProxySpec(
-        raw = "http://p1.example.com:8080", scheme = "http",
-        host = "p1.example.com", port = 8080,
-    )
 
     private fun snapshot(
         airplaneEnabled: Boolean = false,
