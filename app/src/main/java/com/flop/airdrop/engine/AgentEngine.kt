@@ -23,8 +23,9 @@ import java.util.UUID
  * Alur per wallet:
  * 1. Pre-cek saldo live (state_getStorage).
  * 2. Ambil signed offers dari flopmesh /api/session-offers; filter routable,
- *    capacity_fits, belum expired, minEscrow <= cap, maxDuration cukup.
- * 3. Dynamic spend: max-flop = min(cap, saldo - reserve) dan >= max(minFlop, minEscrow).
+ *    capacity_fits, belum expired, minEscrow <= batas penawaran, maxDuration cukup.
+ * 3. Spend: kebutuhan minimal = max(minFlop, minEscrow) — bukan drain maksimal
+ *    (v1.12; dulu min(cap, saldo-reserve) menguras saldo per wallet).
  * 4. Refill opsional (klaim faucet) bila saldo kurang.
  * 5. Jalankan sesi inference (chat completion via compute channel) — pada port
  *    native, gateway testnet tidak tersedia; sesi memakai endpoint inference
@@ -142,7 +143,10 @@ class AgentEngine(
     }
 
     fun offerUsable(o: Offer, cfg: AppSettings.Snapshot): Boolean {
-        if (o.minEscrow > cfg.agentMaxFlopCap) return false
+        // v1.12: batas ini utk PENAWARAN (dulu agentMaxFlopCap 9.9 dipakai
+        // ganda: filter penawaran + target drain per wallet). Hanya penawaran
+        // murah yang masuk daftar — penawaran mahal tak pernah dibeli.
+        if (o.minEscrow > cfg.agentOfferMaxEscrow) return false
         if (o.maxDurationSec < 60) return false
         if (o.expiresAt != null) {
             try {
@@ -204,11 +208,16 @@ class AgentEngine(
             } else 0.0
         }
 
-    /** Dynamic spend: min(cap, saldo - reserve) dan >= max(minFlop, minEscrow). */
+    /**
+     * v1.12: spend = KEBUTUHAN MINIMAL, bukan drain maksimal.
+     * Dulu: min(cap 9.9, saldo-reserve) → wallet menguras saldo sebanyak
+     * mungkin tiap sesi. Kini: max(agentMinFlop, minEscrow) — secukupnya utk
+     * offer terpilih; sisanya tetap di wallet utk belanja/voucher lain.
+     * Return null bila saldo tak cukup utk kebutuhan minimal + reserve.
+     */
     fun computeSpend(balanceFlop: Double, minEscrow: Double?, cfg: AppSettings.Snapshot): Double? {
         val need = maxOf(cfg.agentMinFlop, minEscrow ?: 0.0)
-        val maxSpend = minOf(cfg.agentMaxFlopCap, balanceFlop - cfg.agentSpendReserve)
-        return if (maxSpend >= need) maxSpend else null
+        return if (balanceFlop - cfg.agentSpendReserve >= need) need else null
     }
 
     // ================= Sesi =================

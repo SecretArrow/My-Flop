@@ -117,8 +117,8 @@ class AiActionRegistry(
         ),
         ToolSpec(
             "set_spend_settings",
-            "Ubah pengaturan spending agent. Semua arg opsional: max_flop_cap, min_flop, auto_spend_flop.",
-            """{"type":"object","properties":{"max_flop_cap":{"type":"number"},"min_flop":{"type":"number"},"auto_spend_flop":{"type":"number"}},"required":[]}""",
+            "Ubah pengaturan spending agent. Semua arg opsional: offer_max_escrow (batas escrow penawaran, default 2.0), min_flop (spend minimum per sesi), auto_spend_flop.",
+            """{"type":"object","properties":{"offer_max_escrow":{"type":"number"},"min_flop":{"type":"number"},"auto_spend_flop":{"type":"number"}},"required":[]}""",
         ),
         ToolSpec(
             "get_logs",
@@ -218,7 +218,7 @@ class AiActionRegistry(
             append("- worker faucet: ${engine.faucet.status.value.name} (run_state: ${rs.status}, cursor ${rs.cursor}/${rs.total}, cycle ${rs.cycle})\n")
             append("- miner watch: running=${mw.running}, miner KOSONG=${mw.freeCount}, total miner=${mw.miners.size}, auto-spend ok=${mw.autoSpendOkCount}\n")
             append("- autorun: ${if (cfg.autorun) "ON (interval ${cfg.autorunIntervalSec}s)" else "OFF"}\n")
-            append("- spend agent: cap %.2f, min %.2f, reserve %.2f FLOP\n".format(cfg.agentMaxFlopCap, cfg.agentMinFlop, cfg.agentSpendReserve))
+            append("- spend agent: batas penawaran %.2f, min %.2f, reserve %.2f FLOP\n".format(cfg.agentOfferMaxEscrow, cfg.agentMinFlop, cfg.agentSpendReserve))
         }
     }
 
@@ -409,7 +409,7 @@ class AiActionRegistry(
             append("PENGATURAN SAAT INI\n")
             append("- account mode: ${cfg.accountMode} (aktif: ${if (cfg.activeWalletAddress.isEmpty()) "-" else cfg.activeWalletAddress})\n")
             append("- autorun: ${cfg.autorun} (interval ${cfg.autorunIntervalSec}s)\n")
-            append("- agent: model=${cfg.agentModel}, cap=%.2f, min=%.2f, reserve=%.2f, concurrency=${cfg.agentConcurrency}\n".format(cfg.agentMaxFlopCap, cfg.agentMinFlop, cfg.agentSpendReserve))
+            append("- agent: model=${cfg.agentModel}, batas penawaran=%.2f, min=%.2f, reserve=%.2f, concurrency=${cfg.agentConcurrency}\n".format(cfg.agentOfferMaxEscrow, cfg.agentMinFlop, cfg.agentSpendReserve))
             append("- miner watch: enabled=${cfg.minerWatchEnabled} interval=${cfg.minerWatchIntervalSec}s autoSpend=${cfg.minerAutoSpend} autoSpendFlop=%.2f\n".format(cfg.minerAutoSpendFlop))
             append("- faucet: maxRounds=${cfg.faucetMaxRounds}, delay=${cfg.requestDelaySec}s, retry=${cfg.maxRetryAttempts}, proxy=${cfg.useProxy}\n")
             append("- AI: enabled=${cfg.aiEnabled}, provider=${cfg.aiProvider}\n")
@@ -418,14 +418,14 @@ class AiActionRegistry(
 
     /** set_spend_settings. */
     private suspend fun setSpendSettings(args: Args): String {
-        val maxCap = args.double("max_flop_cap")
+        val offerMax = args.double("offer_max_escrow")
         val minFlop = args.double("min_flop")
         val autoSpend = args.double("auto_spend_flop")
-        if (maxCap == null && minFlop == null && autoSpend == null) {
-            return "ERROR: tidak ada arg dikenal (max_flop_cap, min_flop, auto_spend_flop)"
+        if (offerMax == null && minFlop == null && autoSpend == null) {
+            return "ERROR: tidak ada arg dikenal (offer_max_escrow, min_flop, auto_spend_flop)"
         }
         val sb = StringBuilder("Pengaturan spend diubah:")
-        if (maxCap != null) { settings.setAgentMaxFlopCap(maxCap); sb.append(" max_flop_cap=%.2f".format(maxCap)) }
+        if (offerMax != null) { settings.setAgentOfferMaxEscrow(offerMax); sb.append(" offer_max_escrow=%.2f".format(offerMax)) }
         if (minFlop != null) { settings.setAgentMinFlop(minFlop); sb.append(" min_flop=%.2f".format(minFlop)) }
         if (autoSpend != null) { settings.setMinerAutoSpendFlop(autoSpend); sb.append(" auto_spend_flop=%.2f".format(autoSpend)) }
         LogHub.ok("AI aksi set_spend_settings: ${sb.toString().substringAfter(":")}")

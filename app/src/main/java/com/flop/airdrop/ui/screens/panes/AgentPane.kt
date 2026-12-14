@@ -46,22 +46,28 @@ fun AgentPane(onExit: () -> Unit) {
 
         item {
             SectionCard("Batas Belanja") {
-                DebouncedNumberField("Cap escrow maksimum (FLOP)", cfg.agentMaxFlopCap.toString(), decimal = true) {
+                DebouncedNumberField("Batas escrow penawaran (FLOP)", cfg.agentOfferMaxEscrow.toString(), decimal = true) {
                     it.replace(',', '.').toDoubleOrNull()?.let { v ->
-                        state.edit { setAgentMaxFlopCap(v.coerceIn(0.1, 100.0)) }
+                        state.edit { setAgentOfferMaxEscrow(v.coerceIn(0.1, 100.0)) }
                     }
                 }
+                HintText(
+                    "Hanya penawaran (offer) dengan escrow <= nilai ini yang dibeli — " +
+                        "default 2.0 FLOP: penawaran live termurah 0.49-0.89, aturan server " +
+                        "refill butuh spend compute-channel >= 0.425 FLOP. Dulu field ini berupa " +
+                        "\"cap 9.9\" yang dipakai ganda (filter penawaran + drain saldo per wallet).",
+                )
                 DebouncedNumberField("Spend minimum (FLOP)", cfg.agentMinFlop.toString(), decimal = true) {
                     it.replace(',', '.').toDoubleOrNull()?.let { v ->
                         state.edit { setAgentMinFlop(v.coerceIn(0.0, 100.0)) }
                     }
                 }
                 HintText(
-                    "Default 0.5 FLOP (v1.5) — wallet low-balance tetap bisa belanja saat ada " +
-                        "miner/offer cocok. Naikkan bila ingin hanya belanja di miner besar.",
+                    "Lantai spend per sesi (default 0.5) — sesi dibeli sekecil mungkin: " +
+                        "spend = max(minimum ini, escrow penawaran), bukan sebanyak saldo wallet.",
                 )
                 DebouncedNumberField("Concurrency agent", cfg.agentConcurrency.toString()) {
-                    it.toIntOrNull()?.let { v -> state.edit { setAgentConcurrency(v.coerceIn(1, 16)) } }
+                    it.toIntOrNull()?.let { v -> state.edit { setAgentConcurrency(v.coerceIn(1, 16)) }
                 }
                 MonoText(
                     "Reserve saldo untuk fee: ${cfg.agentSpendReserve} FLOP — jangan diatur 0: " +

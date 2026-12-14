@@ -325,10 +325,10 @@ class MinerWatchEngine(
         offersByMiner: Map<String, List<AgentEngine.Offer>>,
     ) {
         try {
-            if (cfg.agentMinFlop > cfg.agentMaxFlopCap) {
+            if (cfg.agentMinFlop > cfg.agentOfferMaxEscrow) {
                 LogHub.warn(
-                    "drain: agentMinFlop %.2f > cap %.2f — konfigurasi tidak valid, batal"
-                        .format(cfg.agentMinFlop, cfg.agentMaxFlopCap)
+                    "drain: agentMinFlop %.2f > batas penawaran %.2f — konfigurasi tidak valid, batal"
+                        .format(cfg.agentMinFlop, cfg.agentOfferMaxEscrow)
                 )
                 return
             }
@@ -360,10 +360,13 @@ class MinerWatchEngine(
                     break
                 }
 
-                // Offer termurah untuk TIAP miner kosong (offer di atas cap di-skip).
+                // Offer termurah utk TIAP miner kosong — offerUsable sudah
+                // memfilter minEscrow <= agentOfferMaxEscrow (v1.12), filter
+                // ganda di sini hanya utk defensif ( offersByMiner bisa berasal
+                // dari sweep lama saat setting berubah).
                 val targets = freeMiners.mapNotNull { m ->
                     currentOffers[m]
-                        ?.filter { agent.offerUsable(it, cfg) && it.minEscrow <= cfg.agentMaxFlopCap }
+                        ?.filter { agent.offerUsable(it, cfg) && it.minEscrow <= cfg.agentOfferMaxEscrow }
                         ?.minByOrNull { it.minEscrow }
                         ?.let { m to it }
                 }
@@ -383,10 +386,11 @@ class MinerWatchEngine(
                     if (sessions >= MAX_SESSIONS_PER_DRAIN) break
                     val (_, offer) = targets[idx++ % targets.size]
 
+                    // v1.12: spend = kebutuhan minimal (bukan drain) — cukup utk
+                    // offer terpilih; sisa saldo tetap di wallet.
                     var spend = maxOf(cfg.minerAutoSpendFlop, cfg.agentMinFlop)
-                        .coerceIn(cfg.agentMinFlop, cfg.agentMaxFlopCap)
                     if (offer.minEscrow > spend) {
-                        if (offer.minEscrow > cfg.agentMaxFlopCap) continue // > cap: skip offer
+                        if (offer.minEscrow > cfg.agentOfferMaxEscrow) continue // > batas penawaran: skip offer
                         spend = offer.minEscrow
                     }
 

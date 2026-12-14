@@ -61,7 +61,7 @@ class AppSettings(private val context: Context) {
         val didStorePrivateKey = booleanPreferencesKey("did_store_private_key")
         val backupOnOverwrite = booleanPreferencesKey("backup_on_overwrite")
         val agentModel = stringPreferencesKey("agent_model")
-        val agentMaxFlopCap = doublePreferencesKey("agent_max_flop_cap")
+        val agentOfferMaxEscrow = doublePreferencesKey("agent_offer_max_escrow")
         val agentMinFlop = doublePreferencesKey("agent_min_flop")
         val agentSpendReserve = doublePreferencesKey("agent_spend_reserve")
         val agentRepeatSec = intPreferencesKey("agent_repeat_sec")
@@ -194,7 +194,12 @@ class AppSettings(private val context: Context) {
         val didStorePrivateKey: Boolean = true,
         val backupOnOverwrite: Boolean = true,
         val agentModel: String = "qwen/qwen3-14b",
-        val agentMaxFlopCap: Double = 9.9,
+        /** v1.12: batas ESCROW PENAWARAN — hanya penawaran <= nilai ini yang
+         *  dibeli (dulu agent_max_flop_cap 9.9 dipakai ganda: filter penawaran
+         *  DAN target drain per wallet). Default 2.0 FLOP: penawaran live
+         *  termurah 0.49-0.89, aturan server refill butuh spend >= 0.425 —
+         *  2.0 menutup kebutuhan tanpa membeli penawaran mahal. */
+        val agentOfferMaxEscrow: Double = 2.0,
         /** v1.5: default diturunkan 4.5 → 0.5 — wallet low-balance tetap bisa
          *  belanja bila ada miner/offer yang cocok (mis. escrow 0.5 FLOP). */
         val agentMinFlop: Double = 0.5,
@@ -344,7 +349,7 @@ class AppSettings(private val context: Context) {
             didStorePrivateKey = p[Keys.didStorePrivateKey] ?: true,
             backupOnOverwrite = p[Keys.backupOnOverwrite] ?: true,
             agentModel = p[Keys.agentModel] ?: "qwen/qwen3-14b",
-            agentMaxFlopCap = p[Keys.agentMaxFlopCap] ?: 9.9,
+            agentOfferMaxEscrow = p[Keys.agentOfferMaxEscrow] ?: 2.0,
             agentMinFlop = p[Keys.agentMinFlop] ?: 0.5,
             agentSpendReserve = p[Keys.agentSpendReserve] ?: 0.1,
             agentRepeatSec = p[Keys.agentRepeatSec] ?: 86400,
@@ -447,7 +452,7 @@ class AppSettings(private val context: Context) {
     suspend fun setAutoStartOnBoot(v: Boolean) = set(Keys.autoStartOnBoot, v)
     suspend fun setMasterMnemonic(v: String) = set(Keys.masterMnemonic, v)
     suspend fun setOneSeedPerWallet(v: Boolean) = set(Keys.oneSeedPerWallet, v)
-    suspend fun setAgentMaxFlopCap(v: Double) = set(Keys.agentMaxFlopCap, v)
+    suspend fun setAgentOfferMaxEscrow(v: Double) = set(Keys.agentOfferMaxEscrow, v)
     suspend fun setAgentMinFlop(v: Double) = set(Keys.agentMinFlop, v)
     suspend fun setRequestTimeoutSec(v: Double) = set(Keys.requestTimeoutSec, v)
     suspend fun setMinerWatchEnabled(v: Boolean) = set(Keys.minerWatchEnabled, v)

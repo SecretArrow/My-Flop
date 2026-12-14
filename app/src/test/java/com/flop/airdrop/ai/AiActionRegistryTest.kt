@@ -254,12 +254,12 @@ class AiActionRegistryTest {
     fun `set_spend_settings memanggil semua setter yang diberikan`() = runBlocking {
         val res = registry.execute(
             "set_spend_settings",
-            """{"max_flop_cap":8.5,"min_flop":3.0,"auto_spend_flop":0.7}""",
+            """{"offer_max_escrow":1.5,"min_flop":3.0,"auto_spend_flop":0.7}""",
         )
-        coVerify(exactly = 1) { settings.setAgentMaxFlopCap(8.5) }
+        coVerify(exactly = 1) { settings.setAgentOfferMaxEscrow(1.5) }
         coVerify(exactly = 1) { settings.setAgentMinFlop(3.0) }
         coVerify(exactly = 1) { settings.setMinerAutoSpendFlop(0.7) }
-        assertTrue(res.contains("max_flop_cap=8.50"))
+        assertTrue(res.contains("offer_max_escrow=1.50"))
     }
 
     @Test
