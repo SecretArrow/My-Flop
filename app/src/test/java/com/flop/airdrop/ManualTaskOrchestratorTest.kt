@@ -182,7 +182,7 @@ class ManualTaskOrchestratorTest {
             coEvery { settingsMock.snapshot() } answers { cfg }
             coEvery { storeMock.loadWallets() } answers { wallets.toMutableList() }
             coEvery { storeMock.loadClaimStates() } returns mutableMapOf()
-            coEvery { faucetMock.singleClaim(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { faucetMock.singleClaim(any(), any(), any(), any(), any()) } coAnswers {
                 claimCalls.incrementAndGet()
                 claimGuardBypass.add(arg(4))
                 claimOk(firstArg())
@@ -347,7 +347,7 @@ class ManualTaskOrchestratorTest {
         )
         h.coordinator.enabled = true
         // wallet #2 gagal proxy (specOrNull lempar di dalam singleClaim):
-        coEvery { h.faucet.singleClaim(any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { h.faucet.singleClaim(any(), any(), any(), any(), any()) } coAnswers {
             h.claimCalls.incrementAndGet()
             val w: Wallet = firstArg()
             if (w.id == 2) throw ProxyUnavailableException("semua proxy faucet terblokir")
@@ -370,7 +370,7 @@ class ManualTaskOrchestratorTest {
             withCoordinator = true,
         )
         h.coordinator.enabled = true
-        coEvery { h.faucet.singleClaim(any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { h.faucet.singleClaim(any(), any(), any(), any(), any()) } coAnswers {
             h.claimCalls.incrementAndGet()
             throw ProxyUnavailableException("proxy faucet daftar kosong")
         }

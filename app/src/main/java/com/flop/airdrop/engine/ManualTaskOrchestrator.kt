@@ -175,9 +175,12 @@ class ManualTaskOrchestrator(
     /** Publish progress (null-safe; guard mutasi dari thread paralel). */
     private val publishMutex = Mutex()
 
-    private suspend fun publish(transform: (TaskProgress?) -> TaskProgress) {
+    private suspend fun publish(transform: (TaskProgress?) -> TaskProgress?) {
         publishMutex.withLock {
-            _progress.value = transform(_progress.value)
+            // transform null = tidak ada perubahan (progress belum dibuat /
+            // no-op saat idle) — pertahankan nilai lama; StateFlow menduplikasi
+            // nilai sama sehingga tidak ada emit palsu.
+            _progress.value = transform(_progress.value) ?: _progress.value
         }
     }
 
@@ -784,18 +787,20 @@ class ManualTaskOrchestrator(
                 }
                 // ProxyUnavailableException per entri → gagal jujur entri itu,
                 // entri lain lanjut (proxy lain / direct sesuai mode).
-                val outcome = try {
-                    recovery.retryEntry(e.id)
+                var outcome: RecoveryEngine.RecoveryOutcome? = null
+                var failMsg: String? = null
+                try {
+                    outcome = recovery.retryEntry(e.id)
                 } catch (ex: ProxyUnavailableException) {
-                    null to (ex.message ?: "proxy tidak tersedia")
+                    failMsg = ex.message ?: "proxy tidak tersedia"
                 }
-                val okEntry = outcome?.first?.ok == true
+                val okEntry = outcome?.ok == true
                 if (okEntry) ok++
                 val wp = WalletProgress(
                     e.walletId, e.address,
                     if (okEntry) WalletTaskStatus.OK else WalletTaskStatus.FAIL,
-                    outcome?.first?.message ?: outcome?.second,
-                    txHash = outcome?.first?.entry?.txHash,
+                    outcome?.message ?: failMsg ?: "gagal",
+                    txHash = outcome?.entry?.txHash,
                 )
                 pushWallet(wp, ok + skipped, i + 1, "Recovery entri #${e.id} ${if (okEntry) "OK" else "gagal"}")
                 onEach(wp)
