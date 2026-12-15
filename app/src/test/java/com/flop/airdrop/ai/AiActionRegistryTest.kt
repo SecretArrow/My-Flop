@@ -21,10 +21,13 @@ import com.flop.airdrop.engine.ManualTaskOrchestrator
 import com.flop.airdrop.engine.MinerWatchEngine
 import com.flop.airdrop.engine.RecoveryEngine
 import com.flop.airdrop.engine.WalletManager
+import io.mockk.capture
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.runs
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,6 +86,11 @@ class AiActionRegistryTest {
         Wallet(id = 2, address = "5FakeAddressAAAAAAAAAAAAAAAAAA", createdAt = "2026-01-02T00:00:00Z"),
     )
 
+    // v1.14.4 (fix CI): relaxed mock TIDAK menyimpan assignment properti var
+    // (getter selalu balik nilai kosong) — stub getter/setter
+    // recovery.ownWalletAddresses manual agar write/read round-trip.
+    private val ownWalletsCapture = mutableListOf<Set<String>>()
+
     @Before
     fun setup() {
         settings = mockk<AppSettings>(relaxed = true)
@@ -97,7 +105,14 @@ class AiActionRegistryTest {
         ipGuard = mockk<IpGuard>(relaxed = true)
         airplane = mockk<AirplaneModeRotator>(relaxed = true)
         spendJournal = mockk<SpendJournal>(relaxed = true)
+        ownWalletsCapture.clear()
         recovery = mockk<RecoveryEngine>(relaxed = true)
+        // v1.14.4 (fix CI): relaxed mock tidak menyimpan assignment var —
+        // getter membaca capture terakhir, setter menangkap nilainya.
+        every { recovery.ownWalletAddresses } answers {
+            ownWalletsCapture.lastOrNull() ?: emptySet<String>()
+        }
+        every { recovery.ownWalletAddresses = capture(ownWalletsCapture) } just runs
 
         every { engine.store } returns store
         every { engine.faucet } returns faucet
@@ -388,7 +403,11 @@ class AiActionRegistryTest {
     @Test
     fun `generate_wallets menambah wallet via ensureWallets`() = runBlocking {
         val live = wallets.toMutableList()
-        coEvery { store.loadWallets() } answers { live }
+        // v1.14.4 (fix CI): loadWallets HARUS balik COPY per panggilan — kalau
+        // instance sama, `before` dan hasil ensureWallets alias satu list dan
+        // `made = after.size - before.size` selalu 0 (produksi: list baru tiap
+        // baca file, jadi aliasing ini hanya bug test).
+        coEvery { store.loadWallets() } answers { live.toMutableList() }
         coEvery { walletManager.ensureWallets(any(), any(), any(), any(), any(), any()) } coAnswers {
             val target = firstArg<Int>()
             while (live.size < target) {
@@ -422,7 +441,9 @@ class AiActionRegistryTest {
         val m12 = "bottom drive obey lake curtain smoke basket hold race lonely fit walk"
         val newAddr = "5ImportWalletAddressXXXXXXXXXXXXXXXXXXXX"
         val live = wallets.toMutableList()
-        coEvery { store.loadWallets() } answers { live }
+        // v1.14.4 (fix CI): balik COPY per panggilan (lihat catatan di test
+        // generate_wallets — aliasing membuat hitungan sebelum/sesudah meleset).
+        coEvery { store.loadWallets() } answers { live.toMutableList() }
         coEvery { walletManager.importFromText(any(), any(), any(), any()) } coAnswers {
             val list = secondArg<MutableList<Wallet>>()
             list.add(
@@ -458,7 +479,9 @@ class AiActionRegistryTest {
         coEvery { walletManager.importFromText(any(), any(), any(), any()) } returns Pair(0, 1)
         val res = registry.execute("import_wallet", """{"mnemonic":"bogus phrase text"}""")
         assertTrue(res.contains("0 wallet baru"))
-        assertEquals(null, recovery.ownWalletAddresses)
+        // v1.14.4 (fix CI): nilai awal properti recovery = SET KOSONG (bukan
+        // null) — relaxed+capture stub getter default ke emptySet.
+        assertTrue(recovery.ownWalletAddresses.isEmpty())
         assertTrue(registry.execute("import_wallet", "{}").startsWith("ERROR"))
     }
 
@@ -467,7 +490,8 @@ class AiActionRegistryTest {
     @Test
     fun `delete_wallet menghapus wallet dan membersihkan data`() = runBlocking {
         val live = wallets.toMutableList()
-        coEvery { store.loadWallets() } answers { live }
+        // v1.14.4 (fix CI): balik COPY per panggilan (anti-aliasing).
+        coEvery { store.loadWallets() } answers { live.toMutableList() }
         coEvery { store.loadVouchers() } returns mapOf(
             wallets[1].address to VoucherWalletEntry(voucherFlop = 0.5),
         )
