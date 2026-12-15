@@ -6,6 +6,8 @@ import com.flop.airdrop.engine.FlopEngine
 import com.flop.airdrop.engine.LogHub
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -187,8 +189,11 @@ class AiOrchestrator(
                     while (j < res.toolCalls.size && isReadOnlyTool(res.toolCalls[j].name)) {
                         batch.add(res.toolCalls[j]); j++
                     }
-                    val results = kotlinx.coroutines.coroutineScope {
-                        batch.map { c -> kotlinx.coroutines.async { c to registry.execute(c.name, c.argsJson) } }
+                    // v1.14.4 (fix CI): async/coroutineScope adalah EXTENSION
+                    // function — tidak boleh dipanggil fully-qualified, wajib
+                    // di-import dan dipanggil dengan nama pendek.
+                    val results = coroutineScope {
+                        batch.map { c -> async { c to registry.execute(c.name, c.argsJson) } }
                             .map { it.await() }
                     }
                     for ((c, result) in results) {

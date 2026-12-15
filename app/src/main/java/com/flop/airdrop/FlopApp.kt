@@ -65,14 +65,17 @@ class FlopApp : Application() {
      */
     val aiSessions: com.flop.airdrop.ai.AiSessionManager by lazy {
         val e = engine
-        com.flop.airdrop.ai.AiSessionManager(e.scope) { id, sessionScope ->
+        // v1.14.4 (fix CI): factory WAJIB named argument — trailing lambda
+        // akan terikat ke parameter TERAKHIR constructor (clock), bukan ke
+        // orchestratorFactory, sehingga inferensi type gagal total.
+        com.flop.airdrop.ai.AiSessionManager(scope = e.scope, orchestratorFactory = { _, sessionScope ->
             com.flop.airdrop.ai.AiOrchestrator(
                 settings = e.settings,
                 engine = e,
                 registry = com.flop.airdrop.ai.AiActionRegistry(e, e.settings),
                 scope = sessionScope,
             )
-        }
+        })
     }
 
     override fun onCreate() {

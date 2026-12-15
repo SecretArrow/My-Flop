@@ -1122,7 +1122,9 @@ class AiActionRegistry(
      * rotasi pesawat — semua dari StateFlow/snapshot yang bersih (tidak ada
      * probing network baru).
      */
-    private fun proxyStatus(): String {
+    // v1.14.4 (fix CI): suspend — settings.snapshot() hanya boleh dipanggil
+    // dari coroutine; pemanggilnya di execute() memang suspend semua.
+    private suspend fun proxyStatus(): String {
         val cfg = settings.snapshot()
         val guard = engine.ipGuard.state.value
         val rot = engine.airplane.state.value
