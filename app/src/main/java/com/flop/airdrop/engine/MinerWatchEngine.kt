@@ -595,17 +595,21 @@ class MinerWatchEngine(
      * field tersebut → null (heuristik ROI historis dipakai advisor).
      * Pembacaan longgar multi-key, defensif (exception diabaikan).
      */
-    private fun advisorRewardOf(o: AgentEngine.Offer): Double? = try {
-        val keys = listOf("reward", "rewardFlop", "yield", "yieldRate", "rate", "payout", "pricePerVoucher")
-        for (k in keys) {
-            val el = o.raw[k] ?: continue
-            val p = el as? JsonPrimitive ?: continue
-            val v = p.content.trim().toDoubleOrNull() ?: continue
-            if (v > 0.0) return v
+    private fun advisorRewardOf(o: AgentEngine.Offer): Double? {
+        // v1.14.3 (fix CI): block body — expression body tidak boleh memuat
+        // `return` non-local; loop multi-key ini perlu early-return eksplisit.
+        return try {
+            val keys = listOf("reward", "rewardFlop", "yield", "yieldRate", "rate", "payout", "pricePerVoucher")
+            for (k in keys) {
+                val el = o.raw[k] ?: continue
+                val p = el as? JsonPrimitive ?: continue
+                val v = p.content.trim().toDoubleOrNull() ?: continue
+                if (v > 0.0) return v
+            }
+            null
+        } catch (_: Exception) {
+            null
         }
-        null
-    } catch (_: Exception) {
-        null
     }
 
     /**

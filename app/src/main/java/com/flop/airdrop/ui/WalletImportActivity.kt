@@ -1,5 +1,6 @@
 package com.flop.airdrop.ui
 
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -138,7 +140,7 @@ fun WalletImportScreen(onBack: () -> Unit) {
                                 // v1.14.3: kabari pemanggil (tab Wallets reload
                                 // daftar via ON_RESUME) hanya bila benar-benar
                                 // ada wallet baru tersimpan.
-                                if (saved) (context as? WalletImportActivity)?.setResult(RESULT_OK)
+                                if (saved) (context as? WalletImportActivity)?.setResult(Activity.RESULT_OK)
                             }
                         }
                         .onFailure { e ->
@@ -235,7 +237,7 @@ fun WalletImportScreen(onBack: () -> Unit) {
                                         importText = ""; showImport = false
                                         // v1.14.3: hasil OK hanya bila ada wallet baru
                                         // tersimpan (tab Wallets reload via ON_RESUME).
-                                        if (saved) (context as? WalletImportActivity)?.setResult(RESULT_OK)
+                                        if (saved) (context as? WalletImportActivity)?.setResult(Activity.RESULT_OK)
                                     }
                                 } catch (e: Exception) {
                                     withContext(Dispatchers.Main) {
