@@ -21,7 +21,6 @@ import com.flop.airdrop.engine.ManualTaskOrchestrator
 import com.flop.airdrop.engine.MinerWatchEngine
 import com.flop.airdrop.engine.RecoveryEngine
 import com.flop.airdrop.engine.WalletManager
-import io.mockk.capture
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -108,7 +107,8 @@ class AiActionRegistryTest {
         ownWalletsCapture.clear()
         recovery = mockk<RecoveryEngine>(relaxed = true)
         // v1.14.4 (fix CI): relaxed mock tidak menyimpan assignment var —
-        // getter membaca capture terakhir, setter menangkap nilainya.
+        // getter membaca capture terakhir (properti di RecoveryEngine nullable
+        // dengan custom getter emptySet, jadi null <=> kosong).
         every { recovery.ownWalletAddresses } answers {
             ownWalletsCapture.lastOrNull() ?: emptySet<String>()
         }
@@ -479,9 +479,9 @@ class AiActionRegistryTest {
         coEvery { walletManager.importFromText(any(), any(), any(), any()) } returns Pair(0, 1)
         val res = registry.execute("import_wallet", """{"mnemonic":"bogus phrase text"}""")
         assertTrue(res.contains("0 wallet baru"))
-        // v1.14.4 (fix CI): nilai awal properti recovery = SET KOSONG (bukan
-        // null) — relaxed+capture stub getter default ke emptySet.
-        assertTrue(recovery.ownWalletAddresses.isEmpty())
+        // v1.14.4 (fix CI): properti recovery nullable (Set<String>?) —
+        // cek null/empty dengan isNullOrEmpty.
+        assertTrue(recovery.ownWalletAddresses.isNullOrEmpty())
         assertTrue(registry.execute("import_wallet", "{}").startsWith("ERROR"))
     }
 
