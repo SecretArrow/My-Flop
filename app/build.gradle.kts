@@ -19,8 +19,8 @@ android {
         applicationId = "com.flop.airdrop"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.16.0"
+        versionCode = 25
+        versionName = "1.16.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // FLOP_AUTO_MINER_SPEND (default true): automatic miner monitoring &
