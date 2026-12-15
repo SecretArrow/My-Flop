@@ -181,7 +181,12 @@ object SpendAdvisor {
         for (o in input.offers) {
             val reject = firstRejectReason(o, input, cap, roiHistoris, saldo)
             if (reject != null) {
-                if (bestReject == null) bestReject = "$reject (offer ${o.miner} %.2f FLOP)".format(o.minEscrow)
+                // v1.14.3 (fix CI): reject dari firstRejectReason SUDAH diformat
+                // penuh (mengandung literal '%' dari '%.2f' dsb.) — kalau
+                // di-string-template lagi dengan .format() akan memicu
+                // UnknownFormatConversionException di runtime. Susun dengan
+                // interpolasi polos, tanpa .format() kedua.
+                if (bestReject == null) bestReject = "$reject (offer ${o.miner} ${"%.2f".format(o.minEscrow)} FLOP)"
                 continue
             }
             val imbal = estimateReward(o, roiHistoris) ?: continue
@@ -202,9 +207,14 @@ object SpendAdvisor {
         if (candidates.isEmpty()) {
             val r = bestReject ?: "semua offer ditolak (tidak ada kandidat menguntungkan)"
             val waiting = r.contains("batas penawaran")
+            // v1.14.3 (fix CI): r bisa mengandung '%' literal (mis. "(%.0f%%
+            // margin belum tercapai)") — jangan gabungkan ke template
+            // .format() kedua; interpolasi nilai langsung.
+            val totalS = "%.2f".format(totalSaldo)
+            val totalV = "%.2f".format(totalVoucher)
             return advice(
                 if (waiting) "WAIT" else "SKIP", null, null, null,
-                r + " — total saldo %.2f FLOP, voucher %.2f FLOP.".format(totalSaldo, totalVoucher),
+                "$r — total saldo $totalS FLOP, voucher $totalV FLOP.",
                 skor = 0, imbal = null, untung = null, sisa = saldo,
                 totalSaldo = totalSaldo,
                 risk = "RENDAH",

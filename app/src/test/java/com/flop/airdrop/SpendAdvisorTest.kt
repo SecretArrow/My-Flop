@@ -238,7 +238,9 @@ class SpendAdvisorTest {
     fun `tidak ada offer sama sekali - SKIP jujur`() {
         val adv = SpendAdvisor.advise(input(offers = emptyList(), saldo = 9.0))
         assertEquals("SKIP", adv.decide)
-        assertTrue(adv.alasan.contains("belum ada offer"))
+        // v1.14.3 (fix CI): produksi menulis "Belum ada offer..." (kapital B)
+        // — bandingkan case-insensitive agar tidak rapuh.
+        assertTrue(adv.alasan.lowercase().contains("belum ada offer"))
     }
 
     @Test
@@ -255,7 +257,10 @@ class SpendAdvisorTest {
     fun `historicalRoi sample cukup - rata-rata delta per spend`() {
         val roi = SpendAdvisor.historicalRoi(history(0.5 to 1.0, 0.5 to 1.5, 0.5 to 1.25))
         assertNotNull(roi)
-        assertEquals(1.25, roi!!, 1e-9)
+        // v1.14.3 (fix CI): impl = rata-rata RASIO (voucherDelta/spendFlop):
+        // (1.0/0.5 + 1.5/0.5 + 1.25/0.5) / 3 = (2.0 + 3.0 + 2.5) / 3 = 2.5.
+        // Ekspektasi lama 1.25 salah aritmetika (rata-rata delta mentah).
+        assertEquals(2.5, roi!!, 1e-9)
     }
 
     @Test

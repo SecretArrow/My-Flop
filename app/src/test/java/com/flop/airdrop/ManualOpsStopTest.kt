@@ -58,7 +58,7 @@ class ManualOpsStopTest {
             delay(claimDelayMs) // beri waktu requestStop dipanggil
             true
         }
-        coEvery { faucet.checkAllBalances(any(), any()) } coAnswers {
+        coEvery { faucet.checkAllBalances(any(), any(), any()) } coAnswers {
             // simulasi cek saldo per-batch dengan delay antar wallet
             val shouldStop = secondArg<(() -> Boolean)?>()
             val out = HashMap<String, BalanceEntry>()

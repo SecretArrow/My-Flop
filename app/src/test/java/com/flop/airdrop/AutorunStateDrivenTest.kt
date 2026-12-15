@@ -126,20 +126,20 @@ class AutorunStateDrivenTest {
         // t=1, siklus #1: klaim pertama sukses (percobaan #1) → ada aksi.
         advanceTimeBy(1)
         coVerify(exactly = 1) { parts.faucetEngine.singleClaim(w, any(), any(), any(), any()) }
-        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
 
         // clock 5_001: siklus #2 jalan REAKTIF (5s — bukan interval 60s) TAPI
         // backoff per-address 12s belum lewat sejak percobaan #1 → TIDAK ada
         // klaim tambahan. Backoff memakai jam dinding; advanceTimeBy
         // virtual tidak menggerakkannya → skip ini deterministik sepanjang test.
         advanceTimeBy(5_000)
-        coVerify(exactly = 2) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 2) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         coVerify(exactly = 1) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
 
         // siklus #2 tanpa aksi → interval penuh; siklus #3 (due 65_001) tetap
         // diblok backoff — singleClaim tidak pernah bertambah.
         advanceTimeBy(60_000)
-        coVerify(exactly = 3) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 3) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         coVerify(exactly = 1) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
 
         engine.stop()
@@ -272,14 +272,14 @@ class AutorunStateDrivenTest {
 
         engine.start()
         advanceTimeBy(1) // siklus #1: saldo cukup + recovery idle → tanpa aksi
-        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
 
         advanceTimeBy(59_998) // t=59_999 — interval 60s belum habis: masih 1 siklus
-        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
 
         advanceTimeBy(2) // t=60_001 → interval habis → siklus #2
-        coVerify(exactly = 2) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 2) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any(), any(), any()) }
         engine.stop()
     }

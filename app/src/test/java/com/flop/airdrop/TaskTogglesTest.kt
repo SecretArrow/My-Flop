@@ -60,8 +60,8 @@ class TaskTogglesTest {
         advanceTimeBy(1_000)
         runCurrent()
 
-        coVerify(atLeast = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
-        coVerify(atLeast = 1) { parts.faucetEngine.checkAllVouchers(any(), any()) }
+        coVerify(atLeast = 1) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
+        coVerify(atLeast = 1) { parts.faucetEngine.checkAllVouchers(any(), any(), any()) }
         engine.stop()
     }
 
@@ -82,7 +82,7 @@ class TaskTogglesTest {
         runCurrent()
 
         // voucher & klaim TIDAK boleh terjadi lewat fase faucet maupun refill
-        coVerify(exactly = 0) { parts.faucetEngine.checkAllVouchers(any(), any()) }
+        coVerify(exactly = 0) { parts.faucetEngine.checkAllVouchers(any(), any(), any()) }
         coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any()) }
         engine.stop()
     }
@@ -99,7 +99,7 @@ class TaskTogglesTest {
         runCurrent()
 
         // faucet (claim) tetap dipanggil; voucher tetap; hanya refill skip
-        coVerify(atLeast = 1) { parts.faucetEngine.checkAllVouchers(any(), any()) }
+        coVerify(atLeast = 1) { parts.faucetEngine.checkAllVouchers(any(), any(), any()) }
         engine.stop()
     }
 
@@ -114,7 +114,7 @@ class TaskTogglesTest {
         advanceTimeBy(1_000)
         runCurrent()
 
-        coVerify(exactly = 0) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 0) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         engine.stop()
     }
 

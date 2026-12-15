@@ -46,7 +46,7 @@ class ManualOpsTest {
 
         val faucet = mockk<FaucetEngine>()
         coEvery { faucet.singleClaim(any(), any(), any(), any()) } returns claimOk
-        coEvery { faucet.checkAllBalances(any(), any()) } answers {
+        coEvery { faucet.checkAllBalances(any(), any(), any()) } answers {
             balances.entries.associate { (k, v) -> k to BalanceEntry(k, null, v) }
         }
 

@@ -53,7 +53,7 @@ class ManualOpsCrashGuardTest {
         coEvery { agent.refillAll(any(), any()) } coAnswers { refillAllBehavior() }
 
         val faucet2 = faucet
-        coEvery { faucet2.checkAllBalances(any(), any()) } coAnswers { balancesBehavior() }
+        coEvery { faucet2.checkAllBalances(any(), any(), any()) } coAnswers { balancesBehavior() }
 
         val transfer = mockk<TransferEngine>()
         coEvery { transfer.liveBalanceFlop(any()) } returns 0.0

@@ -51,9 +51,9 @@ class AutorunEngineTest {
         assertTrue(st.running)
         assertTrue(st.waitingForWallet)
         assertEquals(0, st.cycle)
-        coVerify(exactly = 0) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 0) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any()) }
-        coVerify(exactly = 0) { parts.faucetEngine.checkAllVouchers(any(), any()) }
+        coVerify(exactly = 0) { parts.faucetEngine.checkAllVouchers(any(), any(), any()) }
 
         engine.stop()
         assertFalse(engine.status.value.running)
@@ -75,14 +75,14 @@ class AutorunEngineTest {
         engine.start()
         advanceTimeBy(1) // siklus #1 (semua stub instan, tanpa delay internal)
 
-        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         // w1 saldo 0.5 < min 4.5 -> klaim faucet; w2 saldo 9.9 -> skip
         coVerify(exactly = 1) { parts.faucetEngine.singleClaim(w1, any(), any()) }
         coVerify(exactly = 0) { parts.faucetEngine.singleClaim(w2, any(), any()) }
         // minerWatch aktif -> fase spend lewat refreshOnce
         coVerify(atLeast = 1) { parts.minerWatch.refreshOnce() }
         // 2 wallet <= 10 -> voucher tetap dicek
-        coVerify(exactly = 1) { parts.faucetEngine.checkAllVouchers(any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.checkAllVouchers(any(), any(), any()) }
 
         val st = engine.status.value
         assertEquals(1, st.cycle)
@@ -108,7 +108,7 @@ class AutorunEngineTest {
         engine.start()
         advanceTimeBy(1)
 
-        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         coVerify(exactly = 1) { parts.faucetEngine.singleClaim(wActive, any(), any()) }
         coVerify(exactly = 0) { parts.faucetEngine.singleClaim(wOther, any(), any()) }
         assertEquals(1, engine.status.value.walletsEligible)
@@ -129,7 +129,7 @@ class AutorunEngineTest {
         advanceTimeBy(65_000) // 2x poll menunggu wallet
 
         assertTrue(engine.status.value.waitingForWallet)
-        coVerify(exactly = 0) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 0) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any()) }
         engine.stop()
     }
@@ -148,16 +148,16 @@ class AutorunEngineTest {
 
         engine.start()
         advanceTimeBy(1) // siklus #1
-        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
 
         engine.stop()
         advanceTimeBy(60_000) // jauh melewati interval — loop sudah mati
-        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) } // tidak ada siklus #2
+        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any(), any()) } // tidak ada siklus #2
         assertFalse(engine.status.value.running)
 
         engine.start() // start ulang setelah stop: siklus berikutnya jalan lagi
         advanceTimeBy(1)
-        coVerify(exactly = 2) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 2) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         engine.stop()
     }
 
@@ -173,7 +173,7 @@ class AutorunEngineTest {
 
         assertTrue(engine.status.value.running)
         assertFalse(engine.status.value.waitingForWallet)
-        coVerify(exactly = 0) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 0) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         coVerify(exactly = 0) { parts.faucetEngine.singleClaim(any(), any(), any()) }
         engine.stop()
     }
@@ -193,10 +193,10 @@ class AutorunEngineTest {
         engine.start()
         engine.start() // idempotent — job aktif, langsung return
         advanceTimeBy(1) // siklus #1
-        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 1) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
 
         advanceTimeBy(10_000) // interval habis -> siklus #2
-        coVerify(exactly = 2) { parts.faucetEngine.checkAllBalances(any(), any()) }
+        coVerify(exactly = 2) { parts.faucetEngine.checkAllBalances(any(), any(), any()) }
         assertEquals(2, engine.status.value.cycle)
 
         engine.stop()

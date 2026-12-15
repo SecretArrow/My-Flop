@@ -89,8 +89,8 @@ class AutorunModeE2eTest {
             claimed.add(w.address)
             true
         }
-        coEvery { it.checkAllBalances(any(), any()) } answers { balancesCalls++; emptyMap() }
-        coEvery { it.checkAllVouchers(any(), any()) } answers { vouchersCalls++; emptyMap() }
+        coEvery { it.checkAllBalances(any(), any(), any()) } answers { balancesCalls++; emptyMap() }
+        coEvery { it.checkAllVouchers(any(), any(), any()) } answers { vouchersCalls++; emptyMap() }
     }
 
     private fun agentMock(): AgentEngine = mockk<AgentEngine>(relaxed = true).also {
