@@ -4,8 +4,7 @@ package com.flop.airdrop.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
+import androidx.activity.result.contract.ActivityResultContractsimport androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,17 +25,22 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,8 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -58,15 +60,19 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.flop.airdrop.FlopApp
 import com.flop.airdrop.data.AccountMode
 import com.flop.airdrop.data.AppSettings
+import com.flop.airdrop.data.BalanceEntry
 import com.flop.airdrop.data.FileGateway
+import com.flop.airdrop.data.VoucherWalletEntry
 import com.flop.airdrop.data.Wallet
-import com.flop.airdrop.data.WalletIo
 import com.flop.airdrop.ui.WalletDetailActivity
+import com.flop.airdrop.ui.WalletExportActivity
+import com.flop.airdrop.ui.WalletImportActivity
 import com.flop.airdrop.ui.LocalUiDensity
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.FlopBadge
 import com.flop.airdrop.ui.components.FlopHeaderBar
 import com.flop.airdrop.ui.components.FlopListRow
+import com.flop.airdrop.ui.components.FlopProgress
 import com.flop.airdrop.ui.components.LoadingRow
 import com.flop.airdrop.ui.components.MonoText
 import com.flop.airdrop.ui.components.SectionCard
@@ -93,6 +99,14 @@ import kotlinx.coroutines.withContext
  * akun (pola konsisten dengan tab Worker); (2) klik baris wallet kini
  * SELALU membuka WalletDetailActivity (extra address) — pemilihan via
  * checkbox/radioButton di trailing yang punya handler sendiri.
+ *
+ * v1.14.3: export/import & kartu "Penyimpanan & Izin" DIPINDAH ke activity
+ * khusus (WalletExportActivity / WalletImportActivity) yang dibuka lewat
+ * kebab menu (MoreVert) pojok kanan atas — tab ini kini fokus daftar &
+ * aksi wallet. Tombol Generate kini DIGUARD: bila sudah ada wallet, dialog
+ * Timpa (wajib backup dulu via WalletExportActivity flow "overwrite-backup")
+ * / Tambahkan (perilaku lama) / Batal. Reload daftar saat kembali dari
+ * activity import tetap via ON_RESUME (DisposableEffect v1.12 di bawah).
  */
 @Composable
 fun WalletsScreen() {
@@ -107,17 +121,37 @@ fun WalletsScreen() {
     // wallet terpilih — pola sama dengan tab Worker.
     var busyBalance by remember { mutableStateOf(false) }
     var busyVoucher by remember { mutableStateOf(false) }
-    var importText by remember { mutableStateOf("") }
-    var showImport by remember { mutableStateOf(false) }
-    // v1.14 (spec main.js §3): kunci legacy FLOP_SECRETS_KEY — hanya perlu untuk
-    // file Node LAMA yang field rahasianya masih enc:v1 (key = master key env,
-    // BUKAN keystorePassword). Berlaku untuk import file maupun import teks.
-    var legacyKey by remember { mutableStateOf("") }
-    // v1.12 (security R1): export PLAINTEXT/CSV menulis seed phrase polos ke
-    // Downloads publik — kini digated dialog konfirmasi bahaya dua langkah.
-    // FITUR TETAP ADA, hanya digated konfirmasi (pola danger-zone AccountPane).
-    var pendingPlainMode by remember { mutableStateOf<WalletIo.ExportMode?>(null) }
+    // v1.14.3 (inkremental cek saldo): progres teks "12/40 wallet • 3.21 FLOP"
+    // + log hasil terbaru (max 6 baris terakhir ditampilkan). String kosong =
+    // belum pernah dicek sesi ini (tampilan ringkasan disembunyikan).
+    var checkProgress by remember { mutableStateOf("") }
+    var checkLog by remember { mutableStateOf(listOf<String>()) }
+    // v1.14.3 (inkremental): counter numerik done/total — dipakai FlopProgress
+    // determinate di panel progres (teks saja tak bisa dihitung persentasenya).
+    var checkDone by remember { mutableStateOf(0) }
+    var checkTotal by remember { mutableStateOf(0) }
+    // v1.14.3 (inkremental cek voucher): pola sama — progres teks
+    // "12/40 wallet • 1.75 FLOP voucher" + log per wallet.
+    var voucherProgress by remember { mutableStateOf("") }
+    var voucherLog by remember { mutableStateOf(listOf<String>()) }
+    var voucherDone by remember { mutableStateOf(0) }
+    var voucherTotal by remember { mutableStateOf(0) }
+    // v1.14.3: state import (importText/showImport/legacyKey) & konfirmasi
+    // export seed polos (pendingPlainMode) DIPINDAH ke WalletImportActivity /
+    // WalletExportActivity — deklarasinya dihapus dari sini.
     var fullAccess by remember { mutableStateOf(FileGateway.isFullStorageAccess(context)) }
+    // v1.14.3 (guard generate): dialog Timpa/Tambahkan/Batal saat klik Generate
+    // padahal sudah ada wallet — sebelumnya satu tap langsung menjalankan
+    // ensureWallets (menambah) tanpa konfirmasi apa pun.
+    var showGenerateDialog by remember { mutableStateOf(false) }
+    // v1.14.3: state cache balances.json & vouchers.json — sumber tampilan
+    // saldo + voucher per wallet di baris daftar (mengganti FlopBadge status
+    // faucet yang ambigu). Di-refresh oleh reload() bersama wallets.
+    // Pola remember{} + reload() v1.12: jangan disk read di body komposisi
+    // pada setiap recomposisi — initial value kosong, isi pertama datang
+    // dari reload() (LaunchedEffect/ON_RESUME) di Dispatchers.IO.
+    var balances by remember { mutableStateOf<Map<String, BalanceEntry>>(emptyMap()) }
+    var vouchers by remember { mutableStateOf<Map<String, VoucherWalletEntry>>(emptyMap()) }
     // v1.8.0: density UI — Minimalis menyembunyikan hint/kartu sekunder,
     // Detail menampilkan alamat penuh & hash tx tanpa elipsis.
     val density = LocalUiDensity.current
@@ -138,7 +172,16 @@ fun WalletsScreen() {
     fun reload() {
         scope.launch(Dispatchers.IO) {
             val w = engine.store.loadWallets()
-            withContext(Dispatchers.Main) { wallets = w }
+            // v1.14.3: muat ulang cache saldo & voucher bersama wallets —
+            // cek cepat / sesi agent menulis balances.json & vouchers.json
+            // lewat jalur engine, UI baris wallet ikut memperbarui.
+            val b = engine.store.loadBalances()
+            val v = engine.store.loadVouchers()
+            withContext(Dispatchers.Main) {
+                wallets = w
+                balances = b
+                vouchers = v
+            }
         }
     }
 
@@ -163,35 +206,58 @@ fun WalletsScreen() {
     // reload() dieksekusi tiap recomposisi (disk read berulang).
     LaunchedEffect(Unit) { reload() }
 
-    /** Export semua wallet ke Downloads/FLOP-Airdrop sesuai mode. */
-    fun exportJson(mode: WalletIo.ExportMode) {
+    // v1.14.3: fungsi exportJson + launcher SAF importFileLauncher dihapus —
+    // seluruh logika export/import kini di WalletExportActivity /
+    // WalletImportActivity (dibuka via kebab menu atas). Reload daftar saat
+    // kembali dari activity import tetap berjalan lewat ON_RESUME di atas.
+
+    // v1.14.3 (guard generate): operasi TIMPA — buat daftar wallet baru
+    // (walletCount buah) menggantikan seluruh wallets.json. Pola meniru
+    // WalletManager.ensureWallets (createWallet + attachDid per wallet,
+    // id mulai 0, UA dari useragents.txt) tapi mulai dari daftar KOSONG
+    // lalu store.saveWallets — ensureWallets lama hanya MENAMBAH (tidak
+    // pernah mengganti daftar existing), jadi overwrite diimplementasi
+    // di sini secara eksplisit. Deklarasi sebelum launcher (v1.13: local
+    // function Kotlin tidak mendukung forward reference).
+    fun performOverwriteGenerate() {
         busy = true
         scope.launch(Dispatchers.IO) {
             try {
-                val current = engine.store.loadWallets()
-                if (current.isEmpty()) {
-                    withContext(Dispatchers.Main) {
-                        banner = BannerKind.ERROR to "Tidak ada wallet untuk diexport"
-                    }
-                    return@launch
+                val cfgSnap = engine.settings.snapshot()
+                val userAgents = if (engine.store.userAgentsFile.exists())
+                    engine.store.userAgentsFile.readLines().filter { it.isNotBlank() }.take(1000)
+                else emptyList()
+                val usedUa: MutableSet<String> = mutableSetOf()
+                val fresh = mutableListOf<Wallet>()
+                var nextId = 0
+                while (fresh.size < cfgSnap.walletCount) {
+                    val w = engine.walletManager.createWallet(
+                        nextId,
+                        cfgSnap.masterMnemonic.ifBlank { null },
+                        cfgSnap.oneSeedPerWallet,
+                        null,
+                        userAgents,
+                        usedUa,
+                    )
+                    if (cfgSnap.didAutogen) engine.walletManager.attachDid(
+                        w, cfgSnap.didStorePrivateKey,
+                    )
+                    fresh.add(w)
+                    nextId++
                 }
-                val fileName = WalletIo.exportFileName(mode, System.currentTimeMillis())
-                val content = WalletIo.export(current, mode)
-                FileGateway.writePublicFile(context, fileName, content)
-                    .onSuccess { path ->
-                        withContext(Dispatchers.Main) {
-                            banner = BannerKind.SUCCESS to "Export ${current.size} wallet → $path"
-                            reload()
-                        }
-                    }
-                    .onFailure { e ->
-                        withContext(Dispatchers.Main) {
-                            banner = BannerKind.ERROR to "Export gagal: ${e.message}"
-                        }
-                    }
+                // Backup file lama (backup=true → .bak + timestamped) lalu
+                // daftar baru MENGGANTIKAN wallets.json seluruhnya.
+                engine.store.saveWallets(fresh, backup = true)
+                // v1.13 (pola import): refresh set alamat own-wallet recovery.
+                engine.recovery.ownWalletAddresses = fresh.map { it.address }.toSet()
+                withContext(Dispatchers.Main) {
+                    banner = BannerKind.SUCCESS to
+                        "Wallet tertimpa: ${fresh.size} wallet baru dibuat (backup lama tersimpan)"
+                    reload()
+                }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    banner = BannerKind.ERROR to "Export gagal: ${e.message}"
+                    banner = BannerKind.ERROR to "Gagal timpa wallet: ${e.message}"
                 }
             } finally {
                 withContext(Dispatchers.Main) { busy = false }
@@ -199,56 +265,50 @@ fun WalletsScreen() {
         }
     }
 
-    // Import dari file via SAF (OpenDocument). Baca teks, parse lewat
-    // WalletIo.importFromText (dedup konsisten dengan import teks), lalu
-    // simpan bila ada wallet baru.
-    val importFileLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            busy = true
-            scope.launch(Dispatchers.IO) {
-                try {
-                    FileGateway.readTextFromUri(context, uri)
-                        .onSuccess { txt ->
-                            val (baru, res) = WalletIo.importFromText(
-                                txt, engine.store.loadWallets(), legacyKey.ifBlank { null },
-                            )
-                            if (res.imported > 0) {
-                                engine.store.saveWallets(baru)
-                                // v1.13: refresh set alamat own-wallet recovery —
-                                // import runtime tidak lagi membuat false-confirm.
-                                engine.recovery.ownWalletAddresses = baru.map { it.address }.toSet()
-                            }
-                            val base = when {
-                                res.imported > 0 ->
-                                    BannerKind.SUCCESS to "Import: ${res.imported} baru, ${res.skipped} dilewati"
-                                else ->
-                                    BannerKind.WARN to "Tidak ada wallet baru (${res.skipped} dilewati)"
-                            }
-                            val msg = if (res.errors.isNotEmpty()) {
-                                base.first to "${base.second} — ${res.errors.first()}"
-                            } else {
-                                base
-                            }
-                            withContext(Dispatchers.Main) {
-                                banner = msg
-                                reload()
-                            }
-                        }
-                        .onFailure { e ->
-                            withContext(Dispatchers.Main) {
-                                banner = BannerKind.ERROR to "Baca file gagal: ${e.message}"
-                            }
-                        }
-                } catch (e: Exception) {
-                    withContext(Dispatchers.Main) {
-                        banner = BannerKind.ERROR to "Import gagal: ${e.message}"
-                    }
-                } finally {
-                    withContext(Dispatchers.Main) { busy = false }
+    /**
+     * v1.14.3 (guard generate): perilaku Generate LAMA (dipakai saat belum ada
+     * wallet, atau pilihan "Tambahkan" di dialog) — ensureWallets mengisi
+     * sampai walletCount (menambah, tidak pernah mengganti existing).
+     */
+    fun runLegacyGenerate() {
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                val cfgSnap = engine.settings.snapshot()
+                engine.walletManager.ensureWallets(
+                    targetCount = cfgSnap.walletCount,
+                    oneSeedPerWallet = cfgSnap.oneSeedPerWallet,
+                    masterMnemonic = cfgSnap.masterMnemonic.ifBlank { null },
+                    didAutogen = cfgSnap.didAutogen,
+                    didStorePrivateKey = cfgSnap.didStorePrivateKey,
+                    backup = cfgSnap.backupOnOverwrite,
+                )
+                withContext(Dispatchers.Main) {
+                    banner = BannerKind.SUCCESS to "Wallet siap (${engine.store.loadWallets().size} total)"
+                    reload()
                 }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    banner = BannerKind.ERROR to "Gagal generate: ${e.message}"
+                }
+            } finally {
+                withContext(Dispatchers.Main) { busy = false }
             }
+        }
+    }
+
+    // v1.14.3 (guard generate): launcher backup wajib untuk operasi TIMPA —
+    // membuka WalletExportActivity dengan flow "overwrite-backup"; bila user
+    // menyelesaikan export (EXTRA_EXPORT_DONE), operasi timpa dilanjutkan.
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val done = result.data?.getBooleanExtra(WalletExportActivity.EXTRA_EXPORT_DONE, false) == true
+        if (result.resultCode == android.app.Activity.RESULT_OK && done) {
+            performOverwriteGenerate()
+        } else {
+            // Backup tidak selesai (batal/pulang tanpa export) — jangan timpa.
+            banner = BannerKind.WARN to "Timpa dibatalkan — backup export belum selesai"
         }
     }
 
@@ -259,8 +319,52 @@ fun WalletsScreen() {
     ) {
         // ---------- Header ----------
         item {
-            // v1.8.0: Minimalis — subjudul header disembunyikan.
-            FlopHeaderBar("Dompet", if (density.isCompact) null else "Kelola wallet, export/import, dan DID")
+            // v1.14.3: kebab menu pojok kanan atas — export/import/penyimpanan
+            // dipindah ke activity khusus; FlopHeaderBar sudah punya slot
+            // `actions` (dipakai ProxyEditorActivity/WalletDetailScreen) jadi
+            // ini perubahan paling minim invasif (tidak perlu parameter baru).
+            var menuOpen by remember { mutableStateOf(false) }
+            FlopHeaderBar(
+                title = "Dompet",
+                subtitle = if (density.isCompact) null else "Kelola wallet, export/import, dan DID",
+                actions = {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            contentDescription = "Menu lainnya (export, import, penyimpanan)",
+                        )
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Export Wallet") },
+                            onClick = {
+                                menuOpen = false
+                                context.startActivity(Intent(context, WalletExportActivity::class.java))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Import Wallet") },
+                            onClick = {
+                                menuOpen = false
+                                // v1.14.3: setResult(RESULT_OK) dari activity saat
+                                // import sukses; reload daftar tetap via ON_RESUME.
+                                context.startActivity(Intent(context, WalletImportActivity::class.java))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Penyimpanan & Izin") },
+                            onClick = {
+                                menuOpen = false
+                                // Kartu izin pindah ke activity export (satu tempat
+                                // urusan penyimpanan publik).
+                                context.startActivity(
+                                    Intent(context, WalletExportActivity::class.java)
+                                )
+                            },
+                        )
+                    }
+                },
+            )
         }
 
         item {
@@ -270,171 +374,11 @@ fun WalletsScreen() {
         }
 
         // -------------------------------------------------------------
-        // Kartu status penyimpanan & izin
+        // v1.14.3: section "Penyimpanan & Izin", "Export Wallet ke File",
+        // dan "Import Wallet dari File" DIHAPUS dari tab ini — seluruhnya
+        // dipindah ke WalletExportActivity / WalletImportActivity (dibuka
+        // via kebab menu pojok kanan atas).
         // -------------------------------------------------------------
-        // v1.8.0: Minimalis — kartu konfigurasi sekunder disembunyikan
-        // (aksi export/import utama di bawah tetap tampil).
-        if (!density.isCompact) {
-            item {
-                SectionCard("Penyimpanan & Izin") {
-                    MonoText(
-                        "Downloads/${FileGateway.PUBLIC_DIR_NAME} • ${FileGateway.publicStorageSummary(context)}",
-                        maxLines = 2,
-                    )
-                    if (!fullAccess) {
-                        StatusBanner(
-                            BannerKind.WARN,
-                            "Izin penuh belum diberikan — export tetap bisa via MediaStore",
-                        )
-                        OutlinedButton(onClick = {
-                            try {
-                                val intent = FileGateway.manageStorageIntent(context)
-                                if (intent != null) {
-                                    context.startActivity(intent)
-                                } else {
-                                    banner = BannerKind.WARN to
-                                        "Android versi ini memakai izin penyimpanan biasa (tidak perlu All files access)"
-                                }
-                            } catch (e: Exception) {
-                                banner = BannerKind.ERROR to "Tidak bisa membuka pengaturan: ${e.message}"
-                            }
-                        }) {
-                            Text("Berikan akses file (All files access)")
-                        }
-                    }
-                }
-            }
-        }
-
-        // -------------------------------------------------------------
-        // Export wallet ke file lokal
-        // -------------------------------------------------------------
-        item {
-            SectionCard("Export Wallet ke File") {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Button(onClick = { exportJson(WalletIo.ExportMode.FULL_ENCRYPTED) }, enabled = !busy) {
-                        Text("JSON terenkripsi")
-                    }
-                    OutlinedButton(
-                        onClick = { pendingPlainMode = WalletIo.ExportMode.PLAINTEXT },
-                        enabled = !busy,
-                    ) {
-                        Text("JSON plaintext")
-                    }
-                    OutlinedButton(
-                        onClick = { pendingPlainMode = WalletIo.ExportMode.CSV },
-                        enabled = !busy,
-                    ) {
-                        Text("CSV")
-                    }
-                }
-                // v1.12 (security R1): konfirmasi bahaya untuk export seed
-                // polos — sebelumnya satu tap langsung menulis seed semua
-                // wallet ke Downloads publik tanpa konfirmasi apa pun.
-                pendingPlainMode?.let { mode ->
-                    StatusBanner(
-                        BannerKind.WARN,
-                        "Export ${mode.name.lowercase()} menulis SEED PHRASE POLOS semua wallet " +
-                            "ke Downloads/FLOP-Airdrop — bisa dibaca app lain dan terkirim ke cloud. " +
-                            "Hapus file-nya setelah dipindah. Yakin lanjut?",
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        OutlinedButton(onClick = { pendingPlainMode = null }) {
-                            Text("Batal")
-                        }
-                        Button(onClick = {
-                            val m = mode
-                            pendingPlainMode = null
-                            exportJson(m)
-                        }) {
-                            Text("Ya, export seed polos")
-                        }
-                    }
-                }
-                if (busy) LoadingRow("Menulis file…")
-            }
-        }
-
-        // -------------------------------------------------------------
-        // Import wallet dari file / teks
-        // -------------------------------------------------------------
-        item {
-            SectionCard("Import Wallet dari File") {
-                OutlinedButton(
-                    onClick = { importFileLauncher.launch(arrayOf("*/*")) },
-                    enabled = !busy,
-                ) {
-                    Text("Pilih File (JSON/CSV)")
-                }
-                // v1.14: kunci legacy di LUAR if(showImport) — supaya alur import
-                // FILE juga bisa mengisinya (file picker tidak lewat field teks).
-                OutlinedTextField(
-                    value = legacyKey,
-                    onValueChange = { legacyKey = it },
-                    label = { Text("FLOP_SECRETS_KEY legacy (opsional — file enc:v1)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                )
-                OutlinedButton(onClick = { showImport = !showImport }, enabled = !busy) {
-                    Text(if (showImport) "Tutup Import dari teks" else "Import dari teks")
-                }
-                if (showImport) {
-                    OutlinedTextField(
-                        value = importText,
-                        onValueChange = { importText = it },
-                        label = { Text("JSON / CSV / mnemonic,address per baris") },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    )
-                    Button(onClick = {
-                        busy = true
-                        scope.launch(Dispatchers.IO) {
-                            try {
-                                val existing = engine.store.loadWallets()
-                                val (baru, res) = WalletIo.importFromText(
-                                    importText, existing, legacyKey.ifBlank { null },
-                                )
-                                if (res.imported > 0) {
-                                    engine.store.saveWallets(baru)
-                                    // v1.13: refresh set alamat own-wallet recovery.
-                                    engine.recovery.ownWalletAddresses = baru.map { it.address }.toSet()
-                                }
-                                val base = when {
-                                    res.imported > 0 ->
-                                        BannerKind.SUCCESS to "Import: ${res.imported} wallet baru, ${res.skipped} dilewati"
-                                    else ->
-                                        BannerKind.WARN to "Tidak ada yang diimpor (${res.skipped} dilewati)"
-                                }
-                                val msg = if (res.errors.isNotEmpty()) {
-                                    base.first to "${base.second} — ${res.errors.first()}"
-                                } else {
-                                    base
-                                }
-                                withContext(Dispatchers.Main) {
-                                    banner = msg
-                                    importText = ""; showImport = false; reload()
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    banner = BannerKind.ERROR to "Import gagal: ${e.message}"
-                                }
-                            } finally {
-                                withContext(Dispatchers.Main) { busy = false }
-                            }
-                        }
-                    }, enabled = !busy && importText.isNotBlank()) { Text("Import sekarang") }
-                }
-            }
-        }
 
         // -------------------------------------------------------------
         // Kartu kontrol wallet lama (Generate + DID) — v1.5.1 dipindah ke
@@ -531,7 +475,6 @@ fun WalletsScreen() {
                 ) {
                     IconActionButton(
                         icon = Icons.Filled.SelectAll,
-                        label = "Pilih semua",
                         contentDesc = "Pilih semua wallet untuk diproses",
                         enabled = !busy && wallets.isNotEmpty() && inSelectedMode,
                     ) {
@@ -542,7 +485,6 @@ fun WalletsScreen() {
                     }
                     IconActionButton(
                         icon = Icons.Filled.Deselect,
-                        label = "Kosongkan",
                         contentDesc = "Batalkan semua pilihan wallet",
                         enabled = !busy && selected.isNotEmpty(),
                     ) {
@@ -550,7 +492,6 @@ fun WalletsScreen() {
                     }
                     IconActionButton(
                         icon = Icons.Filled.FlipCameraAndroid,
-                        label = "Balik",
                         contentDesc = "Balik pilihan wallet (yang terpilih jadi tidak, sebaliknya)",
                         enabled = !busy && wallets.isNotEmpty() && inSelectedMode,
                     ) {
@@ -575,31 +516,14 @@ fun WalletsScreen() {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    // v1.14.3 (guard generate): saat sudah ada wallet, klik
+                    // Generate TIDAK langsung menjalankan apa pun — dialog
+                    // Timpa (ganti semua, wajib backup dulu) / Tambahkan
+                    // (perilaku ensureWallets lama) / Batal. Tanpa wallet
+                    // existing, langsung generate (perilaku lama).
                     Button(onClick = {
-                        busy = true
-                        scope.launch(Dispatchers.IO) {
-                            try {
-                                val cfgSnap = engine.settings.snapshot()
-                                engine.walletManager.ensureWallets(
-                                    targetCount = cfgSnap.walletCount,
-                                    oneSeedPerWallet = cfgSnap.oneSeedPerWallet,
-                                    masterMnemonic = cfgSnap.masterMnemonic.ifBlank { null },
-                                    didAutogen = cfgSnap.didAutogen,
-                                    didStorePrivateKey = cfgSnap.didStorePrivateKey,
-                                    backup = cfgSnap.backupOnOverwrite,
-                                )
-                                withContext(Dispatchers.Main) {
-                                    banner = BannerKind.SUCCESS to "Wallet siap (${engine.store.loadWallets().size} total)"
-                                    reload()
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    banner = BannerKind.ERROR to "Gagal generate: ${e.message}"
-                                }
-                            } finally {
-                                withContext(Dispatchers.Main) { busy = false }
-                            }
-                        }
+                        if (wallets.isNotEmpty()) showGenerateDialog = true
+                        else runLegacyGenerate()
                     }, enabled = !busy) {
                         Icon(Icons.Filled.Add, contentDescription = "Generate wallet baru")
                         Spacer(Modifier.width(4.dp)); Text("Generate")
@@ -634,6 +558,58 @@ fun WalletsScreen() {
         }
 
         // -------------------------------------------------------------
+        // v1.14.3 (guard generate): dialog Timpa/Tambahkan/Batal — tampil
+        // bila Generate diklik saat sudah ada wallet. "Timpa" mewajibkan
+        // backup dulu (launcher ke WalletExportActivity flow overwrite-
+        // backup, operasi timpa jalan hanya bila export selesai);
+        // "Tambahkan" = perilaku ensureWallets lama; "Batal" menutup.
+        // -------------------------------------------------------------
+        if (showGenerateDialog) {
+            item {
+                AlertDialog(
+                    onDismissRequest = { showGenerateDialog = false },
+                    title = { Text("Generate Wallet") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MonoText(
+                                "Sudah ada ${wallets.size} wallet di daftar. " +
+                                    "Timpa mengganti SEMUA wallet (wajib backup dulu); " +
+                                    "Tambahkan melanjutkan perilaku lama (menambah hingga jumlah target).",
+                                maxLines = 4,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            showGenerateDialog = false
+                            // Timpa = wajib backup: buka activity export dengan
+                            // flow overwrite-backup; operasi timpa hanya berjalan
+                            // bila user benar-benar menyelesaikan export di sana.
+                            exportBackupLauncher.launch(
+                                Intent(context, WalletExportActivity::class.java)
+                                    .putExtra(
+                                        WalletExportActivity.EXTRA_FLOW,
+                                        WalletExportActivity.FLOW_OVERWRITE_BACKUP,
+                                    )
+                            )
+                        }) { Text("Timpa (ganti semua)") }
+                    },
+                    dismissButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { showGenerateDialog = false }) {
+                                Text("Batal")
+                            }
+                            OutlinedButton(onClick = {
+                                showGenerateDialog = false
+                                runLegacyGenerate()
+                            }) { Text("Tambahkan") }
+                        }
+                    },
+                )
+            }
+        }
+
+        // -------------------------------------------------------------
         // Cek Cepat (v1.6.0) — cek saldo & voucher hanya untuk wallet
         // terpilih sesuai mode akun: FaucetEngine.checkAll* memakai
         // AccountMode.select(cfg, store), jadi cakupannya sama dengan
@@ -651,14 +627,74 @@ fun WalletsScreen() {
                     onClick = {
                         if (!busyBalance) {
                             busyBalance = true
+                            // v1.14.3 (inkremental): snapshot wallet dibaca di thread
+                            // utama SEBELUM masuk coroutine IO — idByAddress untuk
+                            // baris log "#<id>" tidak membaca state Compose dari
+                            // thread belakang.
+                            val walletsSnap = wallets
+                            // v1.14.3 (inkremental): reset progres + log tiap mulai
+                            // cek — log hanya berisi hasil run terbaru. onClick bukan
+                            // suspend, jadi reset berjalan di dalam coroutine IO di
+                            // bawah (Main hop pertama sebelum cek dimulai).
                             scope.launch(Dispatchers.IO) {
+                                withContext(Dispatchers.Main) {
+                                    checkProgress = "0/0 wallet"
+                                    checkLog = emptyList()
+                                    checkDone = 0
+                                    checkTotal = 0
+                                }
                                 try {
+                                    // v1.14.3 (inkremental): snapshot id wallet dari
+                                    // address — dipakai baris log "#<id>".
+                                    val idByAddress = walletsSnap.associate { it.address to it.id }
+                                    // v1.14.3 (inkremental): counter & akumulator lokal —
+                                    // callback engine paralel per batch, tapi onProgress/
+                                    // onEntry selalu datang dari mutex engine untuk saldo
+                                    // (serial), jadi penjumlahan sederhana aman.
+                                    var accFlop = 0.0
                                     val result = engine.faucet.checkAllBalances(
-                                        onProgress = { _, _ -> },
+                                        onProgress = { d, t ->
+                                            withContext(Dispatchers.Main) {
+                                                checkDone = d
+                                                checkTotal = t
+                                                checkProgress =
+                                                    "$d/${if (t > 0) t else "?"} wallet • " +
+                                                        "%.2f FLOP".format(accFlop)
+                                            }
+                                        },
                                         shouldStop = null,
+                                        onEntry = { addr, entry ->
+                                            withContext(Dispatchers.Main) {
+                                                // v1.14.3: state balances diupdate per
+                                                // address SEGERA (copy map baru supaya
+                                                // Compose recompose) — baris wallet di
+                                                // bawah menampilkan saldo baru begitu ada
+                                                // hasil, satu per satu, tanpa nunggu selesai.
+                                                balances = balances + (addr to entry)
+                                                val flop = entry.flop?.toDoubleOrNull()
+                                                if (flop != null) accFlop += flop
+                                                val id = idByAddress[addr] ?: "?"
+                                                val line =
+                                                    if (flop != null)
+                                                        "#$id %.4f FLOP ✓".format(flop)
+                                                    else
+                                                        "#$id gagal: ${(entry.error ?: "?").take(40)}"
+                                                // v1.14.3: baris log ringkas, max 6 terakhir.
+                                                checkLog = (checkLog + line).takeLast(6)
+                                                checkProgress =
+                                                    "$checkDone/${if (checkTotal > 0) checkTotal else "?"} wallet • " +
+                                                        "%.2f FLOP".format(accFlop)
+                                            }
+                                        },
                                     )
                                     engine.refreshBalanceSummary()
                                     withContext(Dispatchers.Main) {
+                                        // v1.14.3: progres final = ringkasan terakhir
+                                        // (tetap tampil setelah selesai sebagai "terakhir
+                                        // dicek"), banner total dipertahankan (perilaku lama).
+                                        checkProgress =
+                                            "selesai: %.4f FLOP (${result.size} wallet)"
+                                                .format(result.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum())
                                         banner = BannerKind.SUCCESS to
                                             "Saldo ${result.size} wallet diperbarui — total %.4f FLOP"
                                                 .format(engine.balanceFlow.value.totalFlop)
@@ -674,7 +710,28 @@ fun WalletsScreen() {
                         }
                     },
                 )
-                if (busyBalance) LoadingRow("Cek saldo berjalan…")
+                // v1.14.3 (inkremental): LoadingRow saldo diganti panel progres —
+                // MonoText progres (dari callback onProgress/onEntry) + FlopProgress
+                // determinate (done/total dari state) bila total sudah diketahui; log
+                // mono menampilkan 6 baris hasil terakhir. Saat tidak berjalan: baris
+                // ringkasan terakhir dicek (teks progres final tetap tampil).
+                if (checkProgress.isNotEmpty()) {
+                    MonoText(
+                        if (busyBalance) "cek saldo: $checkProgress" else "terakhir dicek (saldo): $checkProgress",
+                        maxLines = 1,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (busyBalance && checkTotal > 0) {
+                    FlopProgress(checkDone.toFloat() / checkTotal)
+                }
+                if (busyBalance && checkLog.isNotEmpty()) {
+                    Column(Modifier.fillMaxWidth()) {
+                        checkLog.forEach { line ->
+                            MonoText(line, maxLines = 1, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
                 FlopListRow(
                     leading = Icons.Filled.WaterDrop,
                     title = "Cek voucher wallet terpilih",
@@ -684,11 +741,69 @@ fun WalletsScreen() {
                     onClick = {
                         if (!busyVoucher) {
                             busyVoucher = true
+                            // v1.14.3 (inkremental): snapshot wallet di thread utama
+                            // sebelum coroutine IO — pola cek saldo di atas.
+                            val walletsSnap = wallets
+                            // v1.14.3 (inkremental): reset progres + log voucher tiap
+                            // mulai cek — onClick bukan suspend, reset berjalan sebagai
+                            // hop pertama coroutine IO di bawah (pola cek saldo).
                             scope.launch(Dispatchers.IO) {
+                                withContext(Dispatchers.Main) {
+                                    voucherProgress = "0/0 wallet"
+                                    voucherLog = emptyList()
+                                    voucherDone = 0
+                                    voucherTotal = 0
+                                }
                                 try {
+                                    // v1.14.3 (inkremental): snapshot id wallet — pola sama
+                                    // dengan cek saldo di atas.
+                                    val idByAddress = walletsSnap.associate { it.address to it.id }
+                                    var accVoucher = 0.0
                                     val v = engine.faucet.checkAllVouchers(
-                                        onProgress = { _, _ -> },
+                                        onProgress = { d, t ->
+                                            withContext(Dispatchers.Main) {
+                                                voucherDone = d
+                                                voucherTotal = t
+                                                voucherProgress =
+                                                    "$d/${if (t > 0) t else "?"} wallet • " +
+                                                        "%.2f FLOP voucher".format(accVoucher)
+                                            }
+                                        },
                                         shouldStop = null,
+                                        onEntry = { addr, voucher ->
+                                            withContext(Dispatchers.Main) {
+                                                // v1.14.3: state vouchers diupdate per address
+                                                // SEGERA (copy map baru supaya Compose
+                                                // recompose) — chip voucher "V: x" di baris
+                                                // wallet langsung ter-update realtime. Pola
+                                                // entry meniru AgentEngine.voucherFlop:
+                                                // pertahankan id/streams/lastGoodAt lama bila
+                                                // ada, null voucher dicatat sebagai lastError.
+                                                val old = vouchers[addr]
+                                                val entry = VoucherWalletEntry(
+                                                    id = old?.id ?: idByAddress[addr],
+                                                    voucherFlop = voucher,
+                                                    checkedAt = java.time.Instant.now().toString(),
+                                                    lastGoodAt = if (voucher != null)
+                                                        java.time.Instant.now().toString() else old?.lastGoodAt,
+                                                    lastError = if (voucher == null) "gagal semua retry" else null,
+                                                    streams = old?.streams,
+                                                    head = old?.head,
+                                                )
+                                                vouchers = vouchers + (addr to entry)
+                                                if (voucher != null) accVoucher += voucher
+                                                val id = idByAddress[addr] ?: "?"
+                                                val line =
+                                                    if (voucher != null)
+                                                        "#$id V %.4f ✓".format(voucher)
+                                                    else
+                                                        "#$id voucher gagal"
+                                                voucherLog = (voucherLog + line).takeLast(6)
+                                                voucherProgress =
+                                                    "$voucherDone/${if (voucherTotal > 0) voucherTotal else "?"} wallet • " +
+                                                        "%.2f FLOP voucher".format(accVoucher)
+                                            }
+                                        },
                                     )
                                     if (v.isEmpty()) {
                                         withContext(Dispatchers.Main) {
@@ -697,6 +812,12 @@ fun WalletsScreen() {
                                     } else {
                                         val total = v.values.sum()
                                         withContext(Dispatchers.Main) {
+                                            // v1.14.3: progres final = ringkasan terakhir
+                                            // (tetap tampil setelah selesai sebagai "terakhir
+                                            // dicek"); banner total dipertahankan (perilaku lama).
+                                            voucherProgress =
+                                                "selesai: %.4f FLOP voucher (${v.size} wallet)"
+                                                    .format(total)
                                             banner = BannerKind.SUCCESS to
                                                 "Voucher ${v.size} wallet terakhir: %.4f FLOP total"
                                                     .format(total)
@@ -713,28 +834,61 @@ fun WalletsScreen() {
                         }
                     },
                 )
-                if (busyVoucher) LoadingRow("Cek voucher berjalan…")
+                // v1.14.3 (inkremental): LoadingRow voucher diganti panel progres —
+                // pola sama dengan saldo di atas (MonoText + FlopProgress + log 6
+                // baris terakhir); ringkasan final tetap tampil setelah selesai.
+                if (voucherProgress.isNotEmpty()) {
+                    MonoText(
+                        if (busyVoucher) "cek voucher: $voucherProgress"
+                        else "terakhir dicek (voucher): $voucherProgress",
+                        maxLines = 1,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (busyVoucher && voucherTotal > 0) {
+                    FlopProgress(voucherDone.toFloat() / voucherTotal)
+                }
+                if (busyVoucher && voucherLog.isNotEmpty()) {
+                    Column(Modifier.fillMaxWidth()) {
+                        voucherLog.forEach { line ->
+                            MonoText(line, maxLines = 1, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
             }
         }
 
         // -------------------------------------------------------------
-        // Daftar wallet — FlopListRow + FlopBadge status faucet v1.3.0.
+        // Daftar wallet — FlopListRow per wallet.
         // v1.5.4: radio (mode Satu) / checkbox (mode Pilih Sendiri) kini
         // REACTIVE — state dari cfg snapshotFlow, klik widget menulis ke
         // DataStore dan UI langsung memperbarui centang.
         // v1.6.0: klik BARIS kini selalu membuka WalletDetailActivity
         // (bukan toggle pilihan) — pemilihan tetap lewat checkbox/radio
         // di trailing yang punya handler sendiri.
+        // v1.14.3: trailing kini DUA chip indikator (saldo + voucher) dari
+        // cache balances.json / vouchers.json — mengganti FlopBadge status
+        // faucet v1.3.0 (blocked/success/pending ambigu; status faucet tetap
+        // tampil di tab Logs).
         // -------------------------------------------------------------
         val selectMode = cfg.accountMode == AccountMode.SELECTED
         val manualMode = cfg.accountMode == AccountMode.MANUAL
         items(wallets, key = { it.id }) { w ->
-            val okStatus = w.faucetStatus == "success"
             val checked = w.address in selected
             // v1.8.0: Detail — hash tx tampil penuh (tanpa take(10)).
             val txHash =
                 if (density.showRaw) (w.faucetTxHash ?: "-")
                 else (w.faucetTxHash?.take(10) ?: "-")
+            // v1.14.3: indikator saldo + voucher dari cache balances.json /
+            // vouchers.json mengganti FlopBadge(w.faucetStatus) — status
+            // faucet (blocked/success/pending) ambigu di daftar (blocked
+            // wallet tetap punya saldo & voucher); status faucet relevan
+            // penuh hanya di tab Logs. flop null → "—" (belum dicek).
+            val bal = balances[w.address]?.flop?.toDoubleOrNull()
+            val voucher = vouchers[w.address]?.voucherFlop
+            // Jumlah voucher: streams (ukuran array summary.vouchers dari
+            // response flopmesh) bila tersedia; fallback nilai FLOP voucher.
+            val voucherStreams = vouchers[w.address]?.streams
             FlopListRow(
                 leading = Icons.Filled.AccountBalanceWallet,
                 // v1.12: alamat SS58 ±48 char membuat baris 2-3 baris teks di
@@ -765,7 +919,26 @@ fun WalletsScreen() {
                                 },
                             )
                         }
-                        FlopBadge(w.faucetStatus ?: "-", ok = okStatus)
+                        // v1.14.3: dua chip ringkas pengganti badge faucet —
+                        // (a) saldo (hijau bila > 0), (b) voucher "V: x"
+                        // (jumlah stream bila ada, kalau tidak nilai FLOP).
+                        // Dalam Column agar dua chip tidak melebihi lebar
+                        // baris di layar sempit (ellipsis aman).
+                        Column(horizontalAlignment = Alignment.End) {
+                            FlopBadge(
+                                if (bal != null) "%.4f FLOP".format(bal) else "—",
+                                ok = (bal ?: 0.0) > 0.0,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            FlopBadge(
+                                when {
+                                    voucherStreams != null -> "V: $voucherStreams"
+                                    voucher == null -> "V: —"
+                                    else -> "V: %.4f".format(voucher)
+                                },
+                                ok = (voucher ?: 0.0) > 0.0,
+                            )
+                        }
                     }
                 },
                 // v1.6.0: klik baris SELALU membuka detail wallet. Toggle
@@ -786,13 +959,16 @@ fun WalletsScreen() {
 }
 
 /**
- * Tombol ikon + label kecil (v1.5.1) — dipakai bar aksi wallet:
+ * Tombol ikon + label kecil opsional (v1.5.1) — dipakai bar aksi wallet:
  * pilih semua / kosongkan / balik pilihan. Outlined agar ringan di daftar.
+ * v1.14.3: label kini NULLABLE — tombol bar aksi jadi ikon-saja (teks
+ * label dihapus demi ringkas); contentDescription tetap ada untuk
+ * aksesibilitas (talkback membaca aksi tiap tombol).
  */
 @Composable
 private fun IconActionButton(
     icon: ImageVector,
-    label: String,
+    label: String? = null,
     contentDesc: String?,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -800,8 +976,10 @@ private fun IconActionButton(
     OutlinedButton(onClick = onClick, enabled = enabled) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(icon, contentDescription = contentDesc, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.height(2.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall)
+            if (label != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(label, style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }

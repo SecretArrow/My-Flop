@@ -5,6 +5,7 @@ package com.flop.airdrop.ui.screens
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,6 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.flop.airdrop.FlopApp
 import com.flop.airdrop.data.AccountMode
 import com.flop.airdrop.data.AppSettings
@@ -80,7 +85,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Dashboard v1.4.0 — redesign visual: header + grid StatCard 2x2, banner
+ * Dashboard v1.4.0 — redesign visual: header + grid StatCard, banner
  * status global (worker/autorun/IP-Guard/pesawat), aksi cepat & kesehatan
  * sebagai FlopListRow, kontrol v1.3.0 yang tidak muat dipindah ke
  * SectionCard "Lainnya" (SEMUA fitur lama dipertahankan).
@@ -91,6 +96,12 @@ import kotlinx.coroutines.withContext
  * v1.8.0: density UI — Minimalis menyembunyikan subjudul/hint/statistik
  * sekunder; Detail menampilkan alamat penuh, saldo presisi, dan detail
  * mentah hasil operasi. Standart: perilaku lama dipertahankan.
+ *
+ * v1.14.3: saldo SELALU FRESH — balanceFlow kini di-refresh engine lewat
+ * poll mtime balances.json (FlopEngine), + LaunchedEffect resume di sini;
+ * grid StatCard baru: Saldo Total, Voucher, Wallet Bersaldo, Refill Sukses,
+ * Butuh Recovery, Klaim Hari Ini, Sesi Aktif, Wallet Aktif (2 baris × 3
+ * kolom + baris pendamping, ikon konsisten).
  */
 @Composable
 fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
@@ -106,7 +117,11 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     val status by engine.faucet.status.collectAsState()
     val progress by engine.faucet.progress.collectAsState()
     val logs by LogHub.logs.collectAsState()
+    // v1.14.3: balanceFlow kini carry walletsWithFlop + updatedAt (dari
+    // FlopEngine poll mtime balances.json — lihat komentar engine).
     val balances by engine.balanceFlow.collectAsState()
+    // v1.14.3: jurnal belanja live — dasar stat "Butuh Recovery".
+    val spendEntries by engine.spendJournal.entries.collectAsState()
     val watch by engine.minerWatch.status.collectAsState()
     val manual by engine.manualOps.state.collectAsState()
     val guard by engine.ipGuard.state.collectAsState()
@@ -115,6 +130,17 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     var cfg by remember { mutableStateOf(AppSettings.Snapshot()) }
     var wallets by remember { mutableStateOf(listOf<Wallet>()) }
     var claimsToday by remember { mutableStateOf(0) }
+    // v1.14.3: total voucher FLOP semua wallet (vouchers.json via
+    // store.loadVouchers — fungsi JsonStore tambahan v1.14.3).
+    var voucherTotal by remember { mutableStateOf(0.0) }
+    // v1.14.3: jumlah wallet berhasil refill (definisi: faucetStatus ==
+    // "success" di wallets.json + state.json success — persisten, dihitung
+    // bersama claimsToday di IO dispatcher).
+    var refillOk by remember { mutableStateOf(0) }
+    // v1.14.3: resume counter — dinaikkan tiap ON_RESUME supaya loader
+    // state (wallets/voucher/refill) dijalankan ulang saat user balik tab
+    // dan batas "stale" jurnal dievaluasi ulang.
+    var resumeTick by remember { mutableStateOf(0) }
 
     // State dialog "Belanja FLOP" (fitur v1.3.0 — dipertahankan).
     var showSpendDialog by remember { mutableStateOf(false) }
@@ -130,17 +156,57 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         engine.settings.snapshotFlow.collect { cfg = it }
     }
 
-    // Muat daftar wallet + hitung klaim faucet sukses HARI INI dari data
-    // nyata state.json / wallet (pola sama dengan AutorunEngine.faucetClaimedToday).
-    // Dihitung ulang tiap ada hasil operasi manual baru, siklus autorun baru,
-    // atau progres worker berubah. IO di Dispatchers.IO (tanpa blocking composition).
-    LaunchedEffect(manual.last?.atMs, autorun.cycle, progress?.processed) {
+    // v1.14.3: refresh saat screen MUNCUL KEMBALI (lifecycle resume) —
+    // saldo dari balanceFlow sudah fresh lewat poll engine, tapi data stat
+    // yang dibaca file (wallets/state/vouchers) perlu reload supaya angka
+    // voucher/refill/klaim tidak basi saat user kembali dari tab lain.
+    // Pola observer sama dengan WalletsScreen (ON_RESUME -> reload).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+                // Refresh paksa ringkasan saldo juga (satu pembacaan file,
+                // debounce-nya mtime poller mencegah dobel di tick berikut).
+                engine.refreshBalanceSummary()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Muat daftar wallet + hitung klaim faucet sukses HARI INI + total
+    // voucher + jumlah refill sukses dari data nyata file json (wallets /
+    // state.json / vouchers.json — semua PERSISTEN, survive restart).
+    // Dihitung ulang tiap ada hasil operasi manual baru, siklus autorun
+    // baru, progres worker berubah, file stat lain berubah (resumeTick),
+    // atau balances.json berubah (balances.updatedAt — refill/saldo sering
+    // digandakan bersamaan oleh siklus autorun).
+    // IO di Dispatchers.IO (tanpa blocking composition).
+    LaunchedEffect(
+        manual.last?.atMs, autorun.cycle, progress?.processed,
+        resumeTick, balances.updatedAt,
+    ) {
         wallets = withContext(Dispatchers.IO) { engine.store.loadWallets() }
         val states = withContext(Dispatchers.IO) { engine.store.loadClaimStates() }
         val today = LocalDate.now().toString()
         claimsToday = wallets.count { w ->
             (w.faucetStatus == "success" && isoToLocalDate(w.faucetLastAt) == today) ||
                 (states[w.address]?.success == true && isoToLocalDate(states[w.address]?.lastAt) == today)
+        }
+        // v1.14.3: voucher total = jumlahkan VoucherWalletEntry.voucherFlop
+        // dari vouchers.json (cache per-address; sub-kontra Entities:
+        // "error tidak menghapus data sukses" — null di-skip aman).
+        val vouchers = withContext(Dispatchers.IO) { engine.store.loadVouchers() }
+        voucherTotal = vouchers.values.mapNotNull { it.voucherFlop }.sum()
+        // v1.14.3: "Refill Sukses" = wallet dengan klaim faucet OK yang
+        // persisten: faucetStatus "success" di wallets.json DAN state.json
+        // success. FaucetEngine menulis kedua flag di SETIAP klaim OK (worker
+        // batch & singleClaim refill/starter — cek FaucetEngine.kt line ~575
+        // & ~787), jadi definisi ini tahan restart dan mencakup hasil worker
+        // maupun refill manual/autorun.
+        refillOk = wallets.count { w ->
+            w.faucetStatus == "success" && states[w.address]?.success == true
         }
     }
 
@@ -152,6 +218,18 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         watch.running,
         autorun.running,
     ).count { it }
+    // v1.14.3: "Butuh Recovery" = entri jurnal belanja yang butuh tindak
+    // lanjut (failed | needs_review | submitted stale > 10 menit) —
+    // definisi PERSIS SpendJournal.loadNeedsAttention / RecoveryEngine
+    // phaseRecovery "needsAttention", dihitung dari StateFlow jurnal yang
+    // sudah di-load startup (persisten spend_journal.json). nowMs ikut
+    // resumeTick supaya batas "stale" dievaluasi ulang saat user balik.
+    val nowMs = remember(resumeTick) { mutableStateOf(System.currentTimeMillis()) }
+    val needsRecovery = spendEntries.count { e ->
+        e.status == "failed" ||
+            e.status == "needs_review" ||
+            (e.status == "submitted" && nowMs.value - e.updatedAtMs > 10 * 60 * 1000L)
+    }
     // Wallet aktif: mode manual -> wallet terpilih; selected -> jumlah ter-cek;
     // automatic -> semua. Detail: alamat penuh (tanpa take(8)).
     val activeWalletText = when {
@@ -192,35 +270,87 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
             )
         }
 
-        // ---------- Grid StatCard 2x2 ----------
+        // ---------- Grid StatCard v1.14.3 ----------
+        // Susunan: baris utama 2 kolom (saldo + voucher, ikon sama tinggi),
+        // lalu baris 3 kolom (wallet bersaldo / refill sukses / butuh
+        // recovery), lalu baris 3 kolom pendamping (klaim hari ini / sesi
+        // aktif / wallet aktif) — semua Row+weight, tidak ada lebar fixed,
+        // teks pendek per kartu supaya tetap terbaca di layar sempit.
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard(
-                    "Saldo Total",
-                    // Detail: angka presisi penuh; lainnya 2 desimal seperti biasa.
-                    if (density.showRaw) "%.8f FLOP".format(balances.totalFlop)
-                    else "%.2f FLOP".format(balances.totalFlop),
-                    Modifier.weight(1f), icon = Icons.Filled.Bolt,
-                )
-                StatCard(
-                    // Detail: activeWalletText memuat alamat penuh (lihat turunan).
-                    "Wallet Aktif", activeWalletText,
-                    Modifier.weight(1f), icon = Icons.Filled.AccountBalanceWallet,
-                )
-            }
-        }
-        // Minimalis: baris statistik sekunder (klaim hari ini & sesi aktif)
-        // disembunyikan — status utama & aksi tetap tampil.
-        if (!density.isCompact) {
-            item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     StatCard(
-                        "Klaim Hari Ini", "$claimsToday",
-                        Modifier.weight(1f), icon = Icons.Filled.WaterDrop,
+                        "Saldo Total",
+                        // Detail: angka presisi penuh; lainnya 2 desimal.
+                        if (density.showRaw) "%.8f FLOP".format(balances.totalFlop)
+                        else "%.2f FLOP".format(balances.totalFlop),
+                        Modifier.weight(1f), icon = Icons.Filled.Bolt,
                     )
                     StatCard(
-                        "Sesi Aktif", "$sessionsActive",
-                        Modifier.weight(1f), icon = Icons.Filled.HealthAndSafety,
+                        // v1.14.3: total voucher FLOP semua wallet
+                        // (vouchers.json via store.loadVouchers).
+                        "Voucher",
+                        if (density.showRaw) "%.8f FLOP".format(voucherTotal)
+                        else "%.2f FLOP".format(voucherTotal),
+                        Modifier.weight(1f), icon = Icons.Filled.Paid,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCard(
+                        // v1.14.3: wallet dengan flop > 0 (balances.json —
+                        // dihitung FlopEngine.refreshBalanceSummary).
+                        "Wallet Bersaldo", "${balances.walletsWithFlop}",
+                        Modifier.weight(1f), icon = Icons.Filled.AccountBalanceWallet,
+                    )
+                    StatCard(
+                        // v1.14.3: wallet klaim faucet/refill sukses persisten
+                        // (wallets.json faucetStatus + state.json success).
+                        "Refill Sukses", "$refillOk",
+                        Modifier.weight(1f), icon = Icons.Filled.CheckCircle,
+                    )
+                    StatCard(
+                        // v1.14.3: entri jurnal belanja yang butuh perhatian
+                        // (failed | needs_review | submitted stale) — aksen
+                        // error agar masalah terlihat tanpa harus buka pane.
+                        "Butuh Recovery", "$needsRecovery",
+                        Modifier.weight(1f), icon = Icons.Filled.Refresh,
+                        accent = if (needsRecovery > 0) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary,
+                    )
+                }
+                // Minimalis: baris statistik pendamping disembunyikan —
+                // status utama (saldo/voucher/refill/recovery) tetap tampil.
+                if (!density.isCompact) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatCard(
+                            "Klaim Hari Ini", "$claimsToday",
+                            Modifier.weight(1f), icon = Icons.Filled.WaterDrop,
+                        )
+                        StatCard(
+                            "Sesi Aktif", "$sessionsActive",
+                            Modifier.weight(1f), icon = Icons.Filled.HealthAndSafety,
+                        )
+                        StatCard(
+                            // Detail: activeWalletText memuat alamat penuh.
+                            "Wallet Aktif", activeWalletText,
+                            Modifier.weight(1f), icon = Icons.Filled.Groups,
+                        )
+                    }
+                }
+                // v1.14.3: "diperbarui HH:mm" kecil di bawah saldo —
+                // updatedAt dari balanceFlow (mtime poll engine), jujur
+                // menunjukkan kapan saldo terakhir benar-benar dibaca ulang.
+                if (balances.updatedAt > 0) {
+                    MonoText(
+                        "saldo diperbarui " + msToClock(balances.updatedAt),
+                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    MonoText(
+                        "saldo belum ada data (tekan Refresh Saldo)",
+                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -669,4 +799,13 @@ private fun isoToLocalDate(iso: String?): String? = try {
     iso?.let { Instant.parse(it).atZone(ZoneId.systemDefault()).toLocalDate().toString() }
 } catch (e: Exception) {
     null
+}
+
+/** v1.14.3: epoch-ms -> jamlokal HH:mm (tampilan "diperbarui HH:mm"). */
+private fun msToClock(ms: Long): String = try {
+    DateTimeFormatter.ofPattern("HH:mm").format(
+        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()),
+    )
+} catch (e: Exception) {
+    "-"
 }

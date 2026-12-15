@@ -826,12 +826,19 @@ class FaucetEngine(
     suspend fun checkAllBalances(
         onProgress: suspend (Int, Int) -> Unit,
         shouldStop: (() -> Boolean)? = null,
+        // v1.14.3 (inkremental UI): dipanggil begitu SATU wallet selesai
+        // (sukses maupun error) — dipakai "Cek Cepat" WalletsScreen untuk
+        // memperbarui tampilan satu per satu. Null = perilaku lama.
+        onEntry: (suspend (address: String, entry: com.flop.airdrop.data.BalanceEntry) -> Unit)? = null,
     ): Map<String, com.flop.airdrop.data.BalanceEntry> {
         val cfg = settings.snapshot()
         val wallets = AccountMode.select(cfg, store)
         val out = HashMap<String, com.flop.airdrop.data.BalanceEntry>()
         val mutex = Mutex()
         var done = 0
+        // v1.14.3 (inkremental): counter wallet-selesai per WALLET (atomik —
+        // beberapa wallet dalam batch berjalan paralel).
+        val doneCount = AtomicInteger(0)
         for (batch in wallets.chunked(cfg.balanceBatchSize)) {
             if (shouldStop?.invoke() == true) {
                 LogHub.info("cek saldo dihentikan (stop) pada ${done}/${wallets.size}")
@@ -875,14 +882,26 @@ class FaucetEngine(
                                 entry = com.flop.airdrop.data.BalanceEntry(
                                     w.address, null, null, e.message ?: e.javaClass.simpleName)
                             }
-                            mutex.withLock { out[w.address] = entry }
+                            mutex.withLock {
+                                out[w.address] = entry
+                                // v1.14.3 (inkremental): onProgress kini dipanggil
+                                // tiap satu wallet selesai (dulu per batch), lalu
+                                // onEntry membawa hasil wallet tsb (sukses/error).
+                                onProgress(doneCount.incrementAndGet(), wallets.size)
+                                onEntry?.invoke(w.address, entry)
+                            }
                         }
                     }
                 }
                 jobs.forEach { it.join() }
             }
             done += batch.size
-            onProgress(done, wallets.size)
+            // v1.14.3: simpan PARTIAL per batch (hemat IO) — balances.json
+            // tetap konsisten walau dihentikan tengah jalan; entry error pun
+            // tersimpan. Ringkasan FlopEngine tidak disentuh di sini (bentrok
+            // subagent lain) — UI membaca hasil langsung dari callback, dan
+            // refresh summary digabung koordinator.
+            store.saveBalances(out)
         }
         store.saveBalances(out)
         val total = out.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum()
@@ -893,6 +912,9 @@ class FaucetEngine(
     suspend fun checkAllVouchers(
         onProgress: suspend (Int, Int) -> Unit,
         shouldStop: (() -> Boolean)? = null,
+        // v1.14.3 (inkremental UI): hasil per wallet begitu selesai (null =
+        // wallet tsb gagal semua retry). Null callback = perilaku lama.
+        onEntry: (suspend (address: String, voucher: Double?) -> Unit)? = null,
     ): Map<String, Double> {
         val cfg = settings.snapshot()
         val wallets = AccountMode.select(cfg, store)
@@ -942,6 +964,9 @@ class FaucetEngine(
                         }
                         val n = done.incrementAndGet()
                         onProgress(n, wallets.size)
+                        // v1.14.3 (inkremental): laporkan hasil wallet ini
+                        // (value atau null) sebelum rate-limit delay.
+                        onEntry?.invoke(w.address, results[w.address])
                         delay((cfg.voucherMinIntervalSec * 1000).toLong())
                     }
                 }

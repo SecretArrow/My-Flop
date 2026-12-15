@@ -176,6 +176,17 @@ class JsonStore(private val context: Context) {
     fun saveBalances(b: Map<String, BalanceEntry>) =
         save(balancesFile, MapSerializer(String.serializer(), BalanceEntry.serializer()), b)
 
+    // v1.14.3: pembaca vouchers.json (per-address map) — sebelumnya file
+    // dideklarasikan (vouchersFile) TAPI tidak ada loader/saver-nya di Android,
+    // jadi cache voucher dari Node/worker tidak pernah tampil di UI.
+    // Pola identik loadBalances/saveBalances (merge di pemanggil: error tidak
+    // menghapus data sukses lama — kontrak komentar Entities.VoucherWalletEntry).
+    fun loadVouchers(): Map<String, VoucherWalletEntry> =
+        load(vouchersFile, MapSerializer(String.serializer(), VoucherWalletEntry.serializer()), emptyMap())
+
+    fun saveVouchers(v: Map<String, VoucherWalletEntry>) =
+        save(vouchersFile, MapSerializer(String.serializer(), VoucherWalletEntry.serializer()), v)
+
     fun loadProxyLines(): List<String> =
         loadProxyText(proxyFile).lines().filter { it.isNotBlank() && !it.startsWith("#") }
 

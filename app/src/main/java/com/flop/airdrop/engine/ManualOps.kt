@@ -341,9 +341,23 @@ class ManualOps(
 
     // ============ BALANCES (tombol "Refresh Saldo") ============
 
-    suspend fun refreshBalances(): OpResult = runOpGuarded("balances", null) {
+    /**
+     * v1.14.3 (inkremental): onProgress opsional diteruskan ke FaucetEngine —
+     * (done,total) per wallet selesai + entry hasil wallet tsb (entry null =
+     * event progres saja). Default no-op = perilaku lama persis (pemanggil
+     * WorkerScreen/Dashboard/AI tak berubah); publish OpResult akhir sama.
+     */
+    suspend fun refreshBalances(
+        onProgress: suspend (done: Int, total: Int, entry: Pair<String, com.flop.airdrop.data.BalanceEntry>?) -> Unit = { _, _, _ -> },
+    ): OpResult = runOpGuarded("balances", null) {
         runOp("balances", null) {
-            val result = faucet.checkAllBalances({ _, _ -> }, shouldStop = { stopFlag.get() })
+            var pd = 0
+            var pt = 0
+            val result = faucet.checkAllBalances(
+                { d, t -> pd = d; pt = t },
+                shouldStop = { stopFlag.get() },
+                onEntry = { addr, e -> onProgress(pd, pt, addr to e) },
+            )
             val total = result.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum()
             val stopped = stopFlag.get()
             publish(OpResult(

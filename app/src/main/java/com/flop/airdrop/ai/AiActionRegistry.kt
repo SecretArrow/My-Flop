@@ -130,6 +130,17 @@ class AiActionRegistry(
             "Hitung kesiapan airdrop dari data store: jumlah wallet, total saldo, klaim faucet sukses, spend sukses, hari aktif sejak wallet pertama dibuat.",
             """{"type":"object","properties":{},"required":[]}""",
         ),
+        // v1.14.3: AI belanja advisor — rekomendasi & pembelian cerdas.
+        ToolSpec(
+            "get_spend_advice",
+            "Minta saran belanja dari AI belanja advisor: analisa offers miner aktif, saldo per wallet, voucher, riwayat ROI sesi sukses, dan miner aktif. Mengembalikan keputusan BUY/SKIP/WAIT + offer terbaik + alasan + estimasi untung (tidak membeli apa pun).",
+            """{"type":"object","properties":{},"required":[]}""",
+        ),
+        ToolSpec(
+            "buy_best_miner",
+            "Belanjakan offer miner TERBAIK menurut advisor (ROI tertinggi, lolos cek saldo/duplikat). Bila advisor bilang SKIP/WAIT, TIDAK membeli dan mengembalikan alasannya. Arg opsional wallet_address.",
+            """{"type":"object","properties":{"wallet_address":{"type":"string","description":"alamat wallet pembayar (opsional)"}},"required":[]}""",
+        ),
     )
 
     /**
@@ -197,6 +208,9 @@ class AiActionRegistry(
                 "set_spend_settings" -> setSpendSettings(args)
                 "get_logs" -> getLogs(args.int("last") ?: 10)
                 "get_airdrop_readiness" -> airdropReadiness()
+                // v1.14.3: aksi AI belanja advisor.
+                "get_spend_advice" -> getSpendAdvice()
+                "buy_best_miner" -> buyBestMiner(args.str("wallet_address") ?: args.str("address"))
                 else -> "ERROR: aksi \"$name\" tidak dikenal. Aksi tersedia: " +
                     describeAll().joinToString(", ") { it.name }
             }
@@ -479,6 +493,64 @@ class AiActionRegistry(
             append("- run_state: ${store.loadRunState().status}\n")
         }
     }
+
+    // ================= v1.14.3: AI belanja advisor =================
+
+    /**
+     * get_spend_advice: jalankan SpendAdvisor atas data live (offers usable +
+     * saldo live per wallet eligible + voucher tersimpan + riwayat voucher
+     * dari agent_runs.jsonl) lewat MinerWatchEngine.adviseOnce (data
+     * dikumpulkan satu tempat, dipakai drain & UI juga). Tidak membeli.
+     * Return teks ringkas berisi seluruh field keputusan untuk model AI.
+     */
+    private suspend fun getSpendAdvice(): String {
+        val adv = try {
+            engine.minerWatch.adviseOnce()
+        } catch (e: Exception) {
+            return "ERROR: advisor gagal — ${e.message ?: e.javaClass.simpleName}"
+        }
+        return adviceText(adv)
+    }
+
+    /**
+     * buy_best_miner: minta saran advisor dulu — BUY → belanjakan offer
+     * terpilih via jalur belanja yang ada (pola buyMinerSlot: wallet eligible
+     * otomatis / arg address, computeSpend minimal, runSession);
+     * SKIP/WAIT → TIDAK membeli, alasan dikembalikan ke model.
+     */
+    private suspend fun buyBestMiner(walletAddress: String?): String {
+        val cfg = settings.snapshot()
+        val adv = try {
+            engine.minerWatch.adviseOnce()
+        } catch (e: Exception) {
+            return "ERROR: advisor gagal — ${e.message ?: e.javaClass.simpleName}"
+        }
+        if (adv.decide != "BUY" || adv.offerId == null) {
+            return "TIDAK MEMBELI (advisor ${adv.decide}): ${adv.alasan}"
+        }
+        // Bimbing ke jalur belanja existing (buyMinerSlot sudah menangani
+        // pilihan wallet + saldo + PlanItem + runSession) — hasil sesi nyata
+        // (voucher delta) dilaporkan ke model, bukan hanya rencana.
+        val res = buyMinerSlot(adv.offerId, walletAddress)
+        return "Advisor BUY → eksekusi. ${adviceText(adv)}\n$res"
+    }
+
+    /** Format teks ringkas satu advice (dipakai get_spend_advice & chat). */
+    private fun adviceText(adv: com.flop.airdrop.engine.SpendAdvisor.SpendAdvice): String = buildString {
+        append("SARAN BELANJA (advisor)\n")
+        append("- keputusan: ${adv.decide}\n")
+        if (adv.miner != null) append("- offer terbaik: miner ${short(adv.miner)} id=${adv.offerId} (index ${adv.offerIndex})\n")
+        append("- alasan: ${adv.alasan}\n")
+        append("- skor: ${adv.skor}/100 • risiko: ${adv.riskLevel}\n")
+        append(
+            "- estimasi imbal: %s • untung: %s • sisa saldo: %s\n".format(
+                adv.estimasiImbal?.let { "%.2f FLOP".format(it) } ?: "n/a",
+                adv.estimasiUntung?.let { "%.2f FLOP".format(it) } ?: "n/a",
+                adv.sisaSaldo?.let { "%.2f FLOP".format(it) } ?: "n/a",
+            )
+        )
+        append("- total saldo sekarang: %.2f FLOP".format(adv.totalSaldo))
+    }.trim()
 
     /** Baca agent_runs.jsonl defensif (baris-per-baris JSON record). */
     private fun readAgentRuns(): List<AgentRunRecord> {

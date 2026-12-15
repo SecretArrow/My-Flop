@@ -27,6 +27,8 @@ class FlopEngine(
     data class BalanceSummary(
         val walletCount: Int = 0,
         val totalFlop: Double = 0.0,
+        /** v1.14.3: jumlah wallet dengan flop > 0 (stat "Wallet Bersaldo"). */
+        val walletsWithFlop: Int = 0,
         val updatedAt: Long = 0,
     )
 
@@ -37,7 +39,36 @@ class FlopEngine(
         // refresh ringkasan saldo saat start + tiap kali balances.json berubah
         scope.launch {
             refreshBalanceSummary()
-            kotlinx.coroutines.delay(5000)
+        }
+        // v1.14.3: file-watch sederhana balances.json — BUG UTAMA v1.14.2:
+        // balanceFlow hanya di-refresh sekali saat init (+delay 5 detik yang
+        // TIDAK mengulang apa pun), sehingga hasil checkAllBalances yang
+        // ditulis FaucetEngine ke balances.json tidak pernah terlihat UI.
+        // Mekanisme dipilih: POLL mtime file tiap ~5 detik DI SCOPE ENGINE ini
+        // (bukan callback FaucetEngine -> FlopEngine) supaya TIDAK ada
+        // dependensi sirkular baru faucet<->engine dan tidak menyentuh
+        // FaucetEngine/ManualOps sama sekali. Poll mtime = murah (stat call),
+        // aman restart (sumber kebenaran = file), dan menangkap SEMUA penulis
+        // balances.json (worker, autorun fase saldo, cek saldo Wallets tab).
+        // Manual refresh (refreshBalanceSummary) tetap jalan untuk refresh
+        // paksa dari UI — poller memakai mtime sebagai cache key sehingga
+        // refresh manual tidak memicu re-read dobel.
+        scope.launch {
+            var lastMtime = -1L
+            while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                try {
+                    // Dispatchers.Default: File.lastModified = syscall singkat.
+                    val mtime = store.balancesFile.lastModified()
+                    if (mtime != lastMtime) {
+                        lastMtime = mtime
+                        refreshBalanceSummary()
+                    }
+                } catch (_: Exception) {
+                    // stat gagal (file sementara hilang saat atomic rename) —
+                    // coba lagi tick berikutnya; jangan matikan poller.
+                }
+                kotlinx.coroutines.delay(5000)
+            }
         }
     }
 
@@ -45,7 +76,10 @@ class FlopEngine(
         scope.launch {
             val b = store.loadBalances()
             val total = b.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum()
-            _balanceFlow.value = BalanceSummary(b.size, total, System.currentTimeMillis())
+            // v1.14.3: wallet BERSALDO (flop > 0) ikut dibawa di ringkasan —
+            // dashboard butuh angka itu tanpa membaca ulang file di composition.
+            val withBalance = b.values.count { (it.flop?.toDoubleOrNull() ?: 0.0) > 0.0 }
+            _balanceFlow.value = BalanceSummary(b.size, total, withBalance, System.currentTimeMillis())
         }
     }
 

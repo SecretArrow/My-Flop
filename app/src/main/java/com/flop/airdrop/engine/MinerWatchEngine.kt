@@ -86,6 +86,12 @@ class MinerWatchEngine(
         val lastAutoSpendAt: Long?,
         val lastAutoSpendInfo: String?,
         val lastDrainInfo: String? = null,
+        /**
+         * v1.14.3: hasil advisory SpendAdvisor terakhir (BUY/SKIP/WAIT +
+         * alasan) — dipublikasikan ke UI Miners (baris "Advisor") & log.
+         * Null = advisor belum pernah dijalankan (AI off / belum sweep).
+         */
+        val lastAdvice: SpendAdvisor.SpendAdvice? = null,
     )
 
     // ================= Status =================
@@ -101,6 +107,7 @@ class MinerWatchEngine(
             lastAutoSpendAt = null,
             lastAutoSpendInfo = null,
             lastDrainInfo = null,
+            lastAdvice = null,
         )
     )
     val status: StateFlow<WatchStatus> = _status.asStateFlow()
@@ -115,6 +122,12 @@ class MinerWatchEngine(
     @Volatile private var wasEnabled = true
     @Volatile private var lastGlobalSpendMs: Long = 0
     @Volatile private var lastDrainInfoText: String? = null
+
+    /**
+     * v1.14.3: advisory belanja terakhir dari SpendAdvisor — null bila fitur
+     * AI belum pernah aktif saat sweep. Dipublikasikan via WatchStatus.lastAdvice.
+     */
+    @Volatile private var lastAdviceResult: SpendAdvisor.SpendAdvice? = null
 
     private val autoSpendCount = AtomicLong(0)
     private val autoSpendOkCount = AtomicLong(0)
@@ -337,6 +350,40 @@ class MinerWatchEngine(
                 )
                 return
             }
+
+            // v1.14.3: AI BELANJA ADVISOR — saat fitur AI aktif, keputusan
+            // belanja drain diputuskan SpendAdvisor dulu ("selalu untung"):
+            // BUY → drain lanjut BELANJA OFFER TERPILIH advisor (bukan
+            // semua offer murah sekaligus); SKIP/WAIT → drain tidak belanja
+            // sama sekali, alasan dicatat ke LogHub + WatchStatus.lastAdvice.
+            // Auto-spend TANPA AI tidak berubah: gate ini hanya jalan bila
+            // cfg.aiEnabled true (perilaku lama persis sebelum baris ini).
+            if (cfg.aiEnabled) {
+                val adv = runAdvisorSnapshot(cfg, offersByMiner.values.flatten())
+                lastAdviceResult = adv
+                pushStatus()
+                when (adv.decide) {
+                    "BUY" -> {
+                        LogHub.info(
+                            "advisor BUY: skor ${adv.skor}/100 risk=${adv.riskLevel} — ${adv.alasan}"
+                        )
+                        // Belanja TERBATAS pada offer terpilih advisor (satu
+                        // sesi per ronde-1), lalu drain berhenti menganalisis
+                        // ulang di sweep berikutnya; jalur belanja runSession
+                        // yang lama dipakai apa adanya (reuse penuh).
+                        buyAdvisedOfferOnce(cfg, offersByMiner)
+                        pushStatus()
+                        return
+                    }
+                    "WAIT" -> LogHub.warn("advisor WAIT: ${adv.alasan}")
+                    else -> LogHub.warn("advisor SKIP: ${adv.alasan}")
+                }
+                // SKIP/WAIT: tidak ada pembelian ronde ini; counter drain
+                // 0 — sweep berikutnya akan menilai ulang dengan data segar.
+                lastDrainInfoText = "advisor ${adv.decide}: ${adv.alasan}"
+                pushStatus()
+                return
+            }
             var round = 0
             var sessions = 0
             var okSessions = 0
@@ -479,6 +526,195 @@ class MinerWatchEngine(
         } catch (e: Exception) {
             LogHub.fail("drain error: ${e.message}")
         }
+    }
+
+    // ================= v1.14.3: AI belanja advisor =================
+
+    /**
+     * Kumpulkan data nyata (offers usable + saldo live + voucher tersimpan +
+     * riwayat voucher dari jurnal spend/agent runs) dan jalankan
+     * [SpendAdvisor.advise]. Semua akses dibungkus try/catch — kegagalan
+     * baca salah satu sumber tidak boleh mematikan drain; bila data
+     * menolak dikumpulkan, kembalikan SKIP konservatif dengan alasan error.
+     */
+    private suspend fun runAdvisorSnapshot(
+        cfg: AppSettings.Snapshot,
+        offers: List<AgentEngine.Offer>,
+    ): SpendAdvisor.SpendAdvice {
+        val usable = offers.filter { agent.offerUsable(it, cfg) }
+        val advisorOffers = usable.mapIndexed { i, o ->
+            SpendAdvisor.AdvisorOffer(
+                index = i,
+                offerId = o.id,
+                miner = o.miner,
+                minEscrow = o.minEscrow,
+                maxDurationSec = o.maxDurationSec,
+                estimatedRewardFlop = advisorRewardOf(o),
+            )
+        }
+        val wallets = try {
+            AccountMode.select(cfg, store)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogHub.warn("advisor: gagal memuat wallet — ${e.message}")
+            emptyList()
+        }
+        val vouchers = try {
+            store.loadVouchers()
+        } catch (e: Exception) {
+            emptyMap()
+        }
+        val funds = wallets.map { w ->
+            SpendAdvisor.WalletFunds(
+                address = w.address,
+                balanceFlop = liveBalance(w.address),
+                voucherFlop = vouchers[w.address]?.voucherFlop ?: 0.0,
+            )
+        }
+        val history = try {
+            advisorHistory(cfg)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val activeMiners = collectActiveMiners(cfg)
+        return SpendAdvisor.advise(
+            SpendAdvisor.AdviceInput(
+                offers = advisorOffers,
+                funds = funds,
+                history = history,
+                cfg = cfg,
+                activeMiners = activeMiners,
+            )
+        )
+    }
+
+    /**
+     * Imbal eksplisit offer bila format live menyediakan field reward/
+     * yield/rate (raw JsonObject). Saat ini flopmesh tidak menyertakan
+     * field tersebut → null (heuristik ROI historis dipakai advisor).
+     * Pembacaan longgar multi-key, defensif (exception diabaikan).
+     */
+    private fun advisorRewardOf(o: AgentEngine.Offer): Double? = try {
+        val keys = listOf("reward", "rewardFlop", "yield", "yieldRate", "rate", "payout", "pricePerVoucher")
+        for (k in keys) {
+            val el = o.raw[k] ?: continue
+            val p = el as? JsonPrimitive ?: continue
+            val v = p.content.trim().toDoubleOrNull() ?: continue
+            if (v > 0.0) return v
+        }
+        null
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Riwayat ROI advisor = entri jurnal spend berstatus confirmed yang
+     * membawa voucher delta (heuristik: hasil voucher per FLOP belanja).
+     * SpendEntry tidak menyimpan voucherDelta — jadi voucher delta
+     * disarikan dari agent runs (voucherDelta/spendFlop) via file jsonl
+     * yang dibaca defensif; bila file tidak ada → riwayat kosong
+     * (advisor akan konservatif SKIP "data riwayat kurang").
+     */
+    private fun advisorHistory(@Suppress("UNUSED_PARAMETER") cfg: AppSettings.Snapshot): List<SpendAdvisor.HistoryEntry> {
+        val f = try {
+            store.agentRunsFile
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        if (!f.exists()) return emptyList()
+        return try {
+            f.readLines().mapNotNull { line ->
+                if (line.isBlank()) return@mapNotNull null
+                try {
+                    val o = Json.parseToJsonElement(line) as? JsonObject ?: return@mapNotNull null
+                    val kind = (o["kind"] as? JsonPrimitive)?.content
+                    val status = (o["status"] as? JsonPrimitive)?.content
+                    if (kind != "session") return@mapNotNull null
+                    if (status != "verified" && status != "ok") return@mapNotNull null
+                    val spend = (o["spendFlop"] as? JsonPrimitive)?.content?.toDoubleOrNull()
+                    val delta = (o["voucherDelta"] as? JsonPrimitive)?.content?.toDoubleOrNull()
+                    if (spend == null || delta == null || spend <= 0.0 || delta <= 0.0) return@mapNotNull null
+                    SpendAdvisor.HistoryEntry(spendFlop = spend, voucherDelta = delta)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Miner yang sedang punya sesi aktif = miner yang masih muncul di
+     * katalog dengan state BUSY (heuristik; katalog live tidak membedakan
+     * sesi milik wallet user vs orang lain — dipakai sebagai sinyal
+     * duplikat yang paling dekat dengan data yang tersedia).
+     */
+    private fun collectActiveMiners(@Suppress("UNUSED_PARAMETER") cfg: AppSettings.Snapshot): Set<String> =
+        lastMiners.filter { it.state == MinerState.BUSY }.map { it.miner }.toSet()
+
+    /**
+     * Belanjakan SATU offer terpilih advisor: wallet eligible pertama
+     * dengan saldo cukup (mengikuti pola AiActionRegistry.buyMinerSlot),
+     * spend = kebutuhan minimal via computeSpend, sesi via runSession
+     * lama (semua rate-limit + counter auto-spend tetap dicatat oleh
+     * [runOneSession]). Keputusan dicatat ke log (alasan advisor).
+     */
+    private suspend fun buyAdvisedOfferOnce(
+        cfg: AppSettings.Snapshot,
+        offersByMiner: Map<String, List<AgentEngine.Offer>>,
+    ) {
+        val adv = lastAdviceResult ?: return
+        val offerId = adv.offerId ?: return
+        val usable = offersByMiner.values.flatten().filter { agent.offerUsable(it, cfg) }
+        val offer = usable.find { it.id == offerId } ?: run {
+            // offer advisor sudah hilang (race) → fallback offer termurah usable
+            usable.minByOrNull { it.minEscrow } ?: run {
+                LogHub.warn("advisor BUY: offer $offerId sudah tidak usable — batal belanja")
+                return
+            }
+        }
+        val wallets = try {
+            AccountMode.select(cfg, store)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogHub.warn("advisor BUY: gagal memuat wallet — ${e.message}")
+            return
+        }
+        for (w in wallets) {
+            val balance = liveBalance(w.address)
+            val spend = agent.computeSpend(balance, offer.minEscrow, cfg) ?: continue
+            LogHub.info(
+                "advisor BUY dieksekusi: sesi #${w.id} miner=${offer.miner} spend=%.2f FLOP (%s)"
+                    .format(spend, adv.alasan.take(120))
+            )
+            runOneSession(offer, w, balance, spend)
+            return
+        }
+        LogHub.warn("advisor BUY: tidak ada wallet dengan saldo cukup — sesi tidak dibeli")
+    }
+
+    /**
+     * v1.14.3: API publik — jalankan advisor sekali atas data live dan
+     * publikasikan hasilnya ke [status] (dipakai tombol "Minta Saran" di
+     * MinersScreen; tidak membeli apa pun). Return advice yang sama.
+     */
+    suspend fun adviseOnce(): SpendAdvisor.SpendAdvice {
+        val cfg = settings.snapshot()
+        val usable = try {
+            agent.fetchOffers(null).filter { agent.offerUsable(it, cfg) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val adv = runAdvisorSnapshot(cfg, usable)
+        lastAdviceResult = adv
+        LogHub.info("advisor manual: ${adv.decide} — ${adv.alasan}")
+        pushStatus()
+        return adv
     }
 
     /** Saldo live wallet via RPC; 0.0 bila gagal (drain tidak boleh crash). */
@@ -624,6 +860,7 @@ class MinerWatchEngine(
             lastAutoSpendAt = lastAutoSpendAtMs,
             lastAutoSpendInfo = lastAutoSpendInfoText,
             lastDrainInfo = lastDrainInfoText,
+            lastAdvice = lastAdviceResult,
         )
     }
 }

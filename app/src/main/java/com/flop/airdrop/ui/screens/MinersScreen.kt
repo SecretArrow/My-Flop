@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -73,6 +74,9 @@ fun MinersScreen() {
     var actionBanner by remember { mutableStateOf<Pair<BannerKind, String>?>(null) }
     var busyRefresh by remember { mutableStateOf(false) }
     var busyExport by remember { mutableStateOf(false) }
+    // v1.14.3: hasil advisory manual terakhir (tombol "Minta Saran").
+    var adviceDetail by remember { mutableStateOf<String?>(null) }
+    var busyAdvice by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         engine.settings.snapshotFlow.collect { cfg = it }
@@ -205,6 +209,68 @@ fun MinersScreen() {
                 "percobaan: ${status.autoSpendCount} • berhasil: ${status.autoSpendOkCount}" +
                     (last?.let { " • terakhir: $it" } ?: ""),
             )
+        }
+
+        // v1.14.3: AI BELANJA ADVISOR — ringkasan keputusan terakhir advisor
+        // (drain auto-spend saat AI aktif) + tombol "Minta Saran" untuk
+        // menjalankan advisor sekali atas data live. Ringkas by design:
+        // satu baris MonoText + hasil lengkap di-expandable detail.
+        SectionCard("AI Belanja Advisor") {
+            if (cfg.aiEnabled) {
+                val adv = status.lastAdvice
+                MonoText(
+                    "Advisor: ${adv?.decide ?: "BELUM ADA"} — " +
+                        (adv?.alasan?.take(90) ?: "aktifkan AI lalu tunggu sweep / minta saran"),
+                    maxLines = 2,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            busyAdvice = true
+                            adviceDetail = null
+                            scope.launch(Dispatchers.IO) {
+                                try {
+                                    val adv2 = engine.minerWatch.adviseOnce()
+                                    withContext(Dispatchers.Main) {
+                                        adviceDetail = buildString {
+                                            append("Keputusan: ${adv2.decide} (skor ${adv2.skor}/100, risiko ${adv2.riskLevel})\n")
+                                            if (adv2.miner != null) {
+                                                append("Offer terbaik: miner ${adv2.miner} (id ${adv2.offerId})\n")
+                                            }
+                                            append("Alasan: ${adv2.alasan}\n")
+                                            append(
+                                                "Estimasi imbal: %s • untung: %s • sisa saldo: %s • total saldo: %.2f FLOP".format(
+                                                    adv2.estimasiImbal?.let { "%.2f".format(it) } ?: "-",
+                                                    adv2.estimasiUntung?.let { "%.2f".format(it) } ?: "-",
+                                                    adv2.sisaSaldo?.let { "%.2f".format(it) } ?: "-",
+                                                    adv2.totalSaldo,
+                                                )
+                                            )
+                                        }
+                                        actionBanner = BannerKind.INFO to "Saran advisor: ${adv2.decide}"
+                                    }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        actionBanner = BannerKind.ERROR to
+                                            "Advisor gagal: ${e.message ?: e::class.java.simpleName}"
+                                    }
+                                } finally {
+                                    withContext(Dispatchers.Main) { busyAdvice = false }
+                                }
+                            }
+                        },
+                        enabled = !busyAdvice,
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, null); Spacer(Modifier.width(6.dp)); Text("Minta Saran")
+                    }
+                }
+                if (busyAdvice) LoadingRow("Advisor menganalisa offers, saldo, dan riwayat…")
+                adviceDetail?.let {
+                    MonoText(it, maxLines = 8)
+                }
+            } else {
+                MonoText("AI nonaktif — advisor jalan otomatis saat fitur AI diaktifkan di Settings.", maxLines = 2)
+            }
         }
 
         // Export katalog ke JSON publik (Downloads/FLOP-Airdrop)

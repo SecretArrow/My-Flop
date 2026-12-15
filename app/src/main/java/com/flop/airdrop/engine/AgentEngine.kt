@@ -321,6 +321,15 @@ class AgentEngine(
         return SessionResult(ok, if (ok) "verified" else "unverified", delta, null)
     }
 
+    /**
+     * v1.14.3: setelah sukses parse, hasil juga ditulis ke cache disk
+     * vouchers.json (best-effort — try/catch penuh, gagal tulis tidak
+     * pernah mengganggu return value / alur pemanggil). Merge per-address
+     * (entry lama dipertahankan fieldnya, error tidak menghapus data
+     * sukses sebelumnya). streams diisi bila response punya daftar
+     * voucher (summary.vouchers = array) — jumlah item array = jumlah
+     * voucher aktif; head = summary.head bila ada.
+     */
     suspend fun voucherFlop(
         address: String,
         proxy: com.flop.airdrop.network.ProxySpec? = null,
@@ -328,12 +337,49 @@ class AgentEngine(
         lease.withNetworkOrDirect("voucher:$address") {
             val res = network.fetchVoucherSummary(address, proxy)
             if (res.code != 200) return@withNetworkOrDirect null
+            // v1.14.3: metadata tambahan di-parse TERPISAH dari nilai utama —
+            // exception di field opsional tidak boleh membuat nilai voucher
+            // ikut null. jumlah voucher = ukuran array summary.vouchers
+            // (daftar stream voucher aktif) bila server menyertakannya;
+            // head = summary.head bila ada.
+            var streamsCount: Int? = null
+            var head: String? = null
             try {
+                val metaObj = json.parseToJsonElement(res.body).jsonObject
+                val summary = metaObj["summary"] as? JsonObject
+                streamsCount = (summary?.get("vouchers") as? kotlinx.serialization.json.JsonArray)?.size
+                head = summary?.get("head")?.jsonPrimitive?.content
+            } catch (_: Exception) { }
+            val value: Double? = try {
                 val obj = json.parseToJsonElement(res.body).jsonObject
                 val summary = obj["summary"] as? JsonObject
                 summary?.get("agentVouchers")?.jsonPrimitive?.content?.toDoubleOrNull()
                     ?: summary?.get("freeFlop")?.jsonPrimitive?.content?.toDoubleOrNull()
             } catch (e: Exception) { null }
+            // v1.14.3: cache disk best-effort — tidak pernah lempar ke pemanggil.
+            if (value != null) {
+                try {
+                    val merged = store.loadVouchers().toMutableMap()
+                    val now = Instant.now().toString()
+                    merged[address] = com.flop.airdrop.data.VoucherWalletEntry(
+                        voucherFlop = value,
+                        checkedAt = now,
+                        lastGoodAt = now,
+                        streams = streamsCount,
+                        head = head,
+                    ).let { fresh ->
+                        // pertahankan id wallet bila entry lama sudah punya
+                        merged[address]?.let { old ->
+                            fresh.copy(id = old.id, lastError = old.lastError)
+                        } ?: fresh
+                    }
+                    store.saveVouchers(merged)
+                } catch (_: Exception) {
+                    // disk gagal / parse ulang gagal — abaikan, fungsi utama
+                    // tetap mengembalikan nilai live.
+                }
+            }
+            value
         }
 
     // ================= Starter spend =================

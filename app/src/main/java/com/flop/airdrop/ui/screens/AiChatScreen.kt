@@ -86,10 +86,12 @@ fun AiChatScreen() {
     // Aksi cepat (quick action chips) — prompt singkat umum yang memakai aksi
     // AiActionRegistry nyata (faucet, saldo, miner, rencana). Kirim via
     // orchestrator.send — sama seperti mengetik manual.
+    // v1.14.3: + chip saran belanja (AI memanggil get_spend_advice advisor).
     val quickActions = listOf(
         "Klaim faucet sekarang",
         "Cek saldo semua wallet",
         "Berapa miner kosong sekarang?",
+        "Apa saran belanja terbaik sekarang?",
         "Buat rencana spend hari ini",
     )
 

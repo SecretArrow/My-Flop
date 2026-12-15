@@ -33,6 +33,18 @@ import java.util.Locale
  *    per wallet (mnemonic di kolom terakhir) + baris terakhir
  *    `# checksum: <sha256>` (v1.13, audit 03 P1 #7 — integritas terdeteksi
  *    saat import; file lama tanpa checksum tetap diterima).
+ *  - WITH_BALANCE (v1.14.3): layout JSON identik PLAINTEXT (array root,
+ *    kompatibel main.js) tapi isinya SUBSET — hanya wallet bersaldo FLOP > 0
+ *    menurut cache balances.json (filter lihat filterForMode). Peringatan
+ *    PLAINTEXT berlaku sama: seed phrase polos di file — hanya untuk
+ *    migrasi antar device, hapus file-nya setelah pindah.
+ *  - MINER_SPEND_FLOP (v1.14.3): layout identik PLAINTEXT, isinya SUBSET —
+ *    hanya wallet yang pernah berhasil belanja miner pakai FLOP (alamat
+ *    pengirim termuat di set hasil minerSpentAddresses, disusun UI/engine
+ *    dari SpendJournal + daftar offers miner). Peringatan seed polos sama
+ *    seperti PLAINTEXT. Subset hasil filter kosong TIDAK melempar exception
+ *    — file tetap valid ("[]"; CSV: header saja); UI menampilkan pesan
+ *    "tidak ada wallet yang cocok" lewat filterForMode SEBELUM file ditulis.
  *
  * Format import (deteksi berurutan — backward compatible):
  *  1. JSON — teks diawali '[' atau '{'; array di root atau di field root
@@ -46,7 +58,26 @@ import java.util.Locale
  */
 object WalletIo {
 
-    enum class ExportMode { FULL_ENCRYPTED, PLAINTEXT, CSV }
+    /**
+     * Mode export. Empat pertama perilaku lama; dua terakhir (v1.14.3) mode
+     * SUBSET: file berisikan hanya sebagian wallet (lihat filterForMode),
+     * layout JSON identik PLAINTEXT — seed phrase TETAP polos di file, ikut
+     * peringatan "khusus migrasi antar device, hapus setelah pindah".
+     */
+    enum class ExportMode {
+        FULL_ENCRYPTED,
+        PLAINTEXT,
+        CSV,
+        /** v1.14.3: hanya wallet dengan saldo FLOP > 0 (cache balances.json). */
+        WITH_BALANCE,
+        /**
+         * v1.14.3: hanya wallet yang pernah berhasil belanja miner pakai FLOP
+         * (alamat pengirim masuk set minerSpentAddresses — status jurnal
+         * confirmed/submitted). Lihat KDoc minerSpentAddresses untuk definisi
+         * "belanja miner" yang dipilih dan alasannya.
+         */
+        MINER_SPEND_FLOP,
+    }
 
     data class ImportResult(
         val imported: Int,
@@ -79,8 +110,64 @@ object WalletIo {
             ExportMode.FULL_ENCRYPTED -> "wallets-encrypted-$ts.json"
             ExportMode.PLAINTEXT -> "wallets-plain-$ts.json"
             ExportMode.CSV -> "wallets-$ts.csv"
+            // v1.14.3: mode subset — nama file tetap .json (layout PLAINTEXT).
+            ExportMode.WITH_BALANCE -> "wallets-balance-$ts.json"
+            ExportMode.MINER_SPEND_FLOP -> "wallets-minerspend-$ts.json"
         }
     }
+
+    /**
+     * v1.14.3: subset wallet untuk mode SUBSET — dipisah dari export supaya
+     * UI bisa menghitung jumlah & menampilkan ringkasan SEBELUM file ditulis
+     * (pesan "tidak ada wallet yang cocok" tidak perlu menulis file dulu).
+     * Mode lama mengembalikan daftar apa adanya (tidak difilter).
+     *
+     * - WITH_BALANCE: [balances] = cache balances.json (JsonStore.loadBalances);
+     *   wallet lolos bila saldo FLOP-nya ter-parse > 0.0 (null/error/rusak = 0).
+     * - MINER_SPEND_FLOP: [minerSpentAddresses] = alamat wallet pengirim yang
+     *   pernah berhasil belanja miner (lihat minerSpentAddresses).
+     */
+    fun filterForMode(
+        wallets: List<Wallet>,
+        mode: ExportMode,
+        balances: Map<String, BalanceEntry> = emptyMap(),
+        minerSpentAddresses: Set<String> = emptySet(),
+    ): List<Wallet> = when (mode) {
+        ExportMode.WITH_BALANCE ->
+            wallets.filter { (balances[it.address]?.flop?.toDoubleOrNull() ?: 0.0) > 0.0 }
+        ExportMode.MINER_SPEND_FLOP ->
+            wallets.filter { it.address in minerSpentAddresses }
+        else -> wallets
+    }
+
+    /**
+     * v1.14.3: alamat wallet yang pernah berhasil belanja miner pakai FLOP —
+     * helper murni; UI/engine menyusun argumen dari SpendJournal + daftar
+     * offers miner yang dikenal app saat itu.
+     *
+     * DEFINISI "belanja miner" yang dipilih: entri jurnal dengan status
+     * confirmed ATAU submitted (belum gagal/needs_review) — bukan dest
+     * wallet internal kita (transfer antar-dompet sendiri bukan belanja
+     * miner) — dan amountFlop > 0.
+     *
+     * ALASAN (diputuskan di data-layer, bukan network-layer): app TIDAK
+     * punya daftar alamat miner yang persisten — katalog /api/miners dan
+     * offers /api/session-offers di-fetch live oleh MinerWatchEngine/
+     * AgentEngine dan hanya hidup di memori (tidak pernah disimpan ke file
+     * json, lihat JsonStore), jadi "dest = alamat offer miner" tidak bisa
+     * diverifikasi dari data yang tersedia saat export. Pemanggil yang tahu
+     * daftar offers segar boleh memfilter entries lebih dulu; helper ini
+     * memakai fallback deterministik: dest eksternal + amount positif +
+     * status sukses. Status submitted ikut dihitung: tx app memakai era
+     * IMMORTAL (guard RecoveryEngine v1.8.1 — tx lama bisa mendarat kapan
+     * saja), membuang submitted berisiko menyembunyikan wallet yang
+     * sebenarnya sudah belanja.
+     */
+    fun minerSpentAddresses(entries: List<SpendEntry>): Set<String> = entries
+        .filter { it.amountFlop > 0.0 }
+        .filter { it.status == SpendJournal.STATUS_CONFIRMED || it.status == SpendJournal.STATUS_SUBMITTED }
+        .map { it.address }
+        .toSet()
 
     /**
      * Render isi file export dari daftar wallet. Wallet input tidak dimutasi.
@@ -88,29 +175,49 @@ object WalletIo {
      * saat import (sebelumnya setengah-tulis → baris rusak di-skip senyap).
      * JSON tetap array-root murni (paritas main.js + dikunci WalletIoTest;
      * wrapper flop-wallets/2 tetap DITERIMA saat import bila ditemukan).
+     *
+     * v1.14.3: [balances] & [minerSpentAddresses] dipakai HANYA mode subset
+     * (WITH_BALANCE / MINER_SPEND_FLOP — filter via filterForMode); mode lama
+     * mengabaikan keduanya (default kosong → perilaku lama tidak berubah).
+     * Subset kosong TIDAK melempar exception: return tetap string valid
+     * (array "[]" / header CSV saja) — UI menampilkan pesan "tidak ada wallet
+     * yang cocok" lewat filterForMode sebelum menulis file.
      */
-    fun export(wallets: List<Wallet>, mode: ExportMode): String = when (mode) {
-        // copy() per wallet — toStorage memutasi objeknya, jangan sentuh daftar asli.
-        ExportMode.FULL_ENCRYPTED -> flopJson.encodeToString(
-            ListSerializer(Wallet.serializer()),
-            wallets.map { WalletCrypto.toStorage(it.copy()) },
-        )
-        ExportMode.PLAINTEXT -> flopJson.encodeToString(
-            ListSerializer(Wallet.serializer()),
-            wallets.map { it.copy() },
-        )
-        ExportMode.CSV -> buildString {
-            append("id,address,derivation,mnemonic,createdAt\n")
-            for (w in wallets) {
-                csvField(w.id.toString()); append(',')
-                csvField(w.address); append(',')
-                csvField(w.derivation?.toString() ?: ""); append(',')
-                csvField(w.mnemonic ?: ""); append(',')
-                csvField(w.createdAt); append('\n')
+    fun export(
+        wallets: List<Wallet>,
+        mode: ExportMode,
+        balances: Map<String, BalanceEntry> = emptyMap(),
+        minerSpentAddresses: Set<String> = emptySet(),
+    ): String {
+        // v1.14.3: mode subset difilter dulu (copy() per wallet tetap di tiap
+        // cabang — toStorage memutasi objeknya, jangan sentuh daftar asli).
+        val subset = filterForMode(wallets, mode, balances, minerSpentAddresses)
+        return when (mode) {
+            ExportMode.FULL_ENCRYPTED -> flopJson.encodeToString(
+                ListSerializer(Wallet.serializer()),
+                wallets.map { WalletCrypto.toStorage(it.copy()) },
+            )
+            // Mode subset: layout & serializer PERSIS PLAINTEXT — hanya daftar
+            // walletnya yang sudah difilter (kompatibel main.js / importFromText).
+            ExportMode.PLAINTEXT,
+            ExportMode.WITH_BALANCE,
+            ExportMode.MINER_SPEND_FLOP -> flopJson.encodeToString(
+                ListSerializer(Wallet.serializer()),
+                subset.map { it.copy() },
+            )
+            ExportMode.CSV -> buildString {
+                append("id,address,derivation,mnemonic,createdAt\n")
+                for (w in subset) {
+                    csvField(w.id.toString()); append(',')
+                    csvField(w.address); append(',')
+                    csvField(w.derivation?.toString() ?: ""); append(',')
+                    csvField(w.mnemonic ?: ""); append(',')
+                    csvField(w.createdAt); append('\n')
+                }
+                // checksum dihitung atas semua baris SEBELUM baris ini, join "\n"
+                // (tanpa trailing newline — simetris dengan recompute di import).
+                append("$CSV_CHECKSUM_PREFIX${checksumOf(toString().trimEnd('\n'))}\n")
             }
-            // checksum dihitung atas semua baris SEBELUM baris ini, join "\n"
-            // (tanpa trailing newline — simetris dengan recompute di import).
-            append("$CSV_CHECKSUM_PREFIX${checksumOf(toString().trimEnd('\n'))}\n")
         }
     }
 
