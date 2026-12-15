@@ -6,6 +6,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -69,9 +70,11 @@ class AiSessionManagerTest {
         scope.cancel()
     }
 
-    private fun manager(): AiSessionManager = AiSessionManager(scope) { id, _ ->
+    // v1.14.4 (fix CI): factory WAJIB named argument — trailing lambda akan
+    // terikat ke parameter TERAKHIR constructor (clock), bukan factory.
+    private fun manager(): AiSessionManager = AiSessionManager(scope = scope, orchestratorFactory = { id, _ ->
         FakeSession().also { sessionsById[id] = it }
-    }
+    })
 
     private fun sessionOf(meta: AiSessionManager.SessionMeta): FakeSession =
         sessionsById.getValue(meta.id)
