@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -127,6 +128,8 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     val guard by engine.ipGuard.state.collectAsState()
     val airplane by engine.airplane.state.collectAsState()
     val autorun by app.autorun.status.collectAsState()
+    // v1.15: progres task manual — statusLine dipakai kartu "Tugas".
+    val taskProg by engine.orchestrator.progress.collectAsState()
     var cfg by remember { mutableStateOf(AppSettings.Snapshot()) }
     var wallets by remember { mutableStateOf(listOf<Wallet>()) }
     var claimsToday by remember { mutableStateOf(0) }
@@ -630,6 +633,75 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
             }
         }
 
+        // ---------- Tugas: toggle enable/disable + status berjalan (v1.15) ----------
+        item {
+            SectionCard("Tugas") {
+                if (!density.isCompact) {
+                    MonoText(
+                        "ON = tugas dikerjakan (tombol manual, worker, autorun, AI). " +
+                            "OFF = dilewati di semua jalur eksekusi.",
+                        maxLines = 2,
+                    )
+                }
+                val busyKind = manual.busyKind
+                // Ringkasan "apa saja yang aktif dikerjakan" saat ini.
+                MonoText(
+                    if (busyKind == null) "Sedang dikerjakan: tidak ada"
+                    else "Sedang dikerjakan: ${runningLabel(busyKind)}" +
+                        (taskProg?.statusLine?.takeIf { taskProg?.running == true }?.let { " — $it" } ?: ""),
+                    maxLines = 2,
+                )
+                TaskGateRow(
+                    icon = Icons.Filled.WaterDrop,
+                    title = "Request Faucet",
+                    subtitle = "Klaim faucet harian (manual, worker, autorun, AI)",
+                    checked = cfg.taskFaucetEnabled,
+                    running = busyKind == "faucet",
+                    onToggle = { v -> scope.launch { engine.settings.setTaskFaucetEnabled(v) } },
+                )
+                TaskGateRow(
+                    icon = Icons.Filled.ShoppingCart,
+                    title = "Belanja Miner",
+                    subtitle = "Sesi agent belanja FLOP ke miner (starter, auto-spend, AI buy)",
+                    checked = cfg.taskSpendEnabled,
+                    running = busyKind == "spend" || busyKind == "agent_session",
+                    onToggle = { v -> scope.launch { engine.settings.setTaskSpendEnabled(v) } },
+                )
+                TaskGateRow(
+                    icon = Icons.Filled.Refresh,
+                    title = "Refill",
+                    subtitle = "Klaim ulang saat saldo rendah (manual, worker, autorun, AI)",
+                    checked = cfg.taskRefillEnabled,
+                    running = busyKind == "refill",
+                    onToggle = { v -> scope.launch { engine.settings.setTaskRefillEnabled(v) } },
+                )
+                TaskGateRow(
+                    icon = Icons.Filled.HealthAndSafety,
+                    title = "Recovery",
+                    subtitle = "Pulihkan entri jurnal belanja yang perlu perhatian",
+                    checked = cfg.taskRecoveryEnabled,
+                    running = busyKind == "recovery",
+                    onToggle = { v -> scope.launch { engine.settings.setTaskRecoveryEnabled(v) } },
+                )
+                TaskGateRow(
+                    icon = Icons.Filled.VerifiedUser,
+                    title = "Cek Voucher",
+                    subtitle = "Batch cek voucher semua wallet",
+                    checked = cfg.taskVoucherEnabled,
+                    running = busyKind == "voucher",
+                    onToggle = { v -> scope.launch { engine.settings.setTaskVoucherEnabled(v) } },
+                )
+                TaskGateRow(
+                    icon = Icons.Filled.AccountBalanceWallet,
+                    title = "Cek Saldo",
+                    subtitle = "Batch refresh saldo semua wallet",
+                    checked = cfg.taskBalanceCheckEnabled,
+                    running = busyKind == "balances",
+                    onToggle = { v -> scope.launch { engine.settings.setTaskBalanceCheckEnabled(v) } },
+                )
+            }
+        }
+
         // ---------- Aktivitas terakhir (fitur v1.3.0 — dipertahankan) ----------
         item {
             SectionCard("Aktivitas Terakhir") {
@@ -792,6 +864,57 @@ private fun opLabel(kind: String?): String = when (kind) {
     "refill" -> "Refill"
     "balances" -> "Refresh Saldo"
     else -> "Aksi"
+}
+
+/** v1.15: label ringkas untuk busyKind di kartu Tugas (termasuk
+ *  agent_session = sesi belanja buyTask). */
+private fun runningLabel(kind: String): String = when (kind) {
+    "faucet" -> "Request Faucet"
+    "spend", "agent_session" -> "Belanja Miner"
+    "refill" -> "Refill"
+    "recovery" -> "Recovery"
+    "voucher" -> "Cek Voucher"
+    "balances" -> "Cek Saldo"
+    else -> kind
+}
+
+/** v1.15: baris toggle tugas di kartu "Tugas" Dashboard — switch ON/OFF +
+ *  badge BERJALAN bila task jenis ini sedang dieksekusi. */
+@Composable
+private fun TaskGateRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    running: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium)
+                if (running) {
+                    FlopBadge("BERJALAN", ok = true)
+                }
+            }
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onToggle)
+    }
 }
 
 /** Parse ISO instant -> tanggal lokal; null bila format tidak dikenal. */

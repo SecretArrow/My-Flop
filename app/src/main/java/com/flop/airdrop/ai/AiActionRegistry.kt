@@ -212,6 +212,17 @@ class AiActionRegistry(
             "Status proxy & jaringan: mode proxy (on/off), toggle per aktivitas (faucet/spend/refill/recovery), IP-guard (IP saat ini, wallet pemakai, blokir terakhir), rotasi mode pesawat (fase, IP terdeteksi, error terakhir).",
             """{"type":"object","properties":{},"required":[]}""",
         ),
+        // v1.15: toggle tugas — AI bisa enable/disable tugas seperti di Dashboard.
+        ToolSpec(
+            "set_task_toggles",
+            "Enable/disable tugas (toggle Tugas di Dashboard). ON = dikerjakan di semua jalur (manual, worker, autorun, AI); OFF = dilewati. Arg opsional: faucet, buy_miner, refill, recovery, voucher, balance_check (semua boolean).",
+            """{"type":"object","properties":{"faucet":{"type":"boolean"},"buy_miner":{"type":"boolean"},"refill":{"type":"boolean"},"recovery":{"type":"boolean"},"voucher":{"type":"boolean"},"balance_check":{"type":"boolean"}},"required":[]}""",
+        ),
+        ToolSpec(
+            "get_task_toggles",
+            "Baca status toggle tugas (faucet, buy_miner, refill, recovery, voucher, balance_check) + tugas yang sedang berjalan.",
+            """{"type":"object","properties":{},"required":[]}""",
+        ),
     )
 
     /**
@@ -316,6 +327,9 @@ class AiActionRegistry(
                 "set_app_settings" -> setAppSettings(args)
                 // v1.14.4: monitoring progress task & status proxy.
                 "get_task_progress" -> taskProgress()
+                // v1.15: toggle tugas (Dashboard parity)
+                "set_task_toggles" -> setTaskToggles(args)
+                "get_task_toggles" -> taskToggles()
                 "get_proxy_status" -> proxyStatus()
                 else -> "ERROR: aksi \"$name\" tidak dikenal. Aksi tersedia: " +
                     describeAll().joinToString(", ") { it.name }
@@ -475,6 +489,12 @@ class AiActionRegistry(
     /** buy_miner_slot: beli sesi via PlanItem + runSession. */
     private suspend fun buyMinerSlot(offerId: String, walletAddress: String?): String {
         val cfg = settings.snapshot()
+        // v1.15: gate toggle tugas — pesan ramah sebelum jalur runSession
+        // (yang juga digate di AgentEngine dengan status "disabled").
+        if (!cfg.taskSpendEnabled) {
+            return "ERROR: tugas \"Belanja Miner\" OFF (toggle di Dashboard/Worker) — belanja tidak " +
+                "dieksekusi. Nyalakan lewat set_task_toggles {\"buy_miner\": true} bila user meminta."
+        }
         val offers = engine.agent.fetchOffers(null).filter { engine.agent.offerUsable(it, cfg) }
         val offer = offers.find { it.id == offerId }
             ?: return "ERROR: offer_id \"$offerId\" tidak ditemukan/usable. Jalankan list_miner_offers dulu."
@@ -1082,17 +1102,26 @@ class AiActionRegistry(
      * ManualOps (busyKind + hasil terakhir), progress orchestrator (TaskFlow),
      * run_state.json. Sifatnya murni baca — aman dipanggil paralel.
      */
-    private fun taskProgress(): String {
+    // v1.15: suspend — perlu settings.snapshot() untuk baris toggle tugas.
+    private suspend fun taskProgress(): String {
         val p = engine.orchestrator.progress.value
         val m = engine.manualOps.state.value
         val rs = store.loadRunState()
         val fs = engine.faucet.status.value
+        val cfg = settings.snapshot()
         return buildString {
             append("PROGRES TASK\n")
             append("- worker faucet: ${fs.name} (run_state: ${rs.status}, " +
                 "cursor ${rs.cursor}/${rs.total}, cycle ${rs.cycle})\n")
             append("- operasi manual: ${m.busyKind ?: "idle"}" +
                 (m.busyAddress?.let { " (${short(it)})" } ?: "") + "\n")
+            // v1.15: toggle tugas (status enable/disable per tugas).
+            append("- toggle tugas: faucet=${if (cfg.taskFaucetEnabled) "ON" else "OFF"}, " +
+                "buy=${if (cfg.taskSpendEnabled) "ON" else "OFF"}, " +
+                "refill=${if (cfg.taskRefillEnabled) "ON" else "OFF"}, " +
+                "recovery=${if (cfg.taskRecoveryEnabled) "ON" else "OFF"}, " +
+                "voucher=${if (cfg.taskVoucherEnabled) "ON" else "OFF"}, " +
+                "saldo=${if (cfg.taskBalanceCheckEnabled) "ON" else "OFF"}\n")
             m.last?.let {
                 append("- hasil terakhir: [${it.kind}] ${if (it.ok) "OK" else "GAGAL"} ${it.message}\n")
             }
@@ -1114,6 +1143,63 @@ class AiActionRegistry(
                     if (p.perWallet.size > 10) append("  …+${p.perWallet.size - 10} lainnya\n")
                 }
             }
+        }.trim()
+    }
+
+    // ================= v1.15: toggle tugas (parity Dashboard) =================
+
+    /**
+     * set_task_toggles: enable/disable tugas dari AI — setter yang sama dengan
+     * Dashboard/Worker. OFF = tugas dilewati di SEMUA jalur eksekusi (manual,
+     * worker, autorun, AI). Setidaknya satu arg boolean harus ada.
+     */
+    private suspend fun setTaskToggles(args: Args): String {
+        val updates = mutableListOf<String>()
+        args.bool("faucet")?.let {
+            settings.setTaskFaucetEnabled(it)
+            updates.add("faucet=${if (it) "ON" else "OFF"}")
+        }
+        args.bool("buy_miner")?.let {
+            settings.setTaskSpendEnabled(it)
+            updates.add("belanja=${if (it) "ON" else "OFF"}")
+        }
+        args.bool("refill")?.let {
+            settings.setTaskRefillEnabled(it)
+            updates.add("refill=${if (it) "ON" else "OFF"}")
+        }
+        args.bool("recovery")?.let {
+            settings.setTaskRecoveryEnabled(it)
+            updates.add("recovery=${if (it) "ON" else "OFF"}")
+        }
+        args.bool("voucher")?.let {
+            settings.setTaskVoucherEnabled(it)
+            updates.add("voucher=${if (it) "ON" else "OFF"}")
+        }
+        args.bool("balance_check")?.let {
+            settings.setTaskBalanceCheckEnabled(it)
+            updates.add("saldo=${if (it) "ON" else "OFF"}")
+        }
+        if (updates.isEmpty()) {
+            return "ERROR: tidak ada arg yang dikenal — gunakan faucet/buy_miner/refill/" +
+                "recovery/voucher/balance_check (boolean)"
+        }
+        LogHub.ok("AI aksi set_task_toggles: ${updates.joinToString()}")
+        return "Toggle tugas diubah: ${updates.joinToString()}.\n${taskToggles()}"
+    }
+
+    /** get_task_toggles: status semua toggle + tugas yang sedang berjalan. */
+    private suspend fun taskToggles(): String {
+        val cfg = settings.snapshot()
+        val m = engine.manualOps.state.value
+        return buildString {
+            append("TOGGLE TUGAS\n")
+            append("- faucet: ${if (cfg.taskFaucetEnabled) "ON" else "OFF"}\n")
+            append("- belanja miner: ${if (cfg.taskSpendEnabled) "ON" else "OFF"}\n")
+            append("- refill: ${if (cfg.taskRefillEnabled) "ON" else "OFF"}\n")
+            append("- recovery: ${if (cfg.taskRecoveryEnabled) "ON" else "OFF"}\n")
+            append("- cek voucher: ${if (cfg.taskVoucherEnabled) "ON" else "OFF"}\n")
+            append("- cek saldo: ${if (cfg.taskBalanceCheckEnabled) "ON" else "OFF"}\n")
+            append("- sedang berjalan: ${m.busyKind ?: "tidak ada"}\n")
         }.trim()
     }
 

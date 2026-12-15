@@ -246,6 +246,19 @@ class AgentEngine(
         prompt: String = "Hello agent",
         shouldStop: (() -> Boolean)? = null,
     ): SessionResult {
+        // v1.15: gate toggle tugas "Belanjakan FLOP" — SATU titik untuk SEMUA
+        // jalur belanja miner (tombol Agent, starter sweep, auto-spend
+        // miner-watch, autorun, AI buy_*): toggle OFF → tidak ada sesi belanja
+        // sama sekali (gate fase autorun saja tidak menutup jalur lain).
+        if (!settings.snapshot().taskSpendEnabled) {
+            LogHub.warn("sesi agent diblokir: tugas \"Belanjakan FLOP\" OFF (toggle di Worker/Dashboard)")
+            return SessionResult(
+                ok = false,
+                status = "disabled",
+                voucherDelta = null,
+                error = "Tugas belanja miner dinonaktifkan (toggle di Worker/Dashboard)",
+            )
+        }
         val w = item.wallet
         val offer = item.offer ?: return SessionResult(false, "no_offer", null, "tidak ada offer")
         val cfg = settings.snapshot()

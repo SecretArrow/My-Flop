@@ -622,6 +622,11 @@ class ManualTaskOrchestrator(
     ): TaskResult {
         val kind = TaskKind.FAUCET
         val cfg = settings.snapshot()
+        // v1.15: gate toggle tugas — "Request faucet" OFF di Worker → task
+        // manual/AI juga tidak jalan (konsisten dengan gate fase AUTORUN).
+        if (!cfg.taskFaucetEnabled) {
+            return emptyResult(kind, "Klaim faucet dilewati — tugas \"Request faucet\" OFF (toggle di Worker/Dashboard)")
+        }
         val wallets = targets ?: AccountMode.select(cfg, store)
         if (wallets.isEmpty()) {
             return emptyResult(kind, "Tidak ada wallet eligible — atur di tab Wallets (mode akun)")
@@ -667,6 +672,11 @@ class ManualTaskOrchestrator(
     ): TaskResult {
         val kind = TaskKind.AGENT_SESSION
         val cfg = settings.snapshot()
+        // v1.15: gate toggle tugas — "Belanjakan FLOP" OFF → sesi belanja
+        // manual/AI tidak jalan (jalur runSession digate terpisah di AgentEngine).
+        if (!cfg.taskSpendEnabled) {
+            return emptyResult(kind, "Belanja miner dilewati — tugas \"Belanjakan FLOP\" OFF (toggle di Worker/Dashboard)")
+        }
         // v1.11.1 (audit 02 P1): targets diberikan → buildPlan untuk semua lalu
         // filter ke targets — SEBELUMNYA PlanItem dibuat tanpa offer (offer=null)
         // yang PASTI gagal "no_offer" di runSession (fitur setengah jadi).
@@ -744,6 +754,12 @@ class ManualTaskOrchestrator(
     ): TaskResult {
         val kind = TaskKind.RECOVERY
         val cfg = settings.snapshot()
+        // v1.15: gate toggle tugas — "Recovery" OFF → task recovery manual/AI
+        // tidak jalan (gate fase AUTORUN sudah ada; auto-recovery inline di
+        // spendWithRecovery tetap hidup demi keamanan transfer berjalan).
+        if (!cfg.taskRecoveryEnabled) {
+            return emptyResult(kind, "Recovery dilewati — tugas \"Recovery\" OFF (toggle di Worker/Dashboard)")
+        }
         val entries = recovery.needsAttention().take(maxEntries)
         if (entries.isEmpty()) {
             return emptyResult(kind, "Tidak ada entri jurnal yang perlu perhatian")
@@ -847,6 +863,11 @@ class ManualTaskOrchestrator(
     ): TaskResult {
         val kind = TaskKind.REFILL
         val cfg = settings.snapshot()
+        // v1.15: gate toggle tugas — "Refill" OFF → task refill manual/AI tidak
+        // jalan (konsisten dengan gate fase AUTORUN).
+        if (!cfg.taskRefillEnabled) {
+            return emptyResult(kind, "Refill dilewati — tugas \"Refill\" OFF (toggle di Worker/Dashboard)")
+        }
         val wallets = targets ?: AccountMode.select(cfg, store)
         if (wallets.isEmpty()) {
             return emptyResult(kind, "Tidak ada wallet eligible — atur di tab Wallets (mode akun)")

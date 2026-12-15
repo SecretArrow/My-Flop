@@ -492,4 +492,49 @@ class ManualTaskOrchestratorTest {
         // warning direct ter-publish
         assertNotNull(h.orchestrator.progress.value?.warning)
     }
+
+    // ================= v1.15: gate toggle tugas =================
+
+    @Test
+    fun `faucetTask dilewati bila toggle Request Faucet OFF`() = runTest {
+        val h = Harness(AppSettings.Snapshot(taskFaucetEnabled = false), mutableListOf(wallet(1)))
+        val r = h.orchestrator.faucetTask()
+        assertEquals(0, r.okCount)
+        assertTrue("pesan menyebut toggle OFF: ${r.message}", r.message.contains("OFF"))
+        // tidak ada klaim yang dieksekusi
+        assertEquals(0, h.claimCalls.get())
+        // progress tidak pernah mulai berjalan
+        assertNull(h.orchestrator.progress.value)
+    }
+
+    @Test
+    fun `buyTask dilewati bila toggle Belanjakan FLOP OFF`() = runTest {
+        val h = Harness(AppSettings.Snapshot(taskSpendEnabled = false), mutableListOf(wallet(1)))
+        val r = h.orchestrator.buyTask()
+        assertEquals(0, r.okCount)
+        assertTrue("pesan menyebut toggle OFF: ${r.message}", r.message.contains("OFF"))
+        // progress tidak pernah mulai berjalan
+        assertNull(h.orchestrator.progress.value)
+    }
+
+    @Test
+    fun `recoveryTask dilewati bila toggle Recovery OFF`() = runTest {
+        val h = Harness(AppSettings.Snapshot(taskRecoveryEnabled = false), mutableListOf(wallet(1)))
+        val r = h.orchestrator.recoveryTask()
+        assertEquals(0, r.okCount)
+        assertTrue("pesan menyebut toggle OFF: ${r.message}", r.message.contains("OFF"))
+        // gate berlaku sebelum cek jurnal — pesan OFF, bukan "Tidak ada entri"
+        assertFalse(r.message.contains("Tidak ada entri"))
+        assertNull(h.orchestrator.progress.value)
+    }
+
+    @Test
+    fun `refillTask dilewati bila toggle Refill OFF`() = runTest {
+        val h = Harness(AppSettings.Snapshot(taskRefillEnabled = false), mutableListOf(wallet(1)))
+        val r = h.orchestrator.refillTask()
+        assertEquals(0, r.okCount)
+        assertTrue("pesan menyebut toggle OFF: ${r.message}", r.message.contains("OFF"))
+        assertEquals(0, h.claimCalls.get())
+        assertNull(h.orchestrator.progress.value)
+    }
 }

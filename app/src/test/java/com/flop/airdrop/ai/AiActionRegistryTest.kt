@@ -856,4 +856,58 @@ class AiActionRegistryTest {
         val res2 = registry.execute("get_proxy_status", "{}")
         assertTrue(res2.contains("direct (tanpa proxy)"))
     }
+
+    // ================= v1.15: toggle tugas =================
+
+    @Test
+    fun `set_task_toggles menulis setter yang benar`() = runBlocking {
+        val res = registry.execute(
+            "set_task_toggles",
+            """{"faucet":false,"buy_miner":false,"recovery":false}""",
+        )
+        assertTrue("hasil: $res", res.contains("faucet=OFF"))
+        assertTrue("hasil: $res", res.contains("belanja=OFF"))
+        assertTrue("hasil: $res", res.contains("recovery=OFF"))
+        // setter Dashboard/Worker yang sama dipanggil (bukan field paralel)
+        coVerify { settings.setTaskFaucetEnabled(false) }
+        coVerify { settings.setTaskSpendEnabled(false) }
+        coVerify { settings.setTaskRecoveryEnabled(false) }
+    }
+
+    @Test
+    fun `set_task_toggles tanpa arg dikenal error`() = runBlocking {
+        val res = registry.execute("set_task_toggles", "{}")
+        assertTrue(res.startsWith("ERROR"))
+        coVerify(exactly = 0) { settings.setTaskFaucetEnabled(any()) }
+    }
+
+    @Test
+    fun `get_task_toggles menampilkan status toggle dan tugas berjalan`() = runBlocking {
+        coEvery { settings.snapshot() } returns AppSettings.Snapshot(taskFaucetEnabled = false)
+        manualState.value = ManualOps.ManualState(busyKind = "refill")
+        val res = registry.execute("get_task_toggles", "{}")
+        assertTrue("hasil: $res", res.contains("faucet: OFF"))
+        assertTrue("hasil: $res", res.contains("belanja miner: ON"))
+        assertTrue("hasil: $res", res.contains("sedang berjalan: refill"))
+        manualState.value = ManualOps.ManualState()
+    }
+
+    @Test
+    fun `get_task_progress memuat baris toggle tugas`() = runBlocking {
+        coEvery { settings.snapshot() } returns AppSettings.Snapshot(taskSpendEnabled = false)
+        val res = registry.execute("get_task_progress", "{}")
+        assertTrue("hasil: $res", res.contains("toggle tugas"))
+        assertTrue("hasil: $res", res.contains("buy=OFF"))
+        assertTrue("hasil: $res", res.contains("faucet=ON"))
+    }
+
+    @Test
+    fun `buy_miner_slot diblokir dengan pesan ramah bila toggle spend OFF`() = runBlocking {
+        coEvery { settings.snapshot() } returns AppSettings.Snapshot(taskSpendEnabled = false)
+        val res = registry.execute("buy_miner_slot", """{"offer_id":"o-1"}""")
+        assertTrue(res.startsWith("ERROR"))
+        assertTrue("hasil: $res", res.contains("Belanja Miner"))
+        // tidak ada offer di-fetch — gate sebelum jalur belanja
+        coVerify(exactly = 0) { agent.fetchOffers(any()) }
+    }
 }
