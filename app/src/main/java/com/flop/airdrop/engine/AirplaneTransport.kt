@@ -130,11 +130,23 @@ class RootShellTransport(private val appContext: Context) : AirplaneTransport {
             )
         }
         var lastError: String? = null
+        // v1.16.1: STOP di perintah PERTAMA yang benar-benar mengubah state.
+        // Sebelumnya ketiga varian dijalankan berurutan; `settings put global`
+        // SETELAH `cmd connectivity` hanya menimpa flag tanpa toggle radio
+        // sungguhan → state ON terbaca tapi radio/IP tidak berubah → IP
+        // verifikasi gagal → wallet di-SKIP "IP tidak berubah".
         for (cmd in rootCommands(on)) {
             val r = ShellUtil.exec(cmd, minOf(opTimeoutMs, 10_000))
             if (r.exit != 0) {
                 lastError = "`${r.cmd}` exit=${r.exit}: ${r.out.take(120)}"
                 LogHub.fail("airplane root: $lastError")
+                continue
+            }
+            // exit 0 — cek apakah state BENAR berubah sebelum perintah lanjutan;
+            // bila ya, jangan jalankan varian lain (bisa membalik efek radio).
+            val mid = currentState()
+            if (mid == target) {
+                return AirplaneTransport.ApplyOutcome(true, mid, method.name)
             }
         }
         val after = verifyStateAfter(target, minOf(opTimeoutMs, 8_000)) { currentState() }

@@ -299,16 +299,17 @@ class ManualTaskOrchestrator(
         claim: suspend (Wallet) -> Pair<Boolean, String?>,
     ): TaskResult {
         val label = taskIndoLabel(kind)
-        // Kuota rotasi/jam (hanya mode AIRPLANE): needRotations = N-1 (wallet
-        // pertama tanpa rotasi). Sisa kuota < kebutuhan → kerjakan
-        // sisaKuota+1 wallet lalu berhenti jujur (PAUSED_QUOTA; tanpa antre).
+        // Kuota rotasi/jam (hanya mode AIRPLANE): v1.16.1 rotasi untuk SEMUA
+        // wallet (termasuk pertama) → needRotations = N. Sisa kuota <
+        // kebutuhan → kerjakan sisaKuota wallet lalu berhenti jujur
+        // (PAUSED_QUOTA; tanpa antre).
         var effective = wallets
         var quotaExhausted = false
-        if (mode == ExecMode.AIRPLANE_SERIAL && wallets.size > 1) {
-            val need = wallets.size - 1
+        if (mode == ExecMode.AIRPLANE_SERIAL && wallets.isNotEmpty()) {
+            val need = wallets.size
             val remaining = remainingRotationQuota(ctx.cfg)
             if (remaining != null && remaining < need) {
-                effective = wallets.take(remaining + 1)
+                effective = wallets.take(remaining.coerceAtLeast(0))
                 quotaExhausted = true
                 LogHub.busy(
                     "task-manual $kind: kuota rotasi $remaining/$need — kerjakan ${effective.size} wallet dulu, sisanya nanti"
@@ -334,8 +335,10 @@ class ManualTaskOrchestrator(
                         WalletProgress(w.id, w.address, WalletTaskStatus.RUNNING),
                 )
             }
-            // Rotasi PROAKTIF sebelum wallet ke-2 dst (hanya mode pesawat).
-            if (i > 0 && mode == ExecMode.AIRPLANE_SERIAL) {
+            // Rotasi PROAKTIF SETIAP wallet (v1.16.1): pesawat ON→tahan→OFF
+            // dulu supaya IP baru, LALU tugas wallet dikerjakan — termasuk
+            // wallet pertama (dulu hanya wallet ke-2 dst).
+            if (mode == ExecMode.AIRPLANE_SERIAL) {
                 publish { p -> p?.copy(statusLine = "menunggu IP baru…", rotation = null) }
                 val rot = airplane!!.rotateOnce("$label wallet#${w.id}")
                 setRotation(rot.toInfo())

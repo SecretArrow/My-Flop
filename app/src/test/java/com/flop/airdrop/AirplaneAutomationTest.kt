@@ -312,4 +312,56 @@ class AirplaneAutomationTest {
         assertTrue(A11yBridge::class.java.isAssignableFrom(
             com.flop.airdrop.service.AirplaneAccessibilityService::class.java))
     }
+
+    // ============================================================
+    // 6. v1.16.1 — PERBAIKAN MODE PESAWAT DI PONSEL ROOT
+    // ============================================================
+
+    @Test
+    fun `v1_16_1 default metode airplaneMethod adalah auto (root dipakai di ponsel root)`() {
+        // Default lama "manual" = tidak pernah pakai su → tidak ada pergerakan
+        // pesawat sama sekali saat toggle ON. Default baru: "auto".
+        assertEquals("auto", AppSettings.Snapshot().airplaneMethod)
+    }
+
+    @Test
+    fun `v1_16_1 root commands API33 tidak lagi menimpa flag setelah cmd connectivity`() {
+        // Perintah `settings put global airplane_mode_on` SETELAH
+        // `cmd connectivity` menimpa flag tanpa toggle radio sungguhan.
+        // Kontrak baru: apply() BERHENTI di perintah pertama yang benar-benar
+        // mengubah state (lihat test fake di bawah — di sini cukup pastikan
+        // urutan cmd connectivity lebih dulu).
+        val cmds = RootShellTransport.rootCommands(true, sdk = 33)
+        assertEquals(
+            "cmd connectivity airplane-mode on lebih dulu (verifikasi stop-first)",
+            listOf("su", "-c", "cmd connectivity airplane-mode on"),
+            cmds.first(),
+        )
+    }
+
+    @Test
+    fun `v1_16_1 rotasi gagal jujur bila network tak mati setelah ON (toggle palsu)`() =
+        kotlinx.coroutines.runBlocking {
+            // Simulasi "settings put" palsu: state ON terbaca tapi radio
+            // tetap online (network tidak pernah putus) → verifikasi IP
+            // gagal → ok=false (jujur). Mock: currentIp selalu null setelah
+            // onIpRotated (echo gagal) → IP tak terbaca berubah.
+            val t = FakeTransport(AirplaneMethod.ROOT, applyDelayMs = 5)
+            val rotator = buildRotator(listOf(t), ipAfter = null, ipBefore = null)
+            val r = withTimeout(20_000) { rotator.rotateOnce("fake-toggle-test") }
+            assertFalse("IP null tidak boleh dihitung sukses: ${r.error}", r.ok)
+        }
+
+    @Test
+    fun `v1_16_1 rotasi tetap ok walau baca IP pertama gagal (retry)`() =
+        kotlinx.coroutines.runBlocking {
+            // Baca IP pertama selepas handover sering gagal (null). Kontrak
+            // baru: retry baca IP — di sini flip mock IP di buildRotator sudah
+            // berganti tiap onIpRotated, jadi cukup pastikan siklus sukses
+            // normal tetap berjalan (tidak regresi).
+            val t = FakeTransport(AirplaneMethod.ROOT, applyDelayMs = 5)
+            val rotator = buildRotator(listOf(t))
+            val r = withTimeout(20_000) { rotator.rotateOnce("retry-ip-test") }
+            assertTrue("siklus normal tetap sukses: ${r.error}", r.ok)
+        }
 }

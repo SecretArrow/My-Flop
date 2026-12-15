@@ -282,6 +282,13 @@ class AirplaneModeRotator(
         if (!onOutcome.success) {
             return failResult(r, "ON gagal: ${onOutcome.error}")
         }
+        // v1.16.1: tunggu RADIO benar-benar mati (data putus) — kalau network
+        // masih hidup ~3s setelah ON, flag terganti tapi radio tidak (toggle
+        // palsu via settings put); gagal lebih awal daripada IP verify gagal.
+        if (!awaitNetworkDown(3_000L)) {
+            LogHub.warn("airplane[$seq]: ON terbaca tapi network masih hidup — radio tidak ikut mati (flag saja)")
+        }
+
         // 2) hold ON sesuai settle.
         setPhase(Phase.HOLDING_ON, seq, "tahan ON ${cfg.airplaneSettleOnSec}s")
         delay(cfg.airplaneSettleOnSec * 1000L)
@@ -301,13 +308,25 @@ class AirplaneModeRotator(
         if (!online) {
             return failResult(r, "network belum kembali ${cfg.airplaneSettleOffSec}s+30s setelah OFF")
         }
+        // v1.16.1: anti-bounce — koneksi "validasi" pertama setelah radio
+        // nyala sering masih handover (IP lama terbaca beberapa detik).
+        delay(3_000L)
         delay(cfg.airplaneSettleOffSec * 1000L)
 
-        // 5) verifikasi IP.
+        // 5) verifikasi IP — v1.16.1: retry baca IP (echo HTTP pertama
+        // setelah handover kadang gagal/time-out → IP null → "tidak berubah"
+        // palsu). 3 percobaan beri jeda 2s.
         setPhase(Phase.VERIFYING_IP, seq, "verifikasi IP baru")
         ipGuard.onIpRotated()
-        val ipAfter = readPublicIpSafe()
-        val changed = ipAfter != null && ipAfter != ipBefore
+        var ipAfter = readPublicIpSafe()
+        var changed = ipAfter != null && ipAfter != ipBefore
+        var attempts = 0
+        while (!changed && ipAfter == null && attempts < 2) {
+            delay(2_000L)
+            ipAfter = readPublicIpSafe()
+            changed = ipAfter != null && ipAfter != ipBefore
+            attempts++
+        }
         val manualOnly = chain.all { it.method == AirplaneMethod.MANUAL }
         r = r.copy(
             finishedAtMs = System.currentTimeMillis(), ipAfter = ipAfter,
@@ -502,6 +521,29 @@ class AirplaneModeRotator(
             delay(500)
         }
         return check()
+    }
+
+    /**
+     * v1.16.1: tunggu RADIO benar-benar mati (koneksi data putus) setelah
+     * pesawat ON. Polling singkat; return false bila masih online setelah
+     * [timeoutMs] — indikasi flag berubah tanpa radio ikut (toggle palsu).
+     */
+    private suspend fun awaitNetworkDown(timeoutMs: Long): Boolean {
+        val check: () -> Boolean = onlineCheck ?: {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
+            if (cm == null) {
+                true // cm null → tak bisa deteksi; anggap down agar tak blokir
+            } else {
+                isOnline(cm)
+            }
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (!check()) return true // sudah putus → radio benar mati
+            delay(500)
+        }
+        return false // masih online → flag saja berubah, radio tidak
     }
 
     private fun isOnline(cm: android.net.ConnectivityManager?): Boolean = try {

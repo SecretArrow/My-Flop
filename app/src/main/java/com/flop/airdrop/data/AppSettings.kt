@@ -306,8 +306,11 @@ class AppSettings(private val context: Context) {
         val ipGuardEnabled: Boolean = false,
         /** Rotasi IP via on/off Mode Pesawat (dipicu tugas wallet lain). */
         val airplaneEnabled: Boolean = false,
-        /** Metode toggle: "adb_root" | "accessibility" | "manual". */
-        val airplaneMethod: String = "manual",
+        /** Metode toggle: "adb_root" | "accessibility" | "manual" | "auto".
+         *  v1.16.1: default "auto" (root bila tersedia → a11y → manual) —
+         *  default lama "manual" membuat mode pesawat ON di ponsel root
+         *  tidak pernah memakai su (tidak ada pergerakan sama sekali). */
+        val airplaneMethod: String = "auto",
         /** Kalibrasi posisi ikon pesawat di quick settings (untuk a11y gesture). */
         val airplaneTileX: Double = 100.0,
         val airplaneTileY: Double = 140.0,
@@ -440,7 +443,7 @@ class AppSettings(private val context: Context) {
             faucetUrl = p[Keys.faucetUrl] ?: "https://faucet.flop.network",
             ipGuardEnabled = p[Keys.ipGuardEnabled] ?: false,
             airplaneEnabled = p[Keys.airplaneEnabled] ?: false,
-            airplaneMethod = p[Keys.airplaneMethod] ?: "manual",
+            airplaneMethod = p[Keys.airplaneMethod] ?: "auto",
             airplaneTileX = p[Keys.airplaneTileX] ?: 100.0,
             airplaneTileY = p[Keys.airplaneTileY] ?: 140.0,
             airplaneMaxRotationsPerHour = p[Keys.airplaneMaxRotationsPerHour] ?: 6,

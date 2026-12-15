@@ -739,11 +739,21 @@ class AutorunEngine(
         // kerjakan wallet ini; selesai → pemakaian IP dicatat & siklus lanjut.
         // Bila rotasi nonaktif / gagal → wallet di-SKIP dengan peringatan
         // (permintaan: "beri peringatan dan tak usah dikerjakan").
-        // v1.7.1: gate lengkap (ipGuardEnabled + airplaneOnlyForGuard) dihitung
-        // DI DALAM IpGuard.acquire — tidak lagi pre-check di sini supaya rotasi
-        // hanya dipicu KEBUTUHAN guard bila flag "hanya saat pesawat" aktif.
+        // v1.16.1: mode pesawat AKTIF + guard nonaktif → rotasi PROAKTIF
+        // SETIAP wallet (dulu hanya saat guard menolak — pola runSerial:
+        // pesawat ON→tahan→OFF per wallet, IP baru, baru klaim).
         if (ipGuard != null) {
+            if (!IpGuard.guardActive(cfg) && cfg.airplaneEnabled && airplane != null) {
+                LogHub.info("AUTORUN $guardTask: rotasi proaktif mode pesawat #${w.id} (per wallet)")
+                val rot = airplane.rotateOnce("$guardTask #${w.id} ${short(w.address)}")
+                if (!rot.ok) {
+                    LogHub.warn("AUTORUN $guardTask #${w.id}: rotasi gagal (${rot.error}) — klaim tetap dicoba")
+                }
+            }
             var allowed = ipGuard.acquire(w.address, guardTask)
+            // v1.7.1: gate lengkap (ipGuardEnabled + airplaneOnlyForGuard) dihitung
+            // DI DALAM IpGuard.acquire — tidak lagi pre-check di sini supaya rotasi
+            // hanya dipicu KEBUTUHAN guard bila flag "hanya saat pesawat" aktif.
             if (!allowed) {
                 if (cfg.airplaneEnabled && airplane != null) {
                     LogHub.info("AUTORUN: IP dipakai wallet lain — rotasi mode pesawat untuk #${w.id}")

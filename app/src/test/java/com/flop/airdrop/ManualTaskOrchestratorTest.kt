@@ -247,8 +247,9 @@ class ManualTaskOrchestratorTest {
         val r = h.orchestrator.faucetTask()
         assertEquals(3, r.okCount)
         assertEquals(ManualTaskOrchestrator.ExecMode.AIRPLANE_SERIAL, r.mode)
-        // rotasi = N-1 (wallet pertama tanpa rotasi, proaktif sebelum #2 dst)
-        assertEquals(2, h.rotator.calls.get())
+        // v1.16.1: rotasi = N — SETIAP wallet (termasuk pertama) dapat
+        // pesawat ON→OFF dulu supaya IP baru sebelum tugas dikerjakan.
+        assertEquals(3, h.rotator.calls.get())
         // guard: acquire + release per wallet (3 kali, seimbang)
         assertEquals(3, h.guard.acquired.size)
         assertEquals(3, h.guard.released.size)
@@ -264,8 +265,9 @@ class ManualTaskOrchestratorTest {
             rotator = FakeRotator(ok = false, error = "IP tidak berubah"),
         )
         val r = h.orchestrator.faucetTask()
-        // wallet #1 diproses; #2 gagal rotasi (skip 1); #3 gagal lagi → STOP.
-        assertEquals(1, r.okCount)
+        // v1.16.1: rotasi SETIAP wallet — #1 gagal rotasi (skip 1) → STOP
+        // (2 rotasi gagal berturut-turut langsung di awal).
+        assertEquals(0, r.okCount)
         assertEquals(2, h.rotator.calls.get())
         assertTrue("pesan harus menyebut penghentian: ${r.message}",
             r.message.contains("dihentikan"))
@@ -274,8 +276,9 @@ class ManualTaskOrchestratorTest {
     @Test
     fun `serial airplane - kuota rotasi habis berhenti jujur quotaExhausted`() = runTest {
         val ws = mutableListOf(wallet(1), wallet(2), wallet(3))
-        // maxRotPerHour=1, dan 1 rotasi sudah terpakai window 1 jam terakhir
-        // → sisa kuota 0 < butuh 2 → hanya wallet #1 (sisaKuota+1) dikerjakan.
+        // v1.16.1: maxRotPerHour=1, dan 1 rotasi sudah terpakai window 1 jam
+        // terakhir → sisa kuota 0 < butuh 3 → 0 wallet dikerjakan (rotasi
+        // kini PER wallet, tidak ada lagi pengecualian wallet pertama).
         val h = Harness(
             snapshot(airplaneEnabled = true, maxRotPerHour = 1), ws,
         )
@@ -288,8 +291,8 @@ class ManualTaskOrchestratorTest {
         )
         val r = h.orchestrator.faucetTask()
         assertTrue(r.quotaExhausted)
-        assertEquals(1, r.okCount) // sisaKuota(0)+1 = 1 wallet dikerjakan
-        assertEquals(1, r.total)   // total = jumlah wallet yang dikerjakan
+        assertEquals(0, r.okCount) // sisaKuota(0) = 0 wallet dikerjakan
+        assertEquals(0, r.total)   // total = jumlah wallet yang dikerjakan
         assertEquals(0, h.rotator.calls.get()) // tidak ada rotasi baru
         assertTrue("pesan kuota: ${r.message}", r.message.contains("kuota"))
     }
