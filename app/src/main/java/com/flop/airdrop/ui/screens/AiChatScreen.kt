@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.flop.airdrop.FlopApp
 import com.flop.airdrop.ai.AiUiMessage
+import com.flop.airdrop.ai.AiUiState
 import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.MonoText
@@ -49,23 +50,46 @@ import com.flop.airdrop.ui.components.SectionCard
 import com.flop.airdrop.ui.components.StatusBanner
 
 /**
- * Chat AI Assistant v1.4.0 — visual pass: bubble rounded 16dp + quick action
- * chips row di atas keyboard. SEMUA fungsi v1.3.0 dipertahankan: orchestrator
- * (scope app-level), send, hapus riwayat, banner inline, auto-scroll.
- * Seluruh feedback inline via StatusBanner — tanpa Toast/Snackbar.
+ * Chat AI Assistant — v1.14.4 MULTI-TASKING:
+ *  - Banyak sesi chat paralel (tab "Sesi 1", "Sesi 2", "+") — tiap sesi
+ *    memegang AiOrchestrator sendiri (scope coroutine sendiri) sehingga
+ *    permintaan di sesi A TIDAK memblokir sesi B. Dulu: satu orchestrator
+ *    global dengan satu mutex — send kedua ditolak sampai yang pertama selesai.
+ *  - Tab berjalan ditandai dot "●"; hitungan "Tugas berjalan: N" + tombol
+ *    Stop per tugas di header; sesi aktif juga bisa di-Stop.
+ *  - Quick action chips tetap ada; hanya nonaktif saat SESI AKTIF sedang
+ *    sibuk (sesi lain boleh tetap jalan di latar belakang).
+ * Seluruh fungsi lama dipertahankan: send, hapus riwayat, banner inline,
+ * auto-scroll, bubble expand-on-tap.
  */
 @Composable
 fun AiChatScreen() {
     val app = FlopApp.instance
     val engine = app.engine
 
-    // v1.12: orchestrator di-hoist ke FlopApp (app-level singleton).
-    // Sebelumnya remember { AiOrchestrator(...) } — instance (pemegang _state
-    // riwayat percakapan) dibuat ulang setiap kali tab AI di-dispose oleh
-    // navigasi bottom-nav (popUpTo), sehingga riwayat chat hilang antar tab.
-    val orchestrator = remember { app.aiOrchestrator }
+    // v1.14.4: manager sesi paralel di-hoist ke FlopApp (app-level) — sesi &
+    // riwayat selamat dari dispose navigasi; sesi default dibuat di init.
+    val manager = remember { app.aiSessions }
+    val sessionList by manager.sessionList.collectAsState()
+    val busyMap by manager.busyMap.collectAsState()
 
-    val ui by orchestrator.state.collectAsState()
+    var activeId by remember { mutableStateOf(sessionList.firstOrNull()?.id ?: "") }
+    // fallback: sesi aktif ditutup → pilih sesi pertama yang tersisa
+    val activeMeta = sessionList.firstOrNull { it.id == activeId } ?: sessionList.firstOrNull()
+    LaunchedEffect(activeMeta?.id) {
+        val id = activeMeta?.id
+        if (id != null && id != activeId) activeId = id
+    }
+    val orch = activeMeta?.let { manager.orchestrator(it.id) }
+    // v1.14.4: state sesi aktif — collectAsState dipanggil dalam blok if eksplisit
+    // (bukan safe-call berantai) agar compiler Compose menganalisisnya pasti.
+    val ui: AiUiState = if (orch != null) {
+        val s by orch.state.collectAsState()
+        s
+    } else {
+        AiUiState()
+    }
+
     var input by remember { mutableStateOf("") }
     var cfg by remember { mutableStateOf(AppSettings.Snapshot()) }
 
@@ -82,11 +106,11 @@ fun AiChatScreen() {
     val providerName = if (cfg.aiProvider == "openrouter") "OpenRouter" else "OpenCode Serve"
     val modelName = (if (cfg.aiProvider == "openrouter") cfg.aiOpenRouterModel else cfg.aiOpenCodeModel)
         .ifBlank { "(default)" }
+    val runningCount = busyMap.values.count { it }
 
     // Aksi cepat (quick action chips) — prompt singkat umum yang memakai aksi
-    // AiActionRegistry nyata (faucet, saldo, miner, rencana). Kirim via
-    // orchestrator.send — sama seperti mengetik manual.
-    // v1.14.3: + chip saran belanja (AI memanggil get_spend_advice advisor).
+    // AiActionRegistry nyata. Dikirim ke SESI AKTIF; sesi lain tetap bebas
+    // menjalankan tugasnya sendiri secara paralel.
     val quickActions = listOf(
         "Klaim faucet sekarang",
         "Cek saldo semua wallet",
@@ -106,15 +130,48 @@ fun AiChatScreen() {
                     MonoText("Model: $modelName")
                 }
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { orchestrator.clear() }) {
+                TextButton(onClick = { orch?.clear() }) {
                     Text("Hapus riwayat")
+                }
+            }
+            // v1.14.4: status MULTI-TASKING — hitungan semua sesi yang sedang
+            // jalan + tombol Stop per tugas (bukan hanya sesi aktif).
+            if (runningCount > 0) {
+                MonoText("Tugas berjalan: $runningCount (paralel)")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    sessionList.filter { busyMap[it.id] == true }.forEach { meta ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.clickable { manager.stopSession(meta.id) },
+                        ) {
+                            Text(
+                                "■ Stop ${meta.title}",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                 }
             }
             if (ui.busy) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("AI sedang bekerja…", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "${activeMeta?.title ?: "Sesi"} sedang bekerja…",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    // v1.14.4: batalkan permintaan SESI AKTIF tanpa menutup sesi.
+                    TextButton(onClick = { orch?.cancelCurrent() }) {
+                        Text("Stop", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
             if (ui.lastActions.isNotEmpty()) {
@@ -137,6 +194,75 @@ fun AiChatScreen() {
                         }
                     }
                 }
+            }
+        }
+
+        // ---------- Tab sesi (v1.14.4: multi-tasking) ----------
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            sessionList.forEach { meta ->
+                val busy = busyMap[meta.id] == true
+                val selected = meta.id == (activeMeta?.id ?: "")
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        modifier = Modifier.clickable { activeId = meta.id },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (busy) "● ${meta.title}" else meta.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+                        )
+                        // ✕ hanya di tab terpilih & bila ada >1 sesi (manager
+                        // menolak menutup sesi terakhir).
+                        if (selected && sessionList.size > 1) {
+                            Text(
+                                " ✕",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier
+                                    .padding(end = 10.dp)
+                                    .clickable { manager.closeSession(meta.id) },
+                            )
+                        } else {
+                            Spacer(Modifier.width(12.dp))
+                        }
+                    }
+                }
+            }
+            // v1.14.4: + Sesi — mulai percakapan baru yang berjalan PARALEL
+            // dengan sesi yang sedang sibuk.
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Text(
+                    "+ Sesi",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .clickable { manager.createSession() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
             }
         }
 
@@ -168,8 +294,9 @@ fun AiChatScreen() {
             if (ui.messages.isEmpty()) {
                 item {
                     MonoText(
-                        "Belum ada percakapan. Ketik pesan di bawah untuk memulai.",
-                        maxLines = 2,
+                        "Belum ada percakapan. Ketik pesan di bawah untuk memulai, " +
+                            "atau buka sesi baru (+ Sesi) agar beberapa tugas AI berjalan paralel.",
+                        maxLines = 3,
                     )
                 }
             }
@@ -209,8 +336,10 @@ fun AiChatScreen() {
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    // v1.14.4: hanya sesi AKTIF yang dicek busy — sesi lain
+                    // tetap boleh berjalan paralel di latar belakang.
                     modifier = Modifier.clickable(enabled = !ui.busy && cfg.aiEnabled) {
-                        orchestrator.send(q)
+                        orch?.send(q)
                     },
                 ) {
                     Row(
@@ -251,7 +380,7 @@ fun AiChatScreen() {
             Spacer(Modifier.width(8.dp))
             IconButton(
                 onClick = {
-                    orchestrator.send(input)
+                    orch?.send(input)
                     input = ""
                 },
                 enabled = !ui.busy && input.isNotBlank() && cfg.aiEnabled,

@@ -56,6 +56,25 @@ class FlopApp : Application() {
         )
     }
 
+    /**
+     * v1.14.4 (MULTI-TASKING AI): manajer sesi chat paralel — tiap sesi
+     * memegang AiOrchestrator sendiri dengan scope coroutine sendiri, jadi
+     * beberapa permintaan AI bisa berjalan BERSAMAAN (sesi A tidak memblokir
+     * sesi B). Lazy: dibangun saat tab AI pertama dibuka; sesi default
+     * ("Sesi 1") dibuat otomatis di init manager.
+     */
+    val aiSessions: com.flop.airdrop.ai.AiSessionManager by lazy {
+        val e = engine
+        com.flop.airdrop.ai.AiSessionManager(e.scope) { id, sessionScope ->
+            com.flop.airdrop.ai.AiOrchestrator(
+                settings = e.settings,
+                engine = e,
+                registry = com.flop.airdrop.ai.AiActionRegistry(e, e.settings),
+                scope = sessionScope,
+            )
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this

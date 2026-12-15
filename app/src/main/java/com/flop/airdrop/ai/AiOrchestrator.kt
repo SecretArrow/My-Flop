@@ -5,6 +5,7 @@ import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.engine.FlopEngine
 import com.flop.airdrop.engine.LogHub
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,10 +43,10 @@ class AiOrchestrator(
     private val engine: FlopEngine,
     private val registry: AiActionRegistry,
     private val scope: CoroutineScope,
-) {
+) : AiChatSession {
 
     private val _state = MutableStateFlow(AiUiState())
-    val state: StateFlow<AiUiState> = _state.asStateFlow()
+    override val state: StateFlow<AiUiState> = _state.asStateFlow()
 
     /** Riwayat percakapan provider (role system/user/assistant/tool). */
     private val history = ArrayList<AiChatMessage>()
@@ -53,23 +54,42 @@ class AiOrchestrator(
     /** Mutex: satu send() pada satu waktu; send saat busy ditolak. */
     private val sendMutex = Mutex()
 
+    /** Job permintaan yang sedang berjalan — target cancelCurrent() (v1.14.4). */
+    private var currentJob: Job? = null
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     // ================= API publik =================
 
     /** Kirim pesan pengguna; jalankan seluruh alur AI + aksi. Non-blocking. */
-    fun send(userText: String) {
+    override fun send(userText: String) {
         val text = userText.trim()
         if (text.isEmpty()) return
         if (_state.value.busy) {
             pushMessage("assistant", "Masih memproses permintaan sebelumnya — tunggu sebentar.")
             return
         }
-        scope.launch { sendInner(text) }
+        currentJob = scope.launch { sendInner(text) }
+    }
+
+    /**
+     * v1.14.4 (multi-tasking): batalkan permintaan yang sedang berjalan di
+     * SESI INI — sesi lain tidak terpengaruh. State busy dipulihkan supaya
+     * sesi langsung bisa dipakai lagi.
+     */
+    override fun cancelCurrent() {
+        val job = currentJob
+        currentJob = null
+        if (_state.value.busy) {
+            job?.cancel()
+            LogHub.info("AI: permintaan sesi dibatalkan pengguna")
+            pushMessage("assistant", "Permintaan dibatalkan — sesi siap dipakai lagi.")
+            _state.value = _state.value.copy(busy = false)
+        }
     }
 
     /** Kosongkan percakapan UI + riwayat provider. */
-    fun clear() {
+    override fun clear() {
         history.clear()
         _state.value = AiUiState(messages = emptyList(), busy = false, error = null, lastActions = emptyList())
         LogHub.info("AI: percakapan dibersihkan")
@@ -112,6 +132,10 @@ class AiOrchestrator(
                     busy = false,
                     lastActions = actions + _state.value.lastActions.take(9),
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // v1.14.4: permintaan dibatalkan (cancelCurrent / sesi ditutup)
+                // — bukan error; pulihkan busy saja agar sesi bisa dipakai lagi.
+                _state.value = _state.value.copy(busy = false)
             } catch (e: Exception) {
                 LogHub.fail("AI: gagal — ${e.message}")
                 _state.value = _state.value.copy(busy = false, error = e.message ?: "unknown error")
@@ -149,11 +173,37 @@ class AiOrchestrator(
             }
             // catat pesan assistant + tool_calls di riwayat
             history.add(AiChatMessage("assistant", res.text ?: "", toolCalls = res.toolCalls))
-            for (call in res.toolCalls) {
-                LogHub.info("AI: tool call ${call.name} ${call.argsJson.take(60)}")
-                val result = registry.execute(call.name, call.argsJson)
-                actions.add("${if (result.startsWith("ERROR")) "✗" else "✓"} ${call.name}")
-                history.add(AiChatMessage("tool", result, toolCallId = call.id))
+            // v1.14.4 (multi-tasking): aksi READ-ONLY yang berurutan dalam satu
+            // balasan model dieksekusi PARALEL (async bersamaan, hasil tetap
+            // masuk riwayat berurutan sesuai urutan daftar model). Aksi yang
+            // berpotensi mengubah state (klaim, belanja, setting, wallet)
+            // tetap satu-per-satu agar aman terhadap efek samping.
+            var i = 0
+            while (i < res.toolCalls.size) {
+                val call = res.toolCalls[i]
+                if (isReadOnlyTool(call.name)) {
+                    var j = i
+                    val batch = ArrayList<ToolCall>()
+                    while (j < res.toolCalls.size && isReadOnlyTool(res.toolCalls[j].name)) {
+                        batch.add(res.toolCalls[j]); j++
+                    }
+                    val results = kotlinx.coroutines.coroutineScope {
+                        batch.map { c -> kotlinx.coroutines.async { c to registry.execute(c.name, c.argsJson) } }
+                            .map { it.await() }
+                    }
+                    for ((c, result) in results) {
+                        LogHub.info("AI: tool call ${c.name} ${c.argsJson.take(60)}")
+                        actions.add("${if (result.startsWith("ERROR")) "✗" else "✓"} ${c.name}")
+                        history.add(AiChatMessage("tool", result, toolCallId = c.id))
+                    }
+                    i = j
+                } else {
+                    LogHub.info("AI: tool call ${call.name} ${call.argsJson.take(60)}")
+                    val result = registry.execute(call.name, call.argsJson)
+                    actions.add("${if (result.startsWith("ERROR")) "✗" else "✓"} ${call.name}")
+                    history.add(AiChatMessage("tool", result, toolCallId = call.id))
+                    i++
+                }
             }
         }
     }
@@ -305,6 +355,16 @@ class AiOrchestrator(
         }
         return out
     }
+
+    // ================= Klasifikasi aksi (v1.14.4) =================
+
+    /**
+     * v1.14.4: aksi yang HANYA MEMBACA state app (tanpa efek samping) boleh
+     * dieksekusi paralel dalam satu giliran model. Konseratif: hanya prefix
+     * get_/list_ — aksi lain (klaim, belanja, setting, wallet) selalu serial.
+     */
+    internal fun isReadOnlyTool(name: String): Boolean =
+        name.startsWith("get_") || name.startsWith("list_")
 
     // ================= Helper UI state =================
 

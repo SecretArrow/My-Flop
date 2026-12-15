@@ -5,6 +5,7 @@ import com.flop.airdrop.data.AgentRunRecord
 import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.data.JsonStore
 import com.flop.airdrop.data.Wallet
+import com.flop.airdrop.data.WalletIo
 import com.flop.airdrop.engine.FlopEngine
 import com.flop.airdrop.engine.LogHub
 import kotlinx.coroutines.async
@@ -141,6 +142,76 @@ class AiActionRegistry(
             "Belanjakan offer miner TERBAIK menurut advisor (ROI tertinggi, lolos cek saldo/duplikat). Bila advisor bilang SKIP/WAIT, TIDAK membeli dan mengembalikan alasannya. Arg opsional wallet_address.",
             """{"type":"object","properties":{"wallet_address":{"type":"string","description":"alamat wallet pembayar (opsional)"}},"required":[]}""",
         ),
+        // v1.14.4: kontrol penuh wallet — generate/import/hapus/export/detail.
+        ToolSpec(
+            "generate_wallets",
+            "Buat wallet baru lewat jalur engine yang sama dengan tombol Generate tab Wallets (mode one-seed/master dari settings, DID autogen, backup). Arg count = jumlah wallet baru (default 1, maks 100). Hasil: jumlah dibuat + alamat wallet baru.",
+            """{"type":"object","properties":{"count":{"type":"integer","description":"jumlah wallet baru (default 1, maks 100)"}},"required":[]}""",
+        ),
+        ToolSpec(
+            "import_wallet",
+            "Import wallet dari teks mnemonic (12/15/18/21/24 kata), format mnemonic,address, atau JSON array wallet. Dedup otomatis terhadap wallet existing; DID autogen sesuai settings. Hasil: jumlah diimpor/dilewati + alamat baru.",
+            """{"type":"object","properties":{"mnemonic":{"type":"string","description":"mnemonic / mnemonic,address / JSON wallet"}},"required":["mnemonic"]}""",
+        ),
+        ToolSpec(
+            "delete_wallet",
+            "DESTRUKTIF: hapus SATU wallet dari wallets.json (backup dibuat) dan bersihkan balances/vouchers/claim-state alamat itu + refresh set alamat recovery. Mnemonic wallet terhapus hilang kecuali ada export/backup sebelumnya. Arg address wajib.",
+            """{"type":"object","properties":{"address":{"type":"string","description":"alamat SS58 wallet yang dihapus"}},"required":["address"]}""",
+        ),
+        ToolSpec(
+            "export_wallets",
+            "Render export semua wallet ke teks (TIDAK menulis file — hasil dikembalikan langsung). Arg mode: \"full_encrypted\" (mnemonic terenkripsi enc:v2), \"plaintext\" / \"csv\" / \"with_balance\" / \"miner_spend_flop\" (memuat SEED PHRASE POLOS — sangat rahasia). Hasil: preview 1500 karakter pertama + panjang penuh + jumlah wallet.",
+            """{"type":"object","properties":{"mode":{"type":"string","enum":["full_encrypted","plaintext","csv","with_balance","miner_spend_flop"],"description":"default full_encrypted"}},"required":[]}""",
+        ),
+        ToolSpec(
+            "get_wallet_detail",
+            "Detail satu wallet: id, address, index, derivation, DID, keberadaan mnemonic, saldo (balances.json), voucher (vouchers.json), status klaim faucet. Arg include_seed=true juga mengembalikan MNEMONIC PLAINTEXT (RAHASIA — jangan dibagikan/tampilkan mentah ke pengguna lain).",
+            """{"type":"object","properties":{"address":{"type":"string"},"include_seed":{"type":"boolean","description":"true = sertakan mnemonic plaintext (rahasia)"}},"required":["address"]}""",
+        ),
+        // v1.14.4: kontrol worker & miner-watch (pola tombol tab Worker).
+        ToolSpec(
+            "worker_start",
+            "Jalankan task worker yang menunggu sampai SELESAI (bisa lama, menit). Arg task: \"claim\" (klaim faucet semua eligible via orchestrator), \"refill\" (klaim ulang), \"balances\" (cek saldo live), \"voucher\" (cek voucher). Ditolak bila ada operasi manual lain berjalan.",
+            """{"type":"object","properties":{"task":{"type":"string","enum":["claim","refill","balances","voucher"]}},"required":["task"]}""",
+        ),
+        ToolSpec(
+            "worker_stop",
+            "Minta STOP kooperatif operasi worker/manual yang sedang berjalan (pola tombol Stop): berhenti di titik aman berikutnya, hasil parsial tetap tersimpan.",
+            """{"type":"object","properties":{},"required":[]}""",
+        ),
+        ToolSpec(
+            "set_miner_watch",
+            "Nyalakan/matikan loop miner-watch (engine.minerWatch.start/stop). Arg running boolean.",
+            """{"type":"object","properties":{"running":{"type":"boolean"}},"required":["running"]}""",
+        ),
+        // v1.14.4: transfer FLOP manual (jalur belanja yang sama dengan UI).
+        ToolSpec(
+            "transfer_flop",
+            "Kirim FLOP antar alamat via jalur tombol Belanja FLOP (jurnal recovery + verifikasi on-chain). Arg amount (double FLOP) + to_address wajib; from_address opsional — kosong = wallet aktif (manual mode) atau wallet eligible pertama dengan saldo cukup.",
+            """{"type":"object","properties":{"amount":{"type":"number","description":"jumlah FLOP"},"to_address":{"type":"string","description":"alamat tujuan SS58"},"from_address":{"type":"string","description":"alamat sumber (opsional)"}},"required":["amount","to_address"]}""",
+        ),
+        // v1.14.4: pengaturan AI & app bisa diubah lewat AI.
+        ToolSpec(
+            "set_ai_settings",
+            "Ubah pengaturan AI. Semua arg opsional: provider (\"opencode\"|\"openrouter\"), model (ditulis ke field provider efektif — pola AiPane), opencode_url, opencode_password, openrouter_key, max_tool_steps (1-30). Password/key tidak di-echo di hasil.",
+            """{"type":"object","properties":{"provider":{"type":"string","enum":["opencode","openrouter"]},"model":{"type":"string"},"opencode_url":{"type":"string"},"opencode_password":{"type":"string"},"openrouter_key":{"type":"string"},"max_tool_steps":{"type":"integer"}},"required":[]}""",
+        ),
+        ToolSpec(
+            "set_app_settings",
+            "Ubah pengaturan app. Arg opsional: autorun (boolean — flag + start/stop loop eksplisit), miner_watch_enabled, miner_auto_spend, faucet_interval_sec (interval loop faucet, detik). Catatan: voucher_interval_sec & faucet_daily_start_hour/end_hour TIDAK tersedia di app (tidak ada field setara).",
+            """{"type":"object","properties":{"autorun":{"type":"boolean"},"miner_watch_enabled":{"type":"boolean"},"miner_auto_spend":{"type":"boolean"},"faucet_interval_sec":{"type":"integer","description":"interval loop faucet (loop_interval_sec), detik"}},"required":[]}""",
+        ),
+        // v1.14.4: monitoring progress task & status proxy.
+        ToolSpec(
+            "get_task_progress",
+            "Progres task yang berjalan: worker faucet (run_state), operasi manual (busyKind + hasil terakhir), progress orchestrator (kind, done/total, status per wallet).",
+            """{"type":"object","properties":{},"required":[]}""",
+        ),
+        ToolSpec(
+            "get_proxy_status",
+            "Status proxy & jaringan: mode proxy (on/off), toggle per aktivitas (faucet/spend/refill/recovery), IP-guard (IP saat ini, wallet pemakai, blokir terakhir), rotasi mode pesawat (fase, IP terdeteksi, error terakhir).",
+            """{"type":"object","properties":{},"required":[]}""",
+        ),
     )
 
     /**
@@ -211,6 +282,41 @@ class AiActionRegistry(
                 // v1.14.3: aksi AI belanja advisor.
                 "get_spend_advice" -> getSpendAdvice()
                 "buy_best_miner" -> buyBestMiner(args.str("wallet_address") ?: args.str("address"))
+                // v1.14.4: kontrol penuh wallet (generate/import/hapus/export/detail).
+                "generate_wallets" -> generateWallets(args.int("count") ?: 1)
+                "import_wallet" -> importWallet(
+                    args.str("mnemonic") ?: args.str("text") ?: args.str("value"),
+                )
+                "delete_wallet" -> deleteWallet(args.str("address"))
+                "export_wallets" -> exportWallets(args.str("mode"))
+                "get_wallet_detail" -> walletDetail(
+                    args.str("address") ?: args.str("wallet_address"),
+                    args.bool("include_seed") ?: false,
+                )
+                // v1.14.4: kontrol worker & miner-watch.
+                "worker_start" -> workerStart(args.str("task"))
+                "worker_stop" -> workerStop()
+                "set_miner_watch" -> {
+                    val running = args.bool("running")
+                        ?: return "ERROR: arg running (boolean) wajib diisi"
+                    if (running) engine.minerWatch.start() else engine.minerWatch.stop()
+                    LogHub.ok("AI aksi set_miner_watch: $running")
+                    val s = engine.minerWatch.status.value
+                    "Miner-watch ${if (running) "dimulai" else "dihentikan"} " +
+                        "(running=${s.running}, miner KOSONG=${s.freeCount}, total=${s.miners.size})."
+                }
+                // v1.14.4: transfer FLOP manual.
+                "transfer_flop" -> transferFlop(
+                    args.double("amount"),
+                    args.str("to_address") ?: args.str("dest_address") ?: args.str("to"),
+                    args.str("from_address") ?: args.str("address"),
+                )
+                // v1.14.4: pengaturan AI & app via AI.
+                "set_ai_settings" -> setAiSettings(args)
+                "set_app_settings" -> setAppSettings(args)
+                // v1.14.4: monitoring progress task & status proxy.
+                "get_task_progress" -> taskProgress()
+                "get_proxy_status" -> proxyStatus()
                 else -> "ERROR: aksi \"$name\" tidak dikenal. Aksi tersedia: " +
                     describeAll().joinToString(", ") { it.name }
             }
@@ -566,6 +672,484 @@ class AiActionRegistry(
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    // ================= v1.14.4: kontrol penuh wallet =================
+
+    /**
+     * generate_wallets: tambah [count] wallet baru lewat jalur engine yang
+     * sama dengan tombol Generate tab Wallets (WalletManager.ensureWallets —
+     * mode one-seed/master dari settings, DID autogen, UA assignment, backup;
+     * alur ui/screens/WalletsScreen.runLegacyGenerate). Baca ulang daftar
+     * wallet DI DALAM mutex supaya penjumlahan target akurat saat dua sesi
+     * AI generate bersamaan (mutex ManualOps juga mencegah balapan dengan
+     * klaim/refill/recovery yang iterasi wallets.json).
+     */
+    private suspend fun generateWallets(count: Int): String {
+        val n = count.coerceIn(1, 100)
+        val cfg = settings.snapshot()
+        val res = engine.manualOps.runUnderMutex("wallet", null) {
+            val before = store.loadWallets()
+            val after = engine.walletManager.ensureWallets(
+                targetCount = before.size + n,
+                oneSeedPerWallet = cfg.oneSeedPerWallet,
+                masterMnemonic = cfg.masterMnemonic.ifBlank { null },
+                didAutogen = cfg.didAutogen,
+                didStorePrivateKey = cfg.didStorePrivateKey,
+                backup = cfg.backupOnOverwrite,
+            )
+            Pair(before.size, after)
+        }
+        val (beforeCount, after) = res
+        val made = (after.size - beforeCount).coerceAtLeast(0)
+        // v1.14.4: refresh ringkasan saldo dashboard (pola reload() tab Wallets
+        // setelah generate — angka "jumlah wallet" ikut segar).
+        try { engine.refreshBalancesAfterJob() } catch (_: Exception) {}
+        LogHub.ok("AI aksi generate_wallets: $made wallet baru (total ${after.size})")
+        val seedMode = if (cfg.oneSeedPerWallet || cfg.masterMnemonic.isBlank()) {
+            "one-seed (mnemonic unik per wallet)"
+        } else "master//N (mnemonic master + derivasi)"
+        return buildString {
+            append("Generate selesai: $made wallet baru dibuat (total ${after.size} wallet).\n")
+            append("- mode seed: $seedMode\n")
+            append("- DID autogen: ${if (cfg.didAutogen) "ya" else "tidak"}\n")
+            if (made > 0) append("- alamat baru:${addressList(after.takeLast(made))}")
+            else append("- tidak ada wallet baru (target sudah terpenuhi).")
+        }
+    }
+
+    /**
+     * import_wallet: import wallet dari teks (mnemonic polos per baris /
+     * mnemonic,address / JSON) lewat WalletManager.importFromText — jalur
+     * yang sama dengan Import teks WalletImportActivity (dedup address +
+     * mnemonic terhadap existing, DID autogen, UA assignment, save bila ada
+     * yang masuk). Setelah sukses, set alamat own-wallet recovery di-refresh
+     * (pola commitImport UI — tanpa itu verifikasi on-chain bisa false-confirm).
+     */
+    private suspend fun importWallet(text: String?): String {
+        if (text.isNullOrBlank()) {
+            return "ERROR: arg mnemonic wajib diisi (mnemonic, mnemonic,address, atau JSON wallet)"
+        }
+        val cfg = settings.snapshot()
+        val (imported, skipped, existing) = engine.manualOps.runUnderMutex("wallet", null) {
+            val existing = store.loadWallets()
+            val counts = engine.walletManager.importFromText(
+                text, existing, cfg.didAutogen, cfg.didStorePrivateKey,
+            )
+            Triple(counts.first, counts.second, existing)
+        }
+        if (imported > 0) {
+            try {
+                engine.recovery.ownWalletAddresses = existing.map { it.address }.toSet()
+            } catch (_: Exception) {}
+        }
+        LogHub.ok("AI aksi import_wallet: $imported baru, $skipped dilewati")
+        return buildString {
+            append("Import selesai: $imported wallet baru, $skipped dilewati (dedup/invalid).\n")
+            if (imported > 0) append("- alamat baru:${addressList(existing.takeLast(imported))}")
+            append("- set alamat recovery own-wallet: ${if (imported > 0) "di-refresh" else "tidak berubah"}")
+        }.trim()
+    }
+
+    /**
+     * delete_wallet: DESTRUKTIF — hapus satu wallet (filter daftar +
+     * saveWallets dengan backup), bersihkan balances/vouchers/claim-state
+     * alamat itu, lalu refresh set alamat own-wallet recovery. Tidak ada
+     * jalur hapus di UI, jadi pola mutasi mengikuti performOverwriteGenerate
+     * (WalletsScreen): backup lalu tulis daftar baru. Dijalankan di bawah
+     * mutex manual agar tidak balapan dengan operasi lain yang membaca
+     * wallets.json.
+     */
+    private suspend fun deleteWallet(address: String?): String {
+        val addr = address?.trim()?.ifEmpty { null }
+            ?: return "ERROR: arg address wajib diisi"
+        val removed = engine.manualOps.runUnderMutex("wallet", null) {
+            val all = store.loadWallets()
+            val target = all.find { it.address == addr }
+            if (target != null) {
+                val remaining = all.filter { it.address != addr }
+                // backup lalu timpa wallets.json tanpa wallet tsb.
+                store.saveWallets(remaining, backup = true)
+                // bersihkan data turunan wallet tsb (balances/vouchers/claim-state).
+                val balances = store.loadBalances()
+                if (balances.containsKey(addr)) store.saveBalances(balances - addr)
+                val vouchers = store.loadVouchers()
+                if (vouchers.containsKey(addr)) store.saveVouchers(vouchers - addr)
+                val states = store.loadClaimStates()
+                if (states.containsKey(addr)) store.saveClaimStates(states - addr)
+                // refresh set alamat own-wallet recovery (false-confirm guard).
+                try {
+                    engine.recovery.ownWalletAddresses = remaining.map { it.address }.toSet()
+                } catch (_: Exception) {}
+                target
+            } else null
+        }
+        if (removed == null) return "ERROR: wallet $addr tidak ditemukan"
+        LogHub.warn("AI aksi delete_wallet: #${removed.id} $addr DIHAPUS")
+        return buildString {
+            append("Wallet DIHAPUS: #${removed.id} ${removed.address}\n")
+            append("- sisa wallet: ${store.loadWallets().size}\n")
+            append("- balances/vouchers/claim-state alamat ini dibersihkan.\n")
+            append("- set alamat recovery own-wallet di-refresh.\n")
+            append("DESTRUKTIF: mnemonic wallet ini tidak bisa dipulihkan kecuali ada export/backup sebelumnya.")
+        }
+    }
+
+    /**
+     * export_wallets: render export wallet ke teks via WalletIo.export —
+     * jalur yang sama dengan WalletExportActivity (mode FULL_ENCRYPTED
+     * mengenkripsi mnemonic enc:v2; PLAINTEXT/CSV/WITH_BALANCE/MINER_SPEND_FLOP
+     * memuat SEED PHRASE POLOS). Hasil dikembalikan ke model sebagai teks
+     * (preview 1500 karakter pertama + panjang penuh + jumlah wallet) — app
+     * TIDAK menulis file dari sini. Subset mode WITH_BALANCE/MINER_SPEND_FLOP
+     * memakai balances.json + alamat jurnal spend sukses
+     * (WalletIo.minerSpentAddresses).
+     */
+    private suspend fun exportWallets(mode: String?): String {
+        val m = (mode ?: "full_encrypted").lowercase().trim()
+        val em = when (m) {
+            "full_encrypted", "encrypted", "full" -> WalletIo.ExportMode.FULL_ENCRYPTED
+            "plaintext", "plain" -> WalletIo.ExportMode.PLAINTEXT
+            "csv" -> WalletIo.ExportMode.CSV
+            "with_balance", "balance" -> WalletIo.ExportMode.WITH_BALANCE
+            "miner_spend_flop", "minerspend" -> WalletIo.ExportMode.MINER_SPEND_FLOP
+            else -> return "ERROR: mode \"$m\" tidak dikenal — " +
+                "valid: full_encrypted|plaintext|csv|with_balance|miner_spend_flop"
+        }
+        val wallets = store.loadWallets()
+        if (wallets.isEmpty()) return "ERROR: tidak ada wallet untuk diexport"
+        val balances = store.loadBalances()
+        // alamat yang pernah belanja miner (jurnal spend) untuk mode subset.
+        val spentAddresses = try {
+            WalletIo.minerSpentAddresses(engine.spendJournal.entries.value)
+        } catch (e: Exception) {
+            emptySet<String>()
+        }
+        val subset = WalletIo.filterForMode(wallets, em, balances, spentAddresses)
+        if (subset.isEmpty()) {
+            return "TIDAK MENGEKSPOR: tidak ada wallet yang cocok untuk mode $m " +
+                "(dari ${wallets.size} wallet) — file/konten tidak dibuat."
+        }
+        val content = WalletIo.export(wallets, em, balances, spentAddresses)
+        LogHub.warn("AI aksi export_wallets: mode=$m, ${subset.size} wallet")
+        return buildString {
+            append("EXPORT WALLET (mode=$m)\n")
+            append("- jumlah wallet: ${subset.size} (dari ${wallets.size})\n")
+            append("- panjang konten: ${content.length} karakter\n")
+            if (em == WalletIo.ExportMode.FULL_ENCRYPTED) {
+                append("- mnemonic dienkripsi enc:v2 (keystorePassword ikut tertulis di file).\n")
+            } else {
+                append("- PERINGATAN: konten memuat SEED PHRASE POLOS — sangat rahasia, " +
+                    "jangan dibagikan; khusus migrasi antar device, hapus setelah dipindah.\n")
+            }
+            append("PREVIEW (1500 karakter pertama):\n${content.take(1500)}")
+        }
+    }
+
+    /**
+     * get_wallet_detail: satu wallet + saldo + voucher + status klaim.
+     * include_seed=true mengembalikan mnemonic PLAINTEXT (full akses yang
+     * diminta; mnemonic sudah terdekripsi di memori oleh store.loadWallets).
+     */
+    private suspend fun walletDetail(address: String?, includeSeed: Boolean): String {
+        val addr = address?.trim()?.ifEmpty { null }
+            ?: return "ERROR: arg address wajib diisi"
+        val wallets = store.loadWallets()
+        val w = wallets.find { it.address == addr }
+            ?: return "ERROR: wallet $addr tidak ditemukan"
+        val index = wallets.sortedBy { it.id }.indexOfFirst { it.id == w.id }
+        val bal = store.loadBalances()[addr]
+        val vch = store.loadVouchers()[addr]
+        val st = store.loadClaimStates()[addr]
+        return buildString {
+            append("DETAIL WALLET #${w.id}\n")
+            append("- address: ${w.address}\n")
+            append("- index (urut id): $index, derivation: ${w.derivation?.toString() ?: "-"}\n")
+            append("- DID: ${w.did ?: "tidak ada"}\n")
+            append("- mnemonic: ${if (w.mnemonic != null) "tersimpan (terdekripsi di memori)" else "tidak ada"}\n")
+            if (includeSeed) {
+                if (w.mnemonic != null) {
+                    append("- SEED PLAINTEXT (RAHASIA — jangan dibagikan): ${w.mnemonic}\n")
+                } else {
+                    append("- SEED: tidak tersedia (wallet tanpa mnemonic)\n")
+                }
+            }
+            append("- saldo (balances.json): ${bal?.flop ?: "?"} FLOP" +
+                (bal?.error?.let { " (err: ${it.take(40)})" } ?: "") + "\n")
+            append("- voucher (vouchers.json): " +
+                (vch?.voucherFlop?.let { "%.4f FLOP".format(it) } ?: "-") +
+                (vch?.checkedAt?.let { " (cek ${it.take(19)})" } ?: "") + "\n")
+            if (st != null) {
+                append("- klaim faucet: success=${st.success}, failed=${st.failed}, " +
+                    "attempts=${st.attempts}, tx=${st.txHash ?: "-"}, terakhir=${st.lastAt ?: "-"}\n")
+            } else {
+                append("- klaim faucet: belum ada state (state.json)\n")
+            }
+            append("- dibuat: ${w.createdAt}")
+        }
+    }
+
+    // ================= v1.14.4: kontrol worker & transfer =================
+
+    /**
+     * worker_start: jalankan task menunggu-selesai lewat jalur tombol tab
+     * Worker (ManualTaskOrchestrator.faucetTask/refillTask — mutex ManualOps;
+     * ManualOps.refreshBalances — guarded; cek voucher dibungkus mutex manual
+     * yang sama karena FaucetEngine.checkAllVouchers tidak punya guard sendiri).
+     * Guard "sudah jalan": operasi manual aktif → tolak seketika (bukan antre),
+     * supaya dua sesi AI tidak menumpuk task berat.
+     */
+    private suspend fun workerStart(task: String?): String {
+        val t = (task ?: "").lowercase().trim()
+        if (t.isEmpty()) return "ERROR: arg task wajib diisi (claim|refill|balances|voucher)"
+        val busy = engine.manualOps.state.value.busyKind
+        if (busy != null) {
+            return "ERROR: operasi manual \"$busy\" sedang berjalan — tunggu selesai " +
+                "(pantau get_task_progress) atau panggil worker_stop"
+        }
+        val running = engine.orchestrator.progress.value?.running == true
+        if (running) {
+            return "ERROR: task orchestrator masih berjalan — tunggu selesai " +
+                "(pantau get_task_progress) atau panggil worker_stop"
+        }
+        LogHub.info("AI aksi worker_start: $t")
+        return when (t) {
+            "claim", "faucet" -> {
+                val r = engine.orchestrator.faucetTask()
+                "Task claim selesai (${r.mode.name}): ${r.message}"
+            }
+            "refill" -> {
+                val r = engine.orchestrator.refillTask()
+                "Task refill selesai (${r.mode.name}): ${r.message}"
+            }
+            "balances", "saldo" -> {
+                val r = engine.manualOps.refreshBalances()
+                if (r.ok) "Cek saldo selesai: ${r.message}" else "ERROR: ${r.message}"
+            }
+            "voucher" -> {
+                val v = engine.manualOps.runUnderMutex("voucher", null) {
+                    engine.faucet.checkAllVouchers(onProgress = { _, _ -> })
+                }
+                "Cek voucher selesai: ${v.size} wallet, total %.4f FLOP.".format(v.values.sum())
+            }
+            else -> "ERROR: task \"$t\" tidak dikenal — valid: claim|refill|balances|voucher"
+        }
+    }
+
+    /**
+     * worker_stop: pola tombol Stop TaskManualCard — minta stop kooperatif ke
+     * ManualOps DAN orchestrator; berhenti di titik aman berikutnya.
+     */
+    private fun workerStop(): String {
+        val busy = engine.manualOps.state.value.busyKind
+        val p = engine.orchestrator.progress.value
+        engine.manualOps.requestStop()
+        engine.orchestrator.requestStop()
+        LogHub.warn("AI aksi worker_stop: stop diminta (busy=${busy ?: "tidak ada"})")
+        return buildString {
+            append("Stop diminta ke worker & orchestrator — operasi berhenti di titik " +
+                "aman berikutnya (hasil parsial tetap tersimpan).\n")
+            append("- operasi manual berjalan: ${busy ?: "tidak ada"}\n")
+            if (p != null && p.running) {
+                append("- task orchestrator: ${p.kind.name} ${p.done}/${p.total}")
+            }
+        }.trim()
+    }
+
+    /**
+     * transfer_flop: kirim FLOP lewat ManualOps.spendFlop — jalur tombol
+     * "Belanja FLOP" (mutex manual + jurnal RecoveryEngine + verifikasi
+     * on-chain; alur ui/screens/TransferScreen). from kosong → wallet aktif
+     * (manual mode) / wallet eligible pertama dengan saldo cukup (automatic).
+     */
+    private suspend fun transferFlop(amount: Double?, toAddress: String?, fromAddress: String?): String {
+        val amt = amount ?: return "ERROR: arg amount (double FLOP) wajib diisi"
+        val to = toAddress?.trim()?.ifEmpty { null }
+            ?: return "ERROR: arg to_address wajib diisi"
+        if (amt <= 0.0) return "ERROR: amount harus > 0 (dapat: $amt)"
+        val r = engine.manualOps.spendFlop(
+            address = fromAddress?.trim()?.ifEmpty { null },
+            destAddress = to,
+            amountFlop = amt,
+        )
+        return if (r.ok) {
+            LogHub.ok("AI aksi transfer_flop: %.6f FLOP → %s…".format(amt, to.take(8)))
+            buildString {
+                append(r.message)
+                r.txHash?.let { append("\n- txHash: $it") }
+            }
+        } else {
+            "ERROR: ${r.message}"
+        }
+    }
+
+    // ================= v1.14.4: pengaturan AI & app via AI =================
+
+    /**
+     * set_ai_settings: tulis konfigurasi provider AI (pola setter AiPane).
+     * Password/key diset tapi TIDAK di-echo di teks hasil. Arg model ditulis
+     * ke field model provider EFEKTIF (arg provider, atau provider aktif saat
+     * ini) — persis logika AiPane "setAiOpenCodeModel / setAiOpenRouterModel".
+     */
+    private suspend fun setAiSettings(args: Args): String {
+        val provider = args.str("provider")?.lowercase()?.trim()
+        val model = args.str("model")?.trim()
+        val ocUrl = args.str("opencode_url")?.trim()
+        val ocPassword = args.str("opencode_password")
+        val orKey = args.str("openrouter_key")?.trim()
+        val maxSteps = args.int("max_tool_steps")
+        if (provider == null && model == null && ocUrl == null &&
+            ocPassword == null && orKey == null && maxSteps == null) {
+            return "ERROR: tidak ada arg dikenal (provider, model, opencode_url, " +
+                "opencode_password, openrouter_key, max_tool_steps)"
+        }
+        if (provider != null && provider != "opencode" && provider != "openrouter") {
+            return "ERROR: provider harus \"opencode\" atau \"openrouter\""
+        }
+        val effModelProvider = provider ?: settings.snapshot().aiProvider
+        val sb = StringBuilder("Pengaturan AI diubah:")
+        if (provider != null) { settings.setAiProvider(provider); sb.append(" provider=$provider") }
+        if (model != null) {
+            if (effModelProvider == "opencode") {
+                settings.setAiOpenCodeModel(model); sb.append(" model_opencode=$model")
+            } else {
+                settings.setAiOpenRouterModel(model); sb.append(" model_openrouter=$model")
+            }
+        }
+        if (ocUrl != null) { settings.setAiOpenCodeUrl(ocUrl); sb.append(" opencode_url=$ocUrl") }
+        if (ocPassword != null) { settings.setAiOpenCodePassword(ocPassword); sb.append(" opencode_password=diset") }
+        if (orKey != null) { settings.setAiOpenRouterKey(orKey); sb.append(" openrouter_key=diset") }
+        if (maxSteps != null) {
+            val v = maxSteps.coerceIn(1, 30)
+            settings.setAiMaxToolSteps(v); sb.append(" max_tool_steps=$v")
+        }
+        LogHub.ok("AI aksi set_ai_settings: ${sb.toString().substringAfter(":")}")
+        return sb.toString()
+    }
+
+    /**
+     * set_app_settings: tulis pengaturan app via setter DataStore yang ADA
+     * di AppSettings (verifikasi: autorun, miner_watch_enabled, miner_auto_spend,
+     * faucet_interval_sec → setLoopIntervalSec "loop_interval_sec" — interval
+     * loop faucet). voucher_interval_sec & faucet_daily_start_hour/end_hour
+     * TIDAK ada field/setter-nya — ditolak dengan daftar arg valid.
+     */
+    private suspend fun setAppSettings(args: Args): String {
+        val autorun = args.bool("autorun")
+        val minerWatchEnabled = args.bool("miner_watch_enabled")
+        val minerAutoSpend = args.bool("miner_auto_spend")
+        val faucetInterval = args.int("faucet_interval_sec")
+        if (autorun == null && minerWatchEnabled == null && minerAutoSpend == null && faucetInterval == null) {
+            return "ERROR: tidak ada arg dikenal (autorun, miner_watch_enabled, " +
+                "miner_auto_spend, faucet_interval_sec) — voucher_interval_sec & " +
+                "faucet_daily_start_hour/end_hour tidak tersedia di app"
+        }
+        val sb = StringBuilder("Pengaturan app diubah:")
+        if (minerWatchEnabled != null) {
+            settings.setMinerWatchEnabled(minerWatchEnabled)
+            sb.append(" miner_watch_enabled=$minerWatchEnabled")
+        }
+        if (minerAutoSpend != null) {
+            settings.setMinerAutoSpend(minerAutoSpend)
+            sb.append(" miner_auto_spend=$minerAutoSpend")
+        }
+        if (faucetInterval != null) {
+            val v = faucetInterval.coerceAtLeast(1)
+            settings.setLoopIntervalSec(v)
+            sb.append(" faucet_interval_sec=$v")
+        }
+        if (autorun != null) {
+            settings.setAutorun(autorun)
+            sb.append(" autorun=$autorun")
+            // pola set_autorun: flag saja tidak membangunkan loop yang belum
+            // jalan — panggil start()/stop() eksplisit (best-effort).
+            try {
+                val ar = com.flop.airdrop.FlopApp.instance.autorun
+                if (autorun) ar.start() else ar.stop()
+            } catch (_: Exception) {
+                // instance belum siap (mis. JVM test) / race boot — flag tetap
+                // tersimpan; loop berikutnya membacanya.
+            }
+        }
+        LogHub.ok("AI aksi set_app_settings: ${sb.toString().substringAfter(":")}")
+        return sb.toString()
+    }
+
+    // ================= v1.14.4: monitoring progress & proxy =================
+
+    /**
+     * get_task_progress: progres task manual + worker faucet. Sumber: state
+     * ManualOps (busyKind + hasil terakhir), progress orchestrator (TaskFlow),
+     * run_state.json. Sifatnya murni baca — aman dipanggil paralel.
+     */
+    private fun taskProgress(): String {
+        val p = engine.orchestrator.progress.value
+        val m = engine.manualOps.state.value
+        val rs = store.loadRunState()
+        val fs = engine.faucet.status.value
+        return buildString {
+            append("PROGRES TASK\n")
+            append("- worker faucet: ${fs.name} (run_state: ${rs.status}, " +
+                "cursor ${rs.cursor}/${rs.total}, cycle ${rs.cycle})\n")
+            append("- operasi manual: ${m.busyKind ?: "idle"}" +
+                (m.busyAddress?.let { " (${short(it)})" } ?: "") + "\n")
+            m.last?.let {
+                append("- hasil terakhir: [${it.kind}] ${if (it.ok) "OK" else "GAGAL"} ${it.message}\n")
+            }
+            if (p == null) {
+                append("- task orchestrator: idle (belum ada task sejak start app)\n")
+            } else {
+                append("- task: ${p.kind.name}, running=${p.running}, mode=${p.mode?.name ?: "-"}\n")
+                append("- progres: ${p.done}/${p.total} (index ${p.currentIndex})\n")
+                if (p.statusLine.isNotBlank()) append("- status: ${p.statusLine}\n")
+                if (p.stopRequested) append("- STOP diminta\n")
+                if (p.quotaExhausted) append("- kuota rotasi habis\n")
+                p.warning?.let { append("- peringatan: $it\n") }
+                if (p.perWallet.isNotEmpty()) {
+                    append("- per wallet (${p.perWallet.size}):\n")
+                    for (wp in p.perWallet.take(10)) {
+                        append("  #${wp.walletId} ${short(wp.address)} ${wp.status.name}" +
+                            (wp.message?.let { " ($it)" } ?: "") + "\n")
+                    }
+                    if (p.perWallet.size > 10) append("  …+${p.perWallet.size - 10} lainnya\n")
+                }
+            }
+        }.trim()
+    }
+
+    /**
+     * get_proxy_status: mode proxy + toggle per aktivitas + IP-guard +
+     * rotasi pesawat — semua dari StateFlow/snapshot yang bersih (tidak ada
+     * probing network baru).
+     */
+    private fun proxyStatus(): String {
+        val cfg = settings.snapshot()
+        val guard = engine.ipGuard.state.value
+        val rot = engine.airplane.state.value
+        return buildString {
+            append("STATUS PROXY & JARINGAN\n")
+            append("- mode: ${if (cfg.useProxy) "PROXY AKTIF" else "direct (tanpa proxy)"}\n")
+            append("- per aktivitas: faucet=${if (cfg.proxyFaucetEnabled) "ON (${cfg.proxyFaucetMode})" else "OFF"}, " +
+                "spend=${if (cfg.proxySpendEnabled) "ON (${cfg.proxySpendMode})" else "OFF"}, " +
+                "refill=${if (cfg.proxyRefillEnabled) "ON (${cfg.proxyRefillMode})" else "OFF"}, " +
+                "recovery=${if (cfg.proxyRecoveryEnabled) "ON (${cfg.proxyRecoveryMode})" else "OFF"}\n")
+            append("- ip-guard: enabled=${guard.enabled}, IP saat ini=${guard.currentIp ?: "-"}, " +
+                "wallet=${guard.currentWallet?.let { short(it) } ?: "-"}, task=${guard.currentTask ?: "-"}\n")
+            guard.lastBlockedReason?.let { append("- ip-guard blokir terakhir: $it\n") }
+            append("- rotasi pesawat: enabled=${rot.enabled}, metode=${rot.methodLabel}, " +
+                "fase=${rot.phase.name}, rotating=${rot.rotating}\n")
+            rot.ipNow?.let { append("- IP terdeteksi rotator: $it\n") }
+            rot.lastError?.let { append("- error rotator terakhir: $it") }
+        }.trim()
+    }
+
+    /** Format daftar alamat (maks 10, sisanya "…+N"). */
+    private fun addressList(list: List<Wallet>): String {
+        if (list.isEmpty()) return "-"
+        val sb = StringBuilder()
+        for (w in list.take(10)) sb.append("\n- ${w.address}")
+        if (list.size > 10) sb.append("\n- …+${list.size - 10} lainnya")
+        return sb.toString()
     }
 
     // ================= Helper arg parse longgar =================

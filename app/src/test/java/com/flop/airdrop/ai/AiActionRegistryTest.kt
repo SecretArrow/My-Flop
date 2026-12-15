@@ -5,20 +5,32 @@ import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.data.BalanceEntry
 import com.flop.airdrop.data.JsonStore
 import com.flop.airdrop.data.RunState
+import com.flop.airdrop.data.SpendEntry
+import com.flop.airdrop.data.SpendJournal
+import com.flop.airdrop.data.VoucherWalletEntry
 import com.flop.airdrop.data.Wallet
+import com.flop.airdrop.data.WalletClaimState
 import com.flop.airdrop.engine.AgentEngine
+import com.flop.airdrop.engine.AirplaneModeRotator
 import com.flop.airdrop.engine.FaucetEngine
 import com.flop.airdrop.engine.FlopEngine
+import com.flop.airdrop.engine.IpGuard
 import com.flop.airdrop.engine.LogHub
+import com.flop.airdrop.engine.ManualOps
+import com.flop.airdrop.engine.ManualTaskOrchestrator
 import com.flop.airdrop.engine.MinerWatchEngine
+import com.flop.airdrop.engine.RecoveryEngine
+import com.flop.airdrop.engine.WalletManager
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -29,7 +41,9 @@ import org.junit.Test
  *  - set_autorun memanggil settings.setAutorun(true)
  *  - get_status mengembalikan teks berisi "mode"
  *  - aksi tak dikenal / args invalid -> "ERROR: ..." bukan exception
- *  - describeAll memuat 17 aksi wajib.
+ *  - describeAll memuat aksi wajib lama + aksi baru v1.14.4
+ *    (generate/import/delete/export/detail wallet, worker, transfer, settings,
+ *    progress, proxy).
  */
 class AiActionRegistryTest {
 
@@ -39,6 +53,15 @@ class AiActionRegistryTest {
     private lateinit var faucet: FaucetEngine
     private lateinit var agent: AgentEngine
     private lateinit var minerWatch: MinerWatchEngine
+    // v1.14.4: mock aksi baru — wallet, manual ops, orchestrator, ip-guard,
+    // rotator pesawat, jurnal spend, recovery.
+    private lateinit var walletManager: WalletManager
+    private lateinit var manualOps: ManualOps
+    private lateinit var orchestrator: ManualTaskOrchestrator
+    private lateinit var ipGuard: IpGuard
+    private lateinit var airplane: AirplaneModeRotator
+    private lateinit var spendJournal: SpendJournal
+    private lateinit var recovery: RecoveryEngine
     private lateinit var registry: AiActionRegistry
 
     /** Flow status miner-watch bersama (bisa dimutasi per-test). */
@@ -49,6 +72,11 @@ class AiActionRegistryTest {
             lastAutoSpendAt = null, lastAutoSpendInfo = null,
         ),
     )
+
+    /** State ManualOps + progress orchestrator (bisa dimutasi per-test). */
+    private val manualState = MutableStateFlow(ManualOps.ManualState())
+    private val orchProgress = MutableStateFlow<ManualTaskOrchestrator.TaskProgress?>(null)
+    private val journalEntries = MutableStateFlow<List<SpendEntry>>(emptyList())
 
     private val wallets = listOf(
         Wallet(id = 1, address = "5GrwvaFSPOTdz8s2k6xKFYqLx9SyGv4yM", createdAt = "2026-01-01T00:00:00Z"),
@@ -63,11 +91,31 @@ class AiActionRegistryTest {
         faucet = mockk<FaucetEngine>(relaxed = true)
         agent = mockk<AgentEngine>(relaxed = true)
         minerWatch = mockk<MinerWatchEngine>(relaxed = true)
+        walletManager = mockk<WalletManager>(relaxed = true)
+        manualOps = mockk<ManualOps>(relaxed = true)
+        orchestrator = mockk<ManualTaskOrchestrator>(relaxed = true)
+        ipGuard = mockk<IpGuard>(relaxed = true)
+        airplane = mockk<AirplaneModeRotator>(relaxed = true)
+        spendJournal = mockk<SpendJournal>(relaxed = true)
+        recovery = mockk<RecoveryEngine>(relaxed = true)
 
         every { engine.store } returns store
         every { engine.faucet } returns faucet
         every { engine.agent } returns agent
         every { engine.minerWatch } returns minerWatch
+        // v1.14.4: stub eksplisit engine baru (jangan andalkan relaxed mock).
+        every { engine.walletManager } returns walletManager
+        every { engine.manualOps } returns manualOps
+        every { engine.orchestrator } returns orchestrator
+        every { engine.ipGuard } returns ipGuard
+        every { engine.airplane } returns airplane
+        every { engine.spendJournal } returns spendJournal
+        every { engine.recovery } returns recovery
+        every { manualOps.state } returns manualState
+        every { orchestrator.progress } returns orchProgress
+        every { ipGuard.state } returns MutableStateFlow(IpGuard.GuardState())
+        every { airplane.state } returns MutableStateFlow(AirplaneModeRotator.RotatorState())
+        every { spendJournal.entries } returns journalEntries
 
         // StateFlow engine: stub eksplisit (jangan andalkan relaxed mock enum)
         val faucetStatus = MutableStateFlow(FaucetEngine.Status.IDLE)
@@ -91,6 +139,10 @@ class AiActionRegistryTest {
         coEvery { store.loadRunState() } returns RunState()
         every { store.agentRunsFile } returns java.io.File("/tmp/agent_runs_test.jsonl")
 
+        manualState.value = ManualOps.ManualState()
+        orchProgress.value = null
+        journalEntries.value = emptyList()
+
         registry = AiActionRegistry(engine, settings)
     }
 
@@ -105,14 +157,26 @@ class AiActionRegistryTest {
             "miner_watch_refresh", "get_miner_watch_status", "set_autorun",
             "set_account_mode", "set_active_wallet", "get_settings",
             "set_spend_settings", "get_logs", "get_airdrop_readiness",
+            // v1.14.4: aksi kontrol penuh.
+            "generate_wallets", "import_wallet", "delete_wallet", "export_wallets",
+            "get_wallet_detail", "worker_start", "worker_stop", "set_miner_watch",
+            "transfer_flop", "set_ai_settings", "set_app_settings",
+            "get_task_progress", "get_proxy_status",
+            "get_spend_advice", "buy_best_miner",
         )
         for (r in required) assertTrue("aksi $r hilang", r in names)
-        assertTrue(registry.describeAll().size >= 16)
+        assertTrue(registry.describeAll().size >= 32)
+        // aksi baca HARUS berprefix get_/list_ (klasifikasi paralel orchestrator)
+        val readOnly = listOf("get_wallet_detail", "get_task_progress", "get_proxy_status")
+        for (r in readOnly) assertTrue(r.startsWith("get_") || r.startsWith("list_"))
         // setiap ToolSpec punya skema JSON valid
         for (spec in registry.describeAll()) {
             assertTrue(spec.parametersJsonSchema.startsWith("{\"type\""))
             assertTrue(spec.description.isNotBlank())
         }
+        // aksi destruktif wajib menyebut DESTRUKTIF di deskripsi
+        val deleteSpec = registry.describeAll().first { it.name == "delete_wallet" }
+        assertTrue("delete_wallet harus menyebut DESTRUKTIF", deleteSpec.description.contains("DESTRUKTIF"))
     }
 
     // ================= get_status =================
@@ -317,5 +381,455 @@ class AiActionRegistryTest {
         assertTrue(res.startsWith("ERROR"))
         coEvery { store.loadBalances() } returns mapOf()
         Unit
+    }
+
+    // ================= v1.14.4: generate_wallets =================
+
+    @Test
+    fun `generate_wallets menambah wallet via ensureWallets`() = runBlocking {
+        val live = wallets.toMutableList()
+        coEvery { store.loadWallets() } answers { live }
+        coEvery { walletManager.ensureWallets(any(), any(), any(), any(), any(), any()) } coAnswers {
+            val target = firstArg<Int>()
+            while (live.size < target) {
+                live.add(
+                    Wallet(
+                        id = live.size,
+                        address = "5GenerateNewWalletAddress00001111222233334444",
+                        createdAt = "2026-01-03T00:00:00Z",
+                        keystorePassword = "a".repeat(64),
+                    ),
+                )
+            }
+            live
+        }
+        coEvery {
+            manualOps.runUnderMutex<Pair<Int, List<Wallet>>>(any(), any(), any())
+        } coAnswers {
+            (thirdArg() as suspend () -> Pair<Int, List<Wallet>>).invoke()
+        }
+
+        val res = registry.execute("generate_wallets", """{"count":1}""")
+        assertTrue("hasil: $res", res.contains("1 wallet baru dibuat"))
+        assertTrue("hasil: $res", res.contains("5GenerateNewWalletAddress"))
+        coVerify(exactly = 1) { walletManager.ensureWallets(any(), any(), any(), any(), any(), any()) }
+    }
+
+    // ================= v1.14.4: import_wallet =================
+
+    @Test
+    fun `import_wallet menambah wallet dan refresh recovery`() = runBlocking {
+        val m12 = "bottom drive obey lake curtain smoke basket hold race lonely fit walk"
+        val newAddr = "5ImportWalletAddressXXXXXXXXXXXXXXXXXXXX"
+        val live = wallets.toMutableList()
+        coEvery { store.loadWallets() } answers { live }
+        coEvery { walletManager.importFromText(any(), any(), any(), any()) } coAnswers {
+            val list = secondArg<MutableList<Wallet>>()
+            list.add(
+                Wallet(
+                    id = 10, mnemonic = m12, address = newAddr,
+                    createdAt = "2026-01-03T00:00:00Z", keystorePassword = "a".repeat(64),
+                ),
+            )
+            Pair(1, 0)
+        }
+        coEvery {
+            manualOps.runUnderMutex<Triple<Int, Int, MutableList<Wallet>>>(any(), any(), any())
+        } coAnswers {
+            (thirdArg() as suspend () -> Triple<Int, Int, MutableList<Wallet>>).invoke()
+        }
+
+        val res = registry.execute("import_wallet", """{"mnemonic":"$m12"}""")
+        assertTrue("hasil: $res", res.contains("1 wallet baru"))
+        assertTrue("hasil: $res", res.contains(newAddr))
+        assertEquals(
+            setOf(wallets[0].address, wallets[1].address, newAddr),
+            recovery.ownWalletAddresses,
+        )
+    }
+
+    @Test
+    fun `import_wallet dedup tidak mengubah recovery dan tanpa arg error`() = runBlocking {
+        coEvery {
+            manualOps.runUnderMutex<Triple<Int, Int, MutableList<Wallet>>>(any(), any(), any())
+        } coAnswers {
+            (thirdArg() as suspend () -> Triple<Int, Int, MutableList<Wallet>>).invoke()
+        }
+        coEvery { walletManager.importFromText(any(), any(), any(), any()) } returns Pair(0, 1)
+        val res = registry.execute("import_wallet", """{"mnemonic":"bogus phrase text"}""")
+        assertTrue(res.contains("0 wallet baru"))
+        assertEquals(null, recovery.ownWalletAddresses)
+        assertTrue(registry.execute("import_wallet", "{}").startsWith("ERROR"))
+    }
+
+    // ================= v1.14.4: delete_wallet =================
+
+    @Test
+    fun `delete_wallet menghapus wallet dan membersihkan data`() = runBlocking {
+        val live = wallets.toMutableList()
+        coEvery { store.loadWallets() } answers { live }
+        coEvery { store.loadVouchers() } returns mapOf(
+            wallets[1].address to VoucherWalletEntry(voucherFlop = 0.5),
+        )
+        coEvery { store.loadClaimStates() } returns mutableMapOf(
+            wallets[1].address to WalletClaimState(success = true, attempts = 2),
+        )
+        coEvery {
+            manualOps.runUnderMutex<Wallet?>(any(), any(), any())
+        } coAnswers {
+            (thirdArg() as suspend () -> Wallet?).invoke()
+        }
+
+        val res = registry.execute("delete_wallet", """{"address":"${wallets[1].address}"}""")
+        assertTrue("hasil: $res", res.contains("DIHAPUS"))
+        assertTrue("hasil: $res", res.contains("DESTRUKTIF"))
+
+        val saved = slot<List<Wallet>>()
+        verify(exactly = 1) { store.saveWallets(capture(saved), true) }
+        assertEquals(1, saved.captured.size)
+        assertEquals(wallets[0].address, saved.captured[0].address)
+
+        val savedBal = slot<Map<String, BalanceEntry>>()
+        verify(exactly = 1) { store.saveBalances(capture(savedBal)) }
+        assertFalse(savedBal.captured.containsKey(wallets[1].address))
+        assertTrue(savedBal.captured.containsKey(wallets[0].address))
+
+        val savedVch = slot<Map<String, VoucherWalletEntry>>()
+        verify(exactly = 1) { store.saveVouchers(capture(savedVch)) }
+        assertFalse(savedVch.captured.containsKey(wallets[1].address))
+
+        val savedSt = slot<Map<String, WalletClaimState>>()
+        verify(exactly = 1) { store.saveClaimStates(capture(savedSt)) }
+        assertFalse(savedSt.captured.containsKey(wallets[1].address))
+
+        assertEquals(setOf(wallets[0].address), recovery.ownWalletAddresses)
+    }
+
+    @Test
+    fun `delete_wallet address tidak dikenal error`() = runBlocking {
+        coEvery {
+            manualOps.runUnderMutex<Wallet?>(any(), any(), any())
+        } coAnswers {
+            (thirdArg() as suspend () -> Wallet?).invoke()
+        }
+        val res = registry.execute("delete_wallet", """{"address":"tidak-ada"}""")
+        assertTrue(res.startsWith("ERROR"))
+        coVerify(exactly = 0) { store.saveWallets(any(), any()) }
+    }
+
+    // ================= v1.14.4: export_wallets =================
+
+    @Test
+    fun `export_wallets semua mode render konten sesuai`() = runBlocking {
+        val m12 = "bottom drive obey lake curtain smoke basket hold race lonely fit walk"
+        val m12b = "veteran oyster this wagon canyon tape velvet mixed hero sand dilemma purse"
+        val w1 = Wallet(
+            id = 1, mnemonic = m12, address = "5ExportWalletAddressAAAAAAAAAAAAAAAAA",
+            createdAt = "2026-01-01T00:00:00Z", keystorePassword = "a".repeat(64),
+        )
+        val w2 = Wallet(
+            id = 2, mnemonic = m12b, address = "5ExportWalletAddressBBBBBBBBBBBBBBBBBBBBB",
+            createdAt = "2026-01-02T00:00:00Z", keystorePassword = "b".repeat(64),
+        )
+        coEvery { store.loadWallets() } returns mutableListOf(w1, w2)
+        // hanya w1 bersaldo > 0 (mode WITH_BALANCE subset)
+        coEvery { store.loadBalances() } returns mapOf(
+            w1.address to BalanceEntry(w1.address, flop = "3.5"),
+            w2.address to BalanceEntry(w2.address, flop = "0"),
+        )
+        // w1 pernah belanja miner (jurnal confirmed — mode MINER_SPEND_FLOP)
+        journalEntries.value = listOf(
+            SpendEntry(
+                id = 1, walletId = 1, address = w1.address,
+                dest = "5DestinationAddressXXXXXXXXXXXXXXXXXXXXXX",
+                amountFlop = 1.0, status = SpendJournal.STATUS_CONFIRMED,
+                createdAtMs = 1L, updatedAtMs = 1L,
+            ),
+        )
+
+        val enc = registry.execute("export_wallets", """{"mode":"full_encrypted"}""")
+        assertTrue("hasil: $enc", enc.contains("jumlah wallet: 2"))
+        assertFalse("seed tidak boleh polos di mode encrypted: $enc", enc.contains(m12))
+        assertTrue(enc.contains("enc:v2"))
+
+        val plain = registry.execute("export_wallets", """{"mode":"plaintext"}""")
+        assertTrue("hasil: $plain", plain.contains(m12))
+        assertTrue(plain.contains("SEED PHRASE POLOS"))
+
+        val csv = registry.execute("export_wallets", """{"mode":"csv"}""")
+        assertTrue("hasil: $csv", csv.contains("id,address,derivation,mnemonic,createdAt"))
+
+        val withBalance = registry.execute("export_wallets", """{"mode":"with_balance"}""")
+        assertTrue("hasil: $withBalance", withBalance.contains("jumlah wallet: 1"))
+
+        val minerSpend = registry.execute("export_wallets", """{"mode":"miner_spend_flop"}""")
+        assertTrue("hasil: $minerSpend", minerSpend.contains("jumlah wallet: 1"))
+
+        val bad = registry.execute("export_wallets", """{"mode":"ngaco"}""")
+        assertTrue(bad.startsWith("ERROR"))
+
+        // tanpa arg → mode default full_encrypted
+        val def = registry.execute("export_wallets", "{}")
+        assertTrue(def.contains("full_encrypted"))
+    }
+
+    // ================= v1.14.4: get_wallet_detail =================
+
+    @Test
+    fun `get_wallet_detail menampilkan data dan seed hanya bila diminta`() = runBlocking {
+        val m12 = "bottom drive obey lake curtain smoke basket hold race lonely fit walk"
+        val w = Wallet(
+            id = 3, mnemonic = m12, address = "5DetailWalletAddressXXXXXXXXXXXXXXXX",
+            createdAt = "2026-01-03T00:00:00Z", did = "did:flop:abc",
+            keystorePassword = "c".repeat(64),
+        )
+        coEvery { store.loadWallets() } returns mutableListOf(w)
+        coEvery { store.loadVouchers() } returns mapOf(
+            w.address to VoucherWalletEntry(voucherFlop = 0.25, checkedAt = "2026-01-05T10:00:00Z"),
+        )
+        coEvery { store.loadClaimStates() } returns mutableMapOf(
+            w.address to WalletClaimState(success = true, attempts = 2),
+        )
+
+        val withSeed = registry.execute(
+            "get_wallet_detail",
+            """{"address":"${w.address}","include_seed":true}""",
+        )
+        assertTrue(withSeed.contains("SEED PLAINTEXT"))
+        assertTrue(withSeed.contains(m12))
+        assertTrue(withSeed.contains("did:flop:abc"))
+        assertTrue(withSeed.contains("0.2500"))
+        assertTrue(withSeed.contains("success=true"))
+
+        val noSeed = registry.execute("get_wallet_detail", """{"address":"${w.address}"}""")
+        assertFalse("seed tidak boleh bocor tanpa include_seed: $noSeed", noSeed.contains(m12))
+        assertTrue(noSeed.contains("tersimpan"))
+
+        assertTrue(registry.execute("get_wallet_detail", "{}").startsWith("ERROR"))
+        assertTrue(registry.execute("get_wallet_detail", """{"address":"ngawur"}""").startsWith("ERROR"))
+    }
+
+    // ================= v1.14.4: worker_start / worker_stop =================
+
+    @Test
+    fun `worker_start claim menjalankan faucetTask orchestrator`() = runBlocking {
+        coEvery { orchestrator.faucetTask(any(), any(), any()) } returns ManualTaskOrchestrator.TaskResult(
+            ManualTaskOrchestrator.TaskKind.FAUCET,
+            ManualTaskOrchestrator.ExecMode.DIRECT_SERIAL,
+            okCount = 2,
+            total = 3,
+            message = "Faucet OK: 2/3 wallet",
+        )
+        val res = registry.execute("worker_start", """{"task":"claim"}""")
+        assertTrue("hasil: $res", res.contains("Faucet OK: 2/3 wallet"))
+        coVerify(exactly = 1) { orchestrator.faucetTask(any(), any(), any()) }
+    }
+
+    @Test
+    fun `worker_start voucher total voucher terhitung`() = runBlocking {
+        coEvery {
+            manualOps.runUnderMutex<Map<String, Double>>(any(), any(), any())
+        } coAnswers {
+            (thirdArg() as suspend () -> Map<String, Double>).invoke()
+        }
+        coEvery { faucet.checkAllVouchers(any(), any(), any()) } returns mapOf(
+            wallets[0].address to 1.5,
+            wallets[1].address to 0.25,
+        )
+        val res = registry.execute("worker_start", """{"task":"voucher"}""")
+        assertTrue("hasil: $res", res.contains("2 wallet"))
+        assertTrue("hasil: $res", res.contains("1.7500"))
+    }
+
+    @Test
+    fun `worker_start ditolak bila operasi manual berjalan`() = runBlocking {
+        manualState.value = ManualOps.ManualState(busyKind = "faucet")
+        val res = registry.execute("worker_start", """{"task":"claim"}""")
+        assertTrue(res.startsWith("ERROR"))
+        assertTrue(res.contains("sedang berjalan"))
+        coVerify(exactly = 0) { orchestrator.faucetTask(any(), any(), any()) }
+        manualState.value = ManualOps.ManualState()
+    }
+
+    @Test
+    fun `worker_start task tidak dikenal error`() = runBlocking {
+        val res = registry.execute("worker_start", """{"task":"ngaco"}""")
+        assertTrue(res.startsWith("ERROR"))
+        assertTrue(res.contains("claim|refill|balances|voucher"))
+    }
+
+    @Test
+    fun `worker_stop meminta stop ke manualOps dan orchestrator`() = runBlocking {
+        manualState.value = ManualOps.ManualState(busyKind = "refill")
+        orchProgress.value = ManualTaskOrchestrator.TaskProgress(
+            kind = ManualTaskOrchestrator.TaskKind.REFILL,
+            running = true,
+            done = 1,
+            total = 4,
+        )
+        val res = registry.execute("worker_stop", "{}")
+        verify(exactly = 1) { manualOps.requestStop() }
+        verify(exactly = 1) { orchestrator.requestStop() }
+        assertTrue(res.contains("Stop diminta"))
+        assertTrue(res.contains("REFILL"))
+        assertTrue(res.contains("1/4"))
+        manualState.value = ManualOps.ManualState()
+        orchProgress.value = null
+    }
+
+    // ================= v1.14.4: set_miner_watch =================
+
+    @Test
+    fun `set_miner_watch start stop dan arg invalid`() = runBlocking {
+        val on = registry.execute("set_miner_watch", """{"running":true}""")
+        verify(exactly = 1) { minerWatch.start() }
+        assertTrue(on.contains("dimulai"))
+
+        val off = registry.execute("set_miner_watch", """{"running":false}""")
+        verify(exactly = 1) { minerWatch.stop() }
+        assertTrue(off.contains("dihentikan"))
+
+        assertTrue(registry.execute("set_miner_watch", "{}").startsWith("ERROR"))
+    }
+
+    // ================= v1.14.4: transfer_flop =================
+
+    @Test
+    fun `transfer_flop sukses dan gagal via manualOps spendFlop`() = runBlocking {
+        val dest = "5TransferDestinationAddressXXXXXXXXXXXXXX"
+        coEvery { manualOps.spendFlop(any(), any(), any()) } returns ManualOps.OpResult(
+            "spend", true, "Spend 1.000000 FLOP → terkirim", txHash = "0xabc123",
+        )
+        val ok = registry.execute("transfer_flop", """{"amount":1.0,"to_address":"$dest"}""")
+        assertTrue("hasil: $ok", ok.contains("Spend 1.000000"))
+        assertTrue(ok.contains("txHash: 0xabc123"))
+
+        coEvery { manualOps.spendFlop(any(), any(), any()) } returns ManualOps.OpResult(
+            "spend", false, "saldo tidak cukup",
+        )
+        val fail = registry.execute("transfer_flop", """{"amount":1.0,"to_address":"$dest"}""")
+        assertTrue(fail.startsWith("ERROR"))
+        assertTrue(fail.contains("saldo tidak cukup"))
+
+        assertTrue(registry.execute("transfer_flop", "{}").startsWith("ERROR"))
+        assertTrue(
+            registry.execute("transfer_flop", """{"amount":-1,"to_address":"$dest"}""")
+                .startsWith("ERROR"),
+        )
+    }
+
+    @Test
+    fun `transfer_flop from_address diteruskan ke spendFlop`() = runBlocking {
+        val dest = "5TransferDestinationAddressXXXXXXXXXXXXXX"
+        val from = wallets[0].address
+        coEvery { manualOps.spendFlop(any(), any(), any()) } returns ManualOps.OpResult("spend", true, "OK")
+        registry.execute("transfer_flop", """{"amount":0.5,"to_address":"$dest","from_address":"$from"}""")
+        val addrSlot = slot<String>()
+        coVerify(exactly = 1) { manualOps.spendFlop(capture(addrSlot), eq(dest), eq(0.5)) }
+        assertEquals(from, addrSlot.captured)
+    }
+
+    // ================= v1.14.4: set_ai_settings =================
+
+    @Test
+    fun `set_ai_settings menulis setter sesuai provider dan menyembunyikan secret`() = runBlocking {
+        val res = registry.execute(
+            "set_ai_settings",
+            """{"provider":"openrouter","model":"deepseek/deepseek-chat","openrouter_key":"sk-rahasia","max_tool_steps":40}""",
+        )
+        coVerify(exactly = 1) { settings.setAiProvider("openrouter") }
+        coVerify(exactly = 1) { settings.setAiOpenRouterModel("deepseek/deepseek-chat") }
+        coVerify(exactly = 1) { settings.setAiOpenRouterKey("sk-rahasia") }
+        coVerify(exactly = 1) { settings.setAiMaxToolSteps(30) }
+        assertTrue(res.contains("provider=openrouter"))
+        assertFalse("secret tidak boleh di-echo: $res", res.contains("sk-rahasia"))
+
+        // model tanpa provider → field model provider aktif (default opencode)
+        val res2 = registry.execute("set_ai_settings", """{"model":"qwen/qwen3-14b"}""")
+        coVerify(exactly = 1) { settings.setAiOpenCodeModel("qwen/qwen3-14b") }
+        assertTrue(res2.contains("model_opencode=qwen/qwen3-14b"))
+
+        assertTrue(registry.execute("set_ai_settings", """{"provider":"chatgpt"}""").startsWith("ERROR"))
+        assertTrue(registry.execute("set_ai_settings", "{}").startsWith("ERROR"))
+    }
+
+    // ================= v1.14.4: set_app_settings =================
+
+    @Test
+    fun `set_app_settings menulis setter yang ada`() = runBlocking {
+        val res = registry.execute(
+            "set_app_settings",
+            """{"autorun":true,"miner_watch_enabled":false,"miner_auto_spend":false,"faucet_interval_sec":120}""",
+        )
+        coVerify(exactly = 1) { settings.setAutorun(true) }
+        coVerify(exactly = 1) { settings.setMinerWatchEnabled(false) }
+        coVerify(exactly = 1) { settings.setMinerAutoSpend(false) }
+        coVerify(exactly = 1) { settings.setLoopIntervalSec(120) }
+        assertTrue(res.contains("autorun=true"))
+        assertTrue(res.contains("faucet_interval_sec=120"))
+        assertTrue(registry.execute("set_app_settings", "{}").startsWith("ERROR"))
+    }
+
+    // ================= v1.14.4: get_task_progress =================
+
+    @Test
+    fun `get_task_progress melaporkan progres orchestrator dan worker`() = runBlocking {
+        orchProgress.value = ManualTaskOrchestrator.TaskProgress(
+            kind = ManualTaskOrchestrator.TaskKind.FAUCET,
+            running = true,
+            done = 2,
+            total = 5,
+            currentIndex = 3,
+            statusLine = "Faucet wallet #3…",
+            mode = ManualTaskOrchestrator.ExecMode.DIRECT_SERIAL,
+            perWallet = listOf(
+                ManualTaskOrchestrator.WalletProgress(
+                    1, wallets[0].address, ManualTaskOrchestrator.WalletTaskStatus.OK,
+                ),
+            ),
+        )
+        manualState.value = ManualOps.ManualState(
+            last = ManualOps.OpResult("refill", true, "Refill selesai: 3/3 wallet sukses"),
+        )
+        val res = registry.execute("get_task_progress", "{}")
+        assertTrue(res.contains("FAUCET"))
+        assertTrue(res.contains("2/5"))
+        assertTrue(res.contains("DIRECT_SERIAL"))
+        assertTrue(res.contains("Refill selesai"))
+        assertTrue(res.contains("OK"))
+        manualState.value = ManualOps.ManualState()
+        orchProgress.value = null
+    }
+
+    @Test
+    fun `get_task_progress idle bila belum ada task`() = runBlocking {
+        val res = registry.execute("get_task_progress", "{}")
+        assertTrue(res.contains("idle"))
+        assertTrue(res.contains("IDLE"))
+    }
+
+    // ================= v1.14.4: get_proxy_status =================
+
+    @Test
+    fun `get_proxy_status melaporkan mode dan ip-guard`() = runBlocking {
+        every { ipGuard.state } returns MutableStateFlow(
+            IpGuard.GuardState(
+                enabled = true,
+                currentIp = "10.1.2.3",
+                currentWallet = wallets[0].address,
+                currentTask = "faucet",
+                lastBlockedReason = "IP dipakai wallet lain",
+            ),
+        )
+        val res = registry.execute("get_proxy_status", "{}")
+        assertTrue(res.contains("PROXY AKTIF"))
+        assertTrue(res.contains("10.1.2.3"))
+        assertTrue(res.contains("faucet=ON"))
+        assertTrue(res.contains("IP dipakai wallet lain"))
+        assertTrue(res.contains("fase=IDLE"))
+
+        coEvery { settings.snapshot() } returns AppSettings.Snapshot(useProxy = false)
+        val res2 = registry.execute("get_proxy_status", "{}")
+        assertTrue(res2.contains("direct (tanpa proxy)"))
     }
 }
