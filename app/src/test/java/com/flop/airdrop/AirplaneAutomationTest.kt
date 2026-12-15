@@ -340,16 +340,41 @@ class AirplaneAutomationTest {
     }
 
     @Test
-    fun `v1_16_1 rotasi gagal jujur bila network tak mati setelah ON (toggle palsu)`() =
+    fun `v1_16_1 rotasi gagal jujur bila IP tak pernah terbaca (toggle palsu)`() =
         kotlinx.coroutines.runBlocking {
-            // Simulasi "settings put" palsu: state ON terbaca tapi radio
-            // tetap online (network tidak pernah putus) → verifikasi IP
-            // gagal → ok=false (jujur). Mock: currentIp selalu null setelah
-            // onIpRotated (echo gagal) → IP tak terbaca berubah.
+            // Simulasi "settings put" palsu: radio tidak pernah restart →
+            // echo IP selalu null (tak pernah terbaca berubah) → ok=false
+            // (jujur). buildRotator punya fallback ip "9.9.9.9" saat null,
+            // jadi mock kustom dibutuhkan: currentIp SELALU null.
             val t = FakeTransport(AirplaneMethod.ROOT, applyDelayMs = 5)
-            val rotator = buildRotator(listOf(t), ipAfter = null, ipBefore = null)
+            val settings = mockk<AppSettings>()
+            val ipGuard = mockk<IpGuard>(relaxed = true)
+            coEvery { settings.snapshot() } returns AppSettings.Snapshot(
+                airplaneEnabled = true,
+                airplaneMethod = "root",
+                airplaneRetryMax = 1,
+                airplaneOpTimeoutSec = 10,
+                airplaneSettleOnSec = 1,
+                airplaneSettleOffSec = 1,
+                airplaneManualTimeoutSec = 5,
+            )
+            coEvery { ipGuard.currentIp(any()) } returns null
+            val rotator = AirplaneModeRotator(
+                appContext = mockk<android.content.Context>(relaxed = true),
+                settings = settings,
+                network = mockk<FlopNetwork>(relaxed = true),
+                ipGuard = ipGuard,
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                lease = NetworkLease(pollMs = 5),
+                transports = listOf(t),
+                onlineCheck = { true },
+            )
             val r = withTimeout(20_000) { rotator.rotateOnce("fake-toggle-test") }
             assertFalse("IP null tidak boleh dihitung sukses: ${r.error}", r.ok)
+            assertTrue(
+                "error menjelaskan IP tidak berubah: ${r.error}",
+                r.error?.contains("IP tidak berubah") == true,
+            )
         }
 
     @Test
