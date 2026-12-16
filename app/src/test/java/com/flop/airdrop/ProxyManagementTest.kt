@@ -8,6 +8,7 @@ import com.flop.airdrop.engine.LogHub
 import com.flop.airdrop.network.FaucetClient
 import com.flop.airdrop.network.FlopNetwork
 import com.flop.airdrop.network.HttpClientFactory
+import com.flop.airdrop.network.HttpResult
 import com.flop.airdrop.network.ProxyActivity
 import com.flop.airdrop.network.ProxyAssignMode
 import com.flop.airdrop.network.ProxyAssigner
