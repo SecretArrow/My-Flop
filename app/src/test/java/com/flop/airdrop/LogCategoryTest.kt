@@ -35,6 +35,10 @@ class LogCategoryTest {
         assertEquals(LogHub.LogCategory.BELANJA, LogHub.categoryOf("drain selesai: tidak ada offer usable untuk miner kosong"))
         assertEquals(LogHub.LogCategory.BELANJA, LogHub.categoryOf("AUTORUN spend: tidak ada offer usable — skip"))
         assertEquals(LogHub.LogCategory.BELANJA, LogHub.categoryOf("belanja FLOP: sesi OK (tx abc123)"))
+        // v1.17.3: label baru "belanja beruntun" (pengganti drain) + label lama
+        // tetap dienali (log histori) — keduanya kategori BELANJA.
+        assertEquals(LogHub.LogCategory.BELANJA, LogHub.categoryOf("belanja beruntun: ronde 1, 3 wallet eligible, 2 miner kosong"))
+        assertEquals(LogHub.LogCategory.BELANJA, LogHub.categoryOf("belanja beruntun selesai: 5 sesi (5 ok) dalam 2 ronde"))
     }
 
     // ================= RECOVERY =================

@@ -345,7 +345,7 @@ class MinerWatchEngine(
         try {
             if (cfg.agentMinFlop > cfg.agentOfferMaxEscrow) {
                 LogHub.warn(
-                    "drain: agentMinFlop %.2f > batas penawaran %.2f — konfigurasi tidak valid, batal"
+                    "belanja beruntun: agentMinFlop %.2f > batas penawaran %.2f — konfigurasi tidak valid, batal"
                         .format(cfg.agentMinFlop, cfg.agentOfferMaxEscrow)
                 )
                 return
@@ -399,12 +399,12 @@ class MinerWatchEngine(
                 // bersaing untuk saldo wallet yang sama (buyTask manual vs drain).
                 val busyKind = manualOps?.state?.value?.busyKind
                 if (busyKind != null) {
-                    LogHub.info("drain: operasi manual berjalan ($busyKind) — tunda ronde")
+                    LogHub.info("belanja beruntun: operasi manual berjalan ($busyKind) — tunda ronde")
                     break
                 }
                 // Setting bisa dimatikan di tengah drain -> hentikan segera.
                 if (!settings.snapshot().minerAutoSpend) {
-                    LogHub.warn("drain berhenti: minerAutoSpend dimatikan saat drain")
+                    LogHub.warn("belanja beruntun berhenti: minerAutoSpend dimatikan saat belanja beruntun")
                     break
                 }
                 val wallets = try {
@@ -412,11 +412,11 @@ class MinerWatchEngine(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    LogHub.warn("drain: gagal memuat wallet — ${e.message}")
+                    LogHub.warn("belanja beruntun: gagal memuat wallet — ${e.message}")
                     emptyList()
                 }
                 if (wallets.isEmpty()) {
-                    LogHub.warn("drain selesai: tidak ada wallet eligible (mode=${cfg.accountMode})")
+                    LogHub.warn("belanja beruntun selesai: tidak ada wallet eligible (mode=${cfg.accountMode})")
                     break
                 }
 
@@ -431,13 +431,13 @@ class MinerWatchEngine(
                         ?.let { m to it }
                 }
                 if (targets.isEmpty()) {
-                    LogHub.warn("drain selesai: tidak ada offer usable untuk miner kosong")
+                    LogHub.warn("belanja beruntun selesai: tidak ada offer usable untuk miner kosong")
                     break
                 }
 
                 round++
                 LogHub.info(
-                    "drain: ronde $round, ${wallets.size} wallet eligible, ${targets.size} miner kosong"
+                    "belanja beruntun: ronde $round, ${wallets.size} wallet eligible, ${targets.size} miner kosong"
                 )
 
                 var boughtThisRound = 0
@@ -472,7 +472,7 @@ class MinerWatchEngine(
                     // v1.15: toggle tugas "Belanjakan FLOP" ikut dicek — OFF →
                     // drain berhenti, bukan jalan terus lalu gagal per sesi.
                     if (!settings.snapshot().let { it.minerAutoSpend && it.taskSpendEnabled }) {
-                        LogHub.warn("drain berhenti: minerAutoSpend/tugas belanja dimatikan saat drain")
+                        LogHub.warn("belanja beruntun berhenti: minerAutoSpend/tugas belanja dimatikan saat belanja beruntun")
                         break@drain
                     }
                     val balance = liveBalance(w.address)
@@ -484,11 +484,11 @@ class MinerWatchEngine(
                 }
 
                 if (sessions >= MAX_SESSIONS_PER_DRAIN) {
-                    LogHub.warn("drain berhenti: guard maksimal $MAX_SESSIONS_PER_DRAIN sesi tercapai")
+                    LogHub.warn("belanja beruntun berhenti: guard maksimal $MAX_SESSIONS_PER_DRAIN sesi tercapai")
                     break
                 }
                 if (boughtThisRound == 0) {
-                    LogHub.warn("drain selesai: tidak ada wallet tersisa dengan saldo cukup")
+                    LogHub.warn("belanja beruntun selesai: tidak ada wallet tersisa dengan saldo cukup")
                     break
                 }
 
@@ -498,7 +498,7 @@ class MinerWatchEngine(
                 // lama); nilai besar mencegah sesi beruntun terlalu rapat.
                 val repeatPauseSec = cfg.agentRepeatSec
                 if (repeatPauseSec > 0 && repeatPauseSec < 86_400) {
-                    LogHub.info("drain: jeda ronde $repeatPauseSec s (agent_repeat_sec)")
+                    LogHub.info("belanja beruntun: jeda ronde $repeatPauseSec s (agent_repeat_sec)")
                     delay(repeatPauseSec * 1000L)
                 }
 
@@ -508,25 +508,25 @@ class MinerWatchEngine(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    LogHub.warn("drain: gagal ambil ulang offers — ${e.message}")
+                    LogHub.warn("belanja beruntun: gagal ambil ulang offers — ${e.message}")
                     break
                 }
                 if (fresh.isEmpty()) {
-                    LogHub.warn("drain selesai: katalog tidak tersedia (tidak ada offer usable)")
+                    LogHub.warn("belanja beruntun selesai: katalog tidak tersedia (tidak ada offer usable)")
                     break
                 }
                 currentOffers = fresh.groupBy { it.miner }
                 freeMiners = currentOffers.keys.toList()
             }
 
-            val info = "drain selesai: $sessions sesi ($okSessions ok) dalam $round ronde"
+            val info = "belanja beruntun selesai: $sessions sesi ($okSessions ok) dalam $round ronde"
             lastDrainInfoText = info
             LogHub.ok(info)
             pushStatus()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            LogHub.fail("drain error: ${e.message}")
+            LogHub.fail("belanja beruntun error: ${e.message}")
         }
     }
 

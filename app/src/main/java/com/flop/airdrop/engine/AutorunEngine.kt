@@ -520,7 +520,7 @@ class AutorunEngine(
         return try {
             if (cfg.minerWatchEnabled) {
                 LogHub.info(
-                    "AUTORUN spend: miner-watch aktif — refreshOnce (sweep + auto-drain bila minerAutoSpend=${cfg.minerAutoSpend})"
+                    "AUTORUN spend: miner-watch aktif — refreshOnce (sweep + belanja beruntun bila minerAutoSpend=${cfg.minerAutoSpend})"
                 )
                 val before = minerWatch.status.value.autoSpendOkCount
                 minerWatch.refreshOnce()

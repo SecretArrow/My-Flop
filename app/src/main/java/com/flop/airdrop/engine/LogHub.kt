@@ -67,10 +67,12 @@ object LogHub {
             m.startsWith("TX #") || m.contains("recovery") || m.contains("RECOVERY") ||
                 m.contains("fase voucher error") -> LogCategory.RECOVERY
 
-            // --- BELANJA: sesi spend ke miner, drain, offer, hasil belanja manual
+            // --- BELANJA: sesi spend ke miner, belanja beruntun, offer, hasil belanja manual
+            // ("drain" tetap dikenali — label lama log histori sebelum v1.17.3.)
             m.startsWith("sesi #") || m.startsWith("sesi ") ||
                 m.startsWith("AUTORUN spend") || m.contains("fase spend") ||
                 m.startsWith("auto-spend") || m.startsWith("drain") ||
+                m.startsWith("belanja beruntun") ||
                 m.contains("offer") || m.contains("miner ") ||
                 m.startsWith("session-offers") ||
                 (m.contains("belanja") && !m.contains("perlu perhatian")) -> LogCategory.BELANJA

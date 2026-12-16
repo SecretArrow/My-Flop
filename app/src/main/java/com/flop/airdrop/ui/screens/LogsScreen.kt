@@ -72,6 +72,9 @@ fun LogsScreen() {
             .groupingBy { it.category }.eachCount()
     }
     val reversed = shown.asReversed()
+    // Ambil context di scope composable (bukan di dalam lambda LazyListScope
+    // yang bukan composable) — dipakai klik baris log → LogDetailActivity.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -149,7 +152,6 @@ fun LogsScreen() {
         // v1.17.2: baris log jadi CLICKABLE — membuka LogDetailActivity dengan
         // pesan lengkap (keluhan "pesan di logs terlalu panjang"): di sini
         // pesan dipotong 2 baris, isi penuh dibaca di layar detail.
-        val ctx = androidx.compose.ui.platform.LocalContext.current
         itemsIndexed(
             reversed,
             key = { i, e -> "$i:${e.time}:${e.tag.name}:${e.message.hashCode()}" },
