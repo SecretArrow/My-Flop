@@ -46,6 +46,10 @@ class TransferEngineTest {
         coEvery { m.snapshot() } returns AppSettings.Snapshot(
             accountMode = mode,
             agentSpendReserve = 0.1,
+            // v1.17.3: lantai saldo minimum dimatikan di fixture umum — test
+            // di file ini menguji validasi dasar & reserve per mode; lantai
+            // 2 FLOP diuji khusus di MinimumSaldoAndProxyIndicatorTest.
+            minimumSaldoWallet = 0.0,
         )
         return m
     }

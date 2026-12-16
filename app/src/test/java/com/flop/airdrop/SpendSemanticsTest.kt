@@ -32,7 +32,11 @@ class SpendSemanticsTest {
         raw = buildJsonObject { },
     )
 
-    private val cfg = AppSettings.Snapshot() // default v1.12: offerMax 2.0, minFlop 0.5, reserve 0.1
+    // default v1.12: offerMax 2.0, minFlop 0.5, reserve 0.1.
+    // v1.17.3: minimumSaldoWallet=0.0 eksplisit — test ini menguji SEMANTIK
+    // spend murni (secukupnya vs drain); lantai saldo minimum 2 FLOP diuji
+    // terpisah di MinimumSaldoAndProxyIndicatorTest.
+    private val cfg = AppSettings.Snapshot(minimumSaldoWallet = 0.0)
 
     /**
      * Instance AgentEngine dgn seluruh kolaborator mockk relaxed —

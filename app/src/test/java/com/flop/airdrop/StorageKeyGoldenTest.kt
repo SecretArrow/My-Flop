@@ -18,8 +18,20 @@ import org.junit.Test
  * digest_size=16 dan 32) sehingga test ini tidak bisa lolos dengan bug yang
  * di-echo balik (beda dengan FaucetFlowE2eTest/ProxyAndFaucetTest yang
  * membangun mock dengan fungsi yang sama yang diuji).
+ *
+ * v1.17.3 FIX fixture: alamat & pubkey Alice sebelumnya PALSU (alamat
+ * 5GrwvaSF5subak… gagal checksum SS58 → Ss58Codec.decode lempar
+ * IllegalArgumentException; hex "d43593a715f53194…" juga bukan pubkey Alice).
+ * Kini memakai Alice sr25519 ASLI polkadot-js (terverifikasi independen via
+ * python substrate-interface Keypair.create_from_uri('//Alice')):
+ *   address : 5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY
+ *   pubkey  : d43593c715fdd31c61141abd04a99fd6822c8558854ccde39a5684e7a56da27d
  */
 class StorageKeyGoldenTest {
+
+    /** Alice sr25519 polkadot-js — address & pubkey terverifikasi substrate-interface. */
+    private val aliceAddress = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
+    private val alicePubHex = "d43593c715fdd31c61141abd04a99fd6822c8558854ccde39a5684e7a56da27d"
 
     @Test
     fun `blake2b128 bukan potongan blake2b256`() {
@@ -38,25 +50,22 @@ class StorageKeyGoldenTest {
 
     @Test
     fun `systemAccountKey pubkey Alice Polkadot memakai blake2b128 golden`() {
-        // pubkey Alice (5GrwvaSF...) — pub d43593a715f53194b8b9d9488a51e8b355fbb2c9f7a3b8e4d9c0b8e3b80e0000
-        // Python: hashlib.blake2b(pub, digest_size=16).hexdigest()
-        //  = "ccaed588eebf05180aca278395f24a7f"
-        val aliceAddress = "5GrwvaSF5subakL4qyrq4hchartsygnumxjf5ZrbdjtdiGPab"
-        val pub = Hashing.fromHex("d43593a715f53194b8b9d9488a51e8b355fbb2c9f7a3b8e4d9c0b8e3b80e0000")
+        // Python: hashlib.blake2b(bytes.fromhex(alicePubHex), digest_size=16).hexdigest()
+        //  = "de1e86a9a8c739864cf3cc5ec2bea59f"
+        val pub = Hashing.fromHex(alicePubHex)
         assertEquals(Hashing.toHex(pub), Hashing.toHex(Ss58Codec.decode(aliceAddress).second))
-        assertEquals("ccaed588eebf05180aca278395f24a7f", Hashing.toHex(Hashing.blake2b128(pub)))
+        assertEquals("de1e86a9a8c739864cf3cc5ec2bea59f", Hashing.toHex(Hashing.blake2b128(pub)))
         // Key utuh memuat komponen blake2b128 yang benar pada posisi 32..48:
         val key = net().systemAccountKey(aliceAddress)
         // twox128("System")||twox128("Account") = 32 byte pertama dikunci test lain.
         assertEquals(64 + 2 * 16, key.length) // "0x" + 32+16+32 = 80 byte hex chars
-        assertEquals("ccaed588eebf05180aca278395f24a7f" + Hashing.toHex(pub), key.substring(2 + 64))
+        assertEquals("de1e86a9a8c739864cf3cc5ec2bea59f" + Hashing.toHex(pub), key.substring(2 + 64))
     }
 
     @Test
     fun `systemAccountKey tidak sama dengan versi bug lama`() {
         // Regression guard: key baru WAJIB berbeda dari key yang dihasilkan
         // implementasi lama (blake2b256(pub)[:16]) — bila sama, fix tercederai.
-        val aliceAddress = "5GrwvaSF5subakL4qyrq4hchartsygnumxjf5ZrbdjtdiGPab"
         val pub = Ss58Codec.decode(aliceAddress).second
         val buggy = Hashing.toHex0x(
             Hashing.twox128("System".toByteArray()) +

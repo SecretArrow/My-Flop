@@ -16,6 +16,11 @@ import org.junit.Test
  * chain) tidak boleh jadi string "null" — fromHex("null") akan crash
  * "invalid hex char". FlopNetwork dibuat dengan lambda URL (tanpa Context
  * Android, pola FaucetFlowE2eTest) dan MockWebServer sebagai RPC node.
+ *
+ * v1.17.2 semantik decodeFreeBalance BERUBAH: null/kosong/string-"null"
+ * kini return null (bukan "0") — pemanggil membedakan "akun belum ada / cek
+ * gagal" dari "saldo 0" (TransferEngine.liveBalanceFlopOrNull → UI peringatan,
+ * FaucetEngine menulis entry error). Test ini disesuaikan dengan kontrak baru.
  */
 class HexNullFixTest {
 
@@ -47,8 +52,10 @@ class HexNullFixTest {
         assertNull(res.error)
         assertEquals("200 tunggal tanpa retry", 1, server.requestCount)
 
-        // hasil null aman langsung masuk decodeFreeBalance -> "0"
-        assertEquals("0", net.decodeFreeBalance(res.result))
+        // v1.17.2: result null → decodeFreeBalance null (pemanggil yang
+        // memutuskan fallback — liveBalanceFlop → 0.0, liveBalanceFlopOrNull
+        // → null/"cek gagal"), BUKAN string "0" yang menyembunyikan kegagalan.
+        assertNull(net.decodeFreeBalance(res.result))
     }
 
     @Test
@@ -61,13 +68,15 @@ class HexNullFixTest {
     }
 
     @Test
-    fun `decodeFreeBalance null-safe untuk null string-null dan kosong`() {
+    fun `decodeFreeBalance v1 17 2 - null string-null dan kosong return null`() {
         val net = network()
-        assertEquals("0", net.decodeFreeBalance(null))
-        assertEquals("0", net.decodeFreeBalance("null"))
-        assertEquals("0", net.decodeFreeBalance(""))
-        assertEquals("0", net.decodeFreeBalance("   "))
-        assertEquals("0", net.decodeFreeBalance("  \"null\"  "))
+        // v1.17.2: input tidak terbaca → null (sinyal "cek gagal/akun belum
+        // ada"), bukan "0" — mencegah saldo palsu 0 yang menyesatkan.
+        assertNull(net.decodeFreeBalance(null))
+        assertNull(net.decodeFreeBalance("null"))
+        assertNull(net.decodeFreeBalance(""))
+        assertNull(net.decodeFreeBalance("   "))
+        assertNull(net.decodeFreeBalance("  \"null\"  "))
     }
 
     @Test

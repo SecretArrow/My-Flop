@@ -135,7 +135,8 @@ class R2EngineRegressionTest {
     @Test
     fun `spend sukses submit tapi saldo tidak berubah - verified false`() = runTest {
         val settings = mockk<AppSettings>()
-        coEvery { settings.snapshot() } returns AppSettings.Snapshot(accountMode = "manual", agentSpendReserve = 0.001)
+        // minimumSaldoWallet=0.0: test verified-heuristic, bukan lantai saldo.
+        coEvery { settings.snapshot() } returns AppSettings.Snapshot(accountMode = "manual", agentSpendReserve = 0.001, minimumSaldoWallet = 0.0)
         val store = mockk<JsonStore>(relaxed = true)
         val net = mockk<FlopNetwork>(relaxed = true)
         val dest = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"

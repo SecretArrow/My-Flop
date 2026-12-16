@@ -219,13 +219,21 @@ class ProxyRouter(private val store: JsonStore) {
     }
 
     /** Daftar proxy terblokir per aktivitas (raw DIREDAKSI — untuk UI/diagnostik).
-     *  v1.13: key kini berisi /u=<username> — potong sebelum output. */
-    fun blockedSummary(activity: ProxyActivity): List<String> =
-        blocked.keys.filter { it.startsWith("${activity.name}:") }
+     *  v1.13: key kini berisi /u=<username> — potong sebelum output.
+     *  v1.17.3 FIX: entri yang TTL-nya SUDAH HABIS dibuang dulu — dulu
+     *  summary (dipakai indikator hidup/mati dashboard) tetap menghitung
+     *  proxy mati padahal isBlocked sudah tidak lagi memblokirnya, sehingga
+     *  "mati" menempel selamanya sampai ada resolve yang kebetulan memanggil
+     *  isBlocked untuk proxy itu. */
+    fun blockedSummary(activity: ProxyActivity): List<String> {
+        val now = System.currentTimeMillis()
+        blocked.entries.removeIf { it.value <= now }
+        return blocked.keys.filter { it.startsWith("${activity.name}:") }
             .map { it.substringAfter(':') }              // scheme://host:port/u=… (tanpa kredensial)
             .map { it.substringBefore("/u=") }           // buang segmen username
             .map { it.substringAfter("://") }            // host:port
             .sorted()
+    }
 
     // ================= Resolve utama =================
 
