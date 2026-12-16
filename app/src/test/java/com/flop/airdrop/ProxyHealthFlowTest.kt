@@ -176,16 +176,21 @@ class ProxyHealthFlowTest {
         )
         val router = coordinator.router
 
-        // Blokir kedua proxy dengan TTL 1 ms (pola RootProbeTtlTest).
-        router.markFailed(ProxyActivity.FAUCET, coordinator.listFor(ProxyActivity.FAUCET)[0], ttlMs = 1)
-        router.markFailed(ProxyActivity.FAUCET, coordinator.listFor(ProxyActivity.FAUCET)[1], ttlMs = 1)
+        // Fase A — blokir dengan TTL PANJANG (60 s): tanpa race — assertion
+        // "masih terblokir" dievaluasi jauh sebelum deadline (ttl 1 ms pernah
+        // flaky di runner lambat: entri expired SEBELUM assert pertama).
+        router.markFailed(ProxyActivity.FAUCET, coordinator.listFor(ProxyActivity.FAUCET)[0], ttlMs = 60_000)
+        router.markFailed(ProxyActivity.FAUCET, coordinator.listFor(ProxyActivity.FAUCET)[1], ttlMs = 60_000)
 
         var h = computeHealth(coordinator, router, cfg)
         assertEquals("kedua proxy masih terblokir", 2, h.dead)
         assertEquals(0, h.alive)
 
-        // Tunggu TTL lewat — poller 15 s berikutnya harus melihat dead=0.
-        Thread.sleep(10)
+        // Fase B — tandai ulang TTL 1 ms (markFailed menimpa deadline key
+        // sama) → setelah sleep, poller 15 s berikutnya melihat dead=0.
+        router.markFailed(ProxyActivity.FAUCET, coordinator.listFor(ProxyActivity.FAUCET)[0], ttlMs = 1)
+        router.markFailed(ProxyActivity.FAUCET, coordinator.listFor(ProxyActivity.FAUCET)[1], ttlMs = 1)
+        Thread.sleep(20)
         h = computeHealth(coordinator, router, cfg)
         assertEquals("TTL habis → dead 0 (regresi 'mati selamanya')", 0, h.dead)
         assertEquals(2, h.alive)
