@@ -67,7 +67,7 @@ class FlopEngine(
         val total: Int = 0,
         /** Proxy terblokir (TTL 5 mnt) = MATI. */
         val dead: Int = 0,
-        /** Label aktivitas aktif utk pesan banner (mis. "Faucet, Belanja FLOP"). */
+        /** Label aktivitas aktif utk pesan banner (mis. "Faucet, Kirim / Belanja FLOP"). */
         val labels: String = "",
         /** Waktu hitung terakhir (epoch ms). */
         val updatedAt: Long = 0,
@@ -278,7 +278,8 @@ class FlopEngine(
         }
     }
 
-    // Fitur "Belanja FLOP": transfer native (transfer_keep_alive) via RPC.
+    // Fitur "Kirim / Transfer FLOP" (v1.17.5, sebelumnya keliru berlabel
+    // "Belanja FLOP"): transfer native (transfer_keep_alive) via RPC.
     // v1.9: lease diteruskan — spend + liveBalance ikut koordinasi rotasi.
     val transfer = TransferEngine(settings, store, network, lease = networkLease)
 

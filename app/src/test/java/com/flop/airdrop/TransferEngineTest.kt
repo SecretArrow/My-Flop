@@ -18,7 +18,8 @@ import org.junit.Test
 import java.math.BigInteger
 
 /**
- * Unit test TransferEngine — fitur "Belanja FLOP" (transfer native):
+ * Unit test TransferEngine — fitur "Kirim / Transfer FLOP" (transfer native;
+ * v1.17.5 rename dari "Belanja FLOP" — kirim antar wallet, bukan belanja miner):
  *  - compactBigInt: golden SCALE Compact diverifikasi dengan polkadot-js
  *    compactToU8a (@polkadot/util terpasang di scripts/flop-live) — encoder
  *    yang sama dipakai chain saat signing real. Tabel resmi spec:

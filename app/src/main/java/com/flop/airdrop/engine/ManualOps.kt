@@ -15,7 +15,7 @@ import kotlinx.coroutines.sync.withLock
 /**
  * ManualOps — facade satu pintu untuk TOMBOL MANUAL di UI:
  *  - requestFaucet()  : klaim faucet (1 wallet atau semua eligible)
- *  - spendFlop()      : "belanja FLOP" — transfer native ke alamat tujuan (TransferEngine)
+ *  - spendFlop()      : "kirim/transfer FLOP" — transfer native ke alamat tujuan (TransferEngine); BUKAN belanja miner (v1.17.5)
  *  - refill()         : refill faucet (1 wallet atau semua eligible)
  *  - refreshBalances(): cek saldo live semua wallet
  *
@@ -269,7 +269,8 @@ class ManualOps(
         }
     }
 
-    // ============ SPEND / BELANJA (tombol "Belanja FLOP") ============
+    // ============ SPEND / KIRIM (tombol "Kirim / Transfer FLOP"; v1.17.5
+    // sebelumnya keliru berlabel "Belanja FLOP") ============
 
     /**
      * Belanja FLOP — transfer native. Address null → wallet aktif (manual)

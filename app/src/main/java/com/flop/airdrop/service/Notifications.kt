@@ -163,10 +163,12 @@ object Notifications {
             .setContentIntent(contentIntent(context))
             .build()
 
-    /** Judul notifikasi per jenis operasi manual (kind ManualOps.OpResult). */
+    /** Judul notifikasi per jenis operasi manual (kind ManualOps.OpResult).
+     *  v1.17.5: kind "spend" = kirim/transfer FLOP antar wallet — BUKAN
+     *  belanja (belanja = membeli sesi agent dari miner). */
     private fun manualTitle(kind: String): String = when (kind) {
         "faucet" -> "Faucet"
-        "spend" -> "Belanja FLOP"
+        "spend" -> "Kirim / Transfer FLOP"
         "refill" -> "Refill"
         "balances" -> "Refresh Saldo"
         else -> kind.replaceFirstChar { it.uppercase() }

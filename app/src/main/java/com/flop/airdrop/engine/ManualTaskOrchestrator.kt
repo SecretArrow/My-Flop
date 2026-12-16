@@ -565,7 +565,9 @@ class ManualTaskOrchestrator(
     private fun taskIndoLabel(kind: TaskKind): String = when (kind) {
         TaskKind.FAUCET -> "Faucet"
         TaskKind.AGENT_SESSION -> "Sesi agent"
-        TaskKind.SPEND -> "Belanja FLOP"
+        // v1.17.5: SPEND = kirim/transfer antar wallet, BUKAN belanja miner
+        // (belanja = membeli sesi agent; label TaskKind.AGENT_SESSION).
+        TaskKind.SPEND -> "Kirim / Transfer FLOP"
         TaskKind.RECOVERY -> "Recovery"
         TaskKind.REFILL -> "Refill"
     }
@@ -674,7 +676,7 @@ class ManualTaskOrchestrator(
     // ================= Task: BUY (sesi agent) =================
 
     /**
-     * Task "Buy / Belanja" — beli sesi agent untuk [targets] (null →
+     * Task "Kirim / Belanja" — beli sesi agent untuk [targets] (null →
      * agent.buildPlan() difilter status "planned"; mirror buy.js). Eksekusi
      * runSession (verifikasi voucher internal, shouldStop kooperatif di loop
      * polling). Refill pasca-sesi (agentRefillBeforeSession) TANPA rotasi
@@ -688,10 +690,10 @@ class ManualTaskOrchestrator(
     ): TaskResult {
         val kind = TaskKind.AGENT_SESSION
         val cfg = settings.snapshot()
-        // v1.15: gate toggle tugas — "Belanjakan FLOP" OFF → sesi belanja
+        // v1.15: gate toggle tugas — "Belanja Miner" OFF → sesi belanja
         // manual/AI tidak jalan (jalur runSession digate terpisah di AgentEngine).
         if (!cfg.taskSpendEnabled) {
-            return emptyResult(kind, "Belanja miner dilewati — tugas \"Belanjakan FLOP\" OFF (toggle di Worker/Dashboard)")
+            return emptyResult(kind, "Belanja miner dilewati — tugas \"Belanja Miner\" OFF (toggle di Worker/Dashboard)")
         }
         // v1.11.1 (audit 02 P1): targets diberikan → buildPlan untuk semua lalu
         // filter ke targets — SEBELUMNYA PlanItem dibuat tanpa offer (offer=null)

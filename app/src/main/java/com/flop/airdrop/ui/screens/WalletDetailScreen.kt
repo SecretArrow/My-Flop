@@ -19,7 +19,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Paid
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,7 +78,7 @@ import kotlinx.coroutines.withContext
  *  5. "Faucet": status runtime wallet (faucetStatus/tx/attempts) + state.json.
  *  6. "Aksi Cepat": request faucet & refill khusus wallet ini + form belanja
  *     inline (manualOps — mutex: semua tombol disable saat busy + tombol Stop).
- *  7. "Riwayat Belanja/Recovery": 10 entri terbaru dari spendJournal.
+ *  7. "Riwayat Kirim & Recovery": 10 entri terbaru dari spendJournal.
  *  8. "Identitas": id, address penuh, DID, createdAt, derivation.
  *
  * Semua feedback INLINE via StatusBanner (tanpa Snackbar/Toast/AlertDialog);
@@ -520,12 +520,14 @@ fun WalletDetailScreen(address: String, onBack: () -> Unit) {
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(
-                                Icons.Filled.ShoppingCart,
+                                // v1.17.5: ikon Send (bukan ShoppingCart) — aksi ini
+                                // KIRIM/transfer antar wallet, bukan belanja miner.
+                                Icons.Filled.Send,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Belanjakan FLOP")
+                            Text("Kirim FLOP")
                         }
                         if (busy) {
                             val busyAddr =
@@ -545,12 +547,14 @@ fun WalletDetailScreen(address: String, onBack: () -> Unit) {
                     }
                 }
 
-                // ===== 7. Riwayat Belanja/Recovery =====
+                // ===== 7. Riwayat Kirim & Recovery =====
                 item {
-                    SectionCard("Riwayat Belanja/Recovery") {
+                    // v1.17.5: "Riwayat Kirim & Recovery" — isi jurnal = transfer
+                    // (kirim FLOP ke dest), bukan belanja sesi agent.
+                    SectionCard("Riwayat Kirim & Recovery") {
                         if (spends.isEmpty()) {
                             MonoText(
-                                "Belum ada riwayat belanja/recovery untuk wallet ini.",
+                                "Belum ada riwayat kirim/recovery untuk wallet ini.",
                                 maxLines = 2,
                             )
                         } else {
@@ -624,10 +628,13 @@ fun WalletDetailScreen(address: String, onBack: () -> Unit) {
     }
 }
 
-/** Label Indonesia untuk kind operasi manual (faucet/spend/refill/balances). */
+/**
+ * Label Indonesia untuk kind operasi manual (faucet/spend/refill/balances).
+ * v1.17.5: kind "spend" = kirim/transfer FLOP antar wallet (bukan belanja).
+ */
 private fun manualOpLabel(kind: String?): String = when (kind) {
     "faucet" -> "Request Faucet"
-    "spend" -> "Belanja FLOP"
+    "spend" -> "Kirim / Transfer FLOP"
     "refill" -> "Refill"
     "balances" -> "Refresh Saldo"
     else -> "Aksi"

@@ -118,7 +118,7 @@ fun SettingsScreen(onOpenPane: ((String) -> Unit)? = null) {
         // useProxy & mode assignment per-aktivitas tidak terjangkau user.
         HubItem(
             SettingsItemActivity.PANE_PROXY, "Proxy",
-            "Routing per-aktivitas (Faucet/Belanja/Recovery/Refill) + Proxy Manager", Icons.Filled.VpnKey,
+            "Routing per-aktivitas (Faucet/Kirim-Belanja/Recovery/Refill) + Proxy Manager", Icons.Filled.VpnKey,
         ),
         HubItem(
             SettingsItemActivity.PANE_DISPLAY, "Tampilan",
@@ -126,7 +126,7 @@ fun SettingsScreen(onOpenPane: ((String) -> Unit)? = null) {
         ),
         HubItem(
             SettingsItemActivity.PANE_RECOVERY, "Recovery",
-            "Auto-recovery realtime & jurnal belanja", Icons.Filled.ShoppingCart,
+            "Auto-recovery realtime & jurnal transfer (kirim FLOP)", Icons.Filled.ShoppingCart,
         ),
         // v1.17: pintu masuk pane Send (Kirim FLOP massal) — sebelumnya hanya
         // aksi AI; kini bisa dijalankan manual dari Settings.

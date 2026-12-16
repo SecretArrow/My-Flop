@@ -648,7 +648,7 @@ class FlopWorkerService : Service() {
 
     /**
      * v1.4: collector jurnal recovery — entri BARU berstatus failed /
-     * needs_review → notifikasi "belanja perlu perhatian" (sekali per id,
+     * needs_review → notifikasi "kirim/transfer perlu perhatian" (sekali per id,
      * anti-spam; contentIntent membuka app seperti notifikasi manual lain).
      */
     private suspend fun collectRecoveryJournal() {
@@ -677,7 +677,9 @@ class FlopWorkerService : Service() {
                         Notifications.ID_MANUAL + 50 + (e.id % 10).toInt(),
                         Notifications.statusNotification(
                             this,
-                            "Belanja perlu perhatian",
+                            // v1.17.5: isi jurnal = transfer (kirim FLOP ke dest) —
+                            // judul tidak boleh memakai kata "Belanja".
+                            "Kirim / Transfer perlu perhatian",
                             "#${e.id} ${"%.4f".format(e.amountFlop)} FLOP → ${e.dest.take(8)}… " +
                                 "(${e.status}) — ketuk untuk buka app",
                         )

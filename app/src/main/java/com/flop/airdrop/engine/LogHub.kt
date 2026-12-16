@@ -63,11 +63,13 @@ object LogHub {
                 m.startsWith("refill-all") || m.startsWith("starter #") ||
                 m.contains("refill ok tx=") -> LogCategory.REFILL
 
-            // --- RECOVERY: verifikasi & pemulihan belanja gagal + jurnal + loop recovery
+            // --- RECOVERY: verifikasi & pemulihan transfer (kirim FLOP) gagal + jurnal + loop recovery
             m.startsWith("TX #") || m.contains("recovery") || m.contains("RECOVERY") ||
                 m.contains("fase voucher error") -> LogCategory.RECOVERY
 
-            // --- BELANJA: sesi spend ke miner, belanja beruntun, offer, hasil belanja manual
+            // --- BELANJA: sesi agent ke miner (beli sesi = "belanja"), belanja
+            // beruntun, offer. v1.17.5: log KIRIM/TRANSFER antar wallet TIDAK
+            // masuk kategori ini (bukan belanja).
             // ("drain" tetap dikenali — label lama log histori sebelum v1.17.3.)
             m.startsWith("sesi #") || m.startsWith("sesi ") ||
                 m.startsWith("AUTORUN spend") || m.contains("fase spend") ||

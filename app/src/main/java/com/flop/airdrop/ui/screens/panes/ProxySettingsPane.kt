@@ -103,7 +103,7 @@ fun ProxySettingsPane(onExit: () -> Unit) {
 
     PaneScaffold(
         header = "Proxy",
-        subtitle = "Routing per-aktivitas: Faucet · Belanja · Recovery · Refill",
+        subtitle = "Routing per-aktivitas: Faucet · Kirim/Belanja · Recovery · Refill",
         onExit = onExit,
     ) {
         item {

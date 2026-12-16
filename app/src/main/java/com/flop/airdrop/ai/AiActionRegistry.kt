@@ -187,7 +187,7 @@ class AiActionRegistry(
         // v1.14.4: transfer FLOP manual (jalur belanja yang sama dengan UI).
         ToolSpec(
             "transfer_flop",
-            "Kirim FLOP antar alamat via jalur tombol Belanja FLOP (jurnal recovery + verifikasi on-chain). Arg amount (double FLOP) + to_address wajib; from_address opsional — kosong = wallet aktif (manual mode) atau wallet eligible pertama dengan saldo cukup.",
+            "Kirim FLOP antar alamat via jalur tombol Kirim/Transfer FLOP (jurnal recovery + verifikasi on-chain). Ini TRANSFER antar wallet, bukan belanja sesi agent. Arg amount (double FLOP) + to_address wajib; from_address opsional — kosong = wallet aktif (manual mode) atau wallet eligible pertama dengan saldo cukup.",
             """{"type":"object","properties":{"amount":{"type":"number","description":"jumlah FLOP"},"to_address":{"type":"string","description":"alamat tujuan SS58"},"from_address":{"type":"string","description":"alamat sumber (opsional)"}},"required":["amount","to_address"]}""",
         ),
         // v1.17: kirim massal (pane Send) — mode all_to_one / batch_20 / one_to_many.
@@ -986,7 +986,7 @@ class AiActionRegistry(
 
     /**
      * transfer_flop: kirim FLOP lewat ManualOps.spendFlop — jalur tombol
-     * "Belanja FLOP" (mutex manual + jurnal RecoveryEngine + verifikasi
+     * "Kirim / Transfer FLOP" (mutex manual + jurnal RecoveryEngine + verifikasi
      * on-chain; alur ui/screens/TransferScreen). from kosong → wallet aktif
      * (manual mode) / wallet eligible pertama dengan saldo cukup (automatic).
      */

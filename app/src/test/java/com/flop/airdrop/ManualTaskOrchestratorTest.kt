@@ -514,7 +514,7 @@ class ManualTaskOrchestratorTest {
     }
 
     @Test
-    fun `buyTask dilewati bila toggle Belanjakan FLOP OFF`() = runTest {
+    fun `buyTask dilewati bila toggle Belanja Miner OFF`() = runTest {
         val h = Harness(AppSettings.Snapshot(taskSpendEnabled = false), mutableListOf(wallet(1)))
         val r = h.orchestrator.buyTask()
         assertEquals(0, r.okCount)

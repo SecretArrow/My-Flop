@@ -173,7 +173,7 @@ class RecoveryEngine(
         try {
             return opMutex.withLock { spendLocked(entry, expectedAfter = null) }
         } catch (e: StopRequestedException) {
-            return stopOutcome(entry, "Belanja dihentikan user — entri tersimpan sebagai pending")
+            return stopOutcome(entry, "Transfer dihentikan user — entri tersimpan sebagai pending")
         } finally {
             pushState(busy = false)
         }

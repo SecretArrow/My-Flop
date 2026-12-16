@@ -13,7 +13,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * TransferEngine — fitur "Belanja FLOP" nyata: kirim FLOP antar alamat
+ * TransferEngine — fitur "Kirim / Transfer FLOP" (v1.17.5, sebelumnya keliru
+ * berlabel "Belanja FLOP"): kirim FLOP antar alamat
  * (balances.transfer_keep_alive) via author_submitExtrinsic.
  *
  * Encoding SCALE verified terhadap testnet (spec 1014049) — lihat

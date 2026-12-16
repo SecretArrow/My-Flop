@@ -102,8 +102,12 @@ fun TaskManualCard() {
 
         TaskManualRow(
             icon = Icons.Filled.ShoppingCart,
-            title = "Buy / Belanja",
-            subtitle = if (density.isCompact) null else "Transfer FLOP atau beli sesi agent",
+            // v1.17.5: judul dibedakan — KIRIM (transfer antar wallet) vs
+            // BELANJA (beli sesi agent dari miner). Form inline punya dua
+            // chip: "Kirim / Transfer FLOP" dan "Beli sesi agent".
+            title = "Kirim / Belanja",
+            subtitle = if (density.isCompact) null
+            else "Kirim FLOP ke alamat lain ATAU beli sesi agent dari miner",
             // Baris ini mencakup dua mode formnya: transfer manual
             // (spendFlop → busyKind "spend") dan sesi agent
             // (buyTask → busyKind "agent_session").
@@ -129,7 +133,7 @@ fun TaskManualCard() {
         TaskManualRow(
             icon = Icons.Filled.HealthAndSafety,
             title = "Recovery",
-            subtitle = if (density.isCompact) null else "Pulihkan belanja gagal (jurnal + retry)",
+            subtitle = if (density.isCompact) null else "Pulihkan transfer gagal (jurnal + retry)",
             active = manual.busyKind == "recovery",
             enabled = !busy,
             onClick = { scope.launch(Dispatchers.IO) { engine.orchestrator.recoveryTask() } },
@@ -218,7 +222,7 @@ private fun TaskManualRow(
 }
 
 /**
- * Form inline di bawah baris "Buy / Belanja" (DALAM SectionCard yang
+ * Form inline di bawah baris "Kirim / Belanja" (DALAM SectionCard yang
  * sama, bukan dialog). Dua chip mode yang survive config-change
  * (rememberSaveable): "spend" = transfer FLOP (alamat + jumlah +
  * validasi inline merah), "agent" = beli sesi agent. Semua field
@@ -240,7 +244,7 @@ private fun TaskBuyForm(
             OutlinedButton(
                 onClick = { mode = "spend" },
                 enabled = !busy && mode != "spend",
-            ) { Text("Transfer FLOP") }
+            ) { Text("Kirim / Transfer FLOP") }
             OutlinedButton(
                 onClick = { mode = "agent" },
                 enabled = !busy && mode != "agent",
@@ -376,7 +380,7 @@ private fun TaskProgressPanel(progress: TaskProgress?) {
  */
 fun taskLabel(kind: String?): String = when (kind) {
     "faucet" -> "Request Faucet"
-    "spend" -> "Belanja FLOP"
+    "spend" -> "Kirim / Transfer FLOP"
     "recovery" -> "Recovery"
     "refill" -> "Refill"
     "agent_session" -> "Sesi Agent"

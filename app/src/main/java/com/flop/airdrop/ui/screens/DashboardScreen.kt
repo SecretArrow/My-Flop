@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Paid
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WaterDrop
@@ -158,7 +159,8 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     // dan batas "stale" jurnal dievaluasi ulang.
     var resumeTick by remember { mutableStateOf(0) }
 
-    // State dialog "Belanja FLOP" (fitur v1.3.0 — dipertahankan).
+    // State dialog "Kirim / Transfer FLOP" (fitur v1.3.0 — dipertahankan;
+    // v1.17.5 judul dibedakan dari Belanja Miner = sesi agent).
     var showSpendDialog by remember { mutableStateOf(false) }
     var spendFrom by remember { mutableStateOf("") }
     var spendDest by remember { mutableStateOf("") }
@@ -503,9 +505,10 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 // Minimalis: teks penjelas cara pakai disembunyikan.
                 if (!density.isCompact) {
                     MonoText(
-                        "Klaim faucet, belanja/transfer FLOP, refill, dan refresh saldo — " +
-                            "target mengikuti mode akun. Saldo minimum wallet " +
-                            "(${cfg.minimumSaldoWallet} FLOP) tidak ikut dibelanjakan.",
+                        "Klaim faucet, kirim/transfer FLOP, beli sesi agent (belanja miner), " +
+                            "refill, dan refresh saldo — target mengikuti mode akun. " +
+                            "Saldo minimum wallet (${cfg.minimumSaldoWallet} FLOP) " +
+                            "tidak ikut dikirim/dibelanjakan.",
                         maxLines = 2,
                     )
                 }
@@ -520,10 +523,14 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                     },
                     onClick = { if (!busy) scope.launch(Dispatchers.IO) { engine.manualOps.requestFaucet() } },
                 )
+                // v1.17.5: "Belanja Manual" diganti "Kirim / Transfer FLOP" —
+                // istilah BELANJA khusus untuk membeli sesi agent dari miner
+                // (agent spend); kirim antar wallet = transfer, bukan belanja.
                 FlopListRow(
-                    leading = Icons.Filled.ShoppingCart,
-                    title = "Belanja Manual",
-                    subtitle = if (density.isCompact) null else "Transfer FLOP dari wallet ke alamat tujuan",
+                    leading = Icons.Filled.Send,
+                    title = "Kirim / Transfer FLOP",
+                    subtitle = if (density.isCompact) null
+                    else "Kirim FLOP dari wallet ke alamat lain (bukan belanja miner)",
                     trailing = {
                         if (manual.busyKind == "spend") {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -631,7 +638,9 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
             SectionCard("Kesehatan") {
                 FlopListRow(
                     leading = Icons.Filled.HealthAndSafety,
-                    title = "Pemulihan Belanja",
+                    // v1.17.5: jurnal/recovery = pemulihan TRANSFER (kirim FLOP),
+                    // bukan belanja sesi agent — istilah dibedakan.
+                    title = "Pemulihan Transfer",
                     subtitle = if (density.isCompact) null
                     else "Klasifikasi SPEND_REQUIRED & langkah pemulihan wallet",
                     onClick = { onOpenPane("recovery") },
@@ -726,9 +735,14 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 TaskGateRow(
                     icon = Icons.Filled.ShoppingCart,
                     title = "Belanja Miner",
-                    subtitle = "Sesi agent belanja FLOP ke miner (starter, auto-spend, AI buy)",
+                    // v1.17.5: subtitle menegaskan belanja = membeli sesi agent
+                    // dari miner (bukan kirim/transfer antar wallet).
+                    subtitle = "Beli sesi agent dari miner — starter, auto-spend " +
+                        "(belanja beruntun), AI buy",
                     checked = cfg.taskSpendEnabled,
-                    running = busyKind == "spend" || busyKind == "agent_session",
+                    // v1.17.5: badge BERJALAN hanya untuk sesi agent — kirim/
+                    // transfer FLOP (busyKind "spend") bukan bagian toggle ini.
+                    running = busyKind == "agent_session",
                     onToggle = { v -> scope.launch { engine.settings.setTaskSpendEnabled(v) } },
                 )
                 TaskGateRow(
@@ -742,7 +756,8 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 TaskGateRow(
                     icon = Icons.Filled.HealthAndSafety,
                     title = "Recovery",
-                    subtitle = "Pulihkan entri jurnal belanja yang perlu perhatian",
+                    // v1.17.5: jurnal = jurnal transfer (kirim FLOP).
+                    subtitle = "Pulihkan entri jurnal transfer yang perlu perhatian",
                     checked = cfg.taskRecoveryEnabled,
                     running = busyKind == "recovery",
                     onToggle = { v -> scope.launch { engine.settings.setTaskRecoveryEnabled(v) } },
@@ -856,7 +871,11 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     }
 }
 
-/** Dialog "Belanja FLOP": pilih wallet sumber, alamat tujuan, jumlah FLOP. */
+/**
+ * Dialog "Kirim / Transfer FLOP" (v1.17.5, sebelumnya keliru berjudul
+ * "Belanja FLOP"): pilih wallet sumber, alamat tujuan, jumlah FLOP.
+ * BUKAN belanja — belanja = membeli sesi agent dari miner.
+ */
 @Composable
 private fun SpendFlopDialog(
     wallets: List<Wallet>,
@@ -874,10 +893,15 @@ private fun SpendFlopDialog(
     val selected = wallets.firstOrNull { it.address == from }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Belanja FLOP") },
+        title = { Text("Kirim / Transfer FLOP") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                MonoText("Transfer FLOP dari wallet ke alamat tujuan.", maxLines = 2)
+                MonoText(
+                    "Kirim FLOP dari wallet ke alamat lain. " +
+                        "Untuk membelanjakan FLOP ke miner, gunakan Belanja Miner " +
+                        "(sesi agent).",
+                    maxLines = 3,
+                )
                 if (wallets.isEmpty()) {
                     MonoText(
                         "Tidak ada wallet — buat dulu di tab Wallets.",
@@ -950,20 +974,29 @@ private fun SpendFlopDialog(
     )
 }
 
-/** Label Indonesia untuk kind operasi manual (faucet/spend/refill/balances). */
+/**
+ * Label Indonesia untuk kind operasi manual (faucet/spend/refill/balances).
+ * v1.17.5: kind "spend" = kirim/transfer FLOP antar wallet (bukan belanja) —
+ * label tidak boleh memakai kata "Belanja".
+ */
 private fun opLabel(kind: String?): String = when (kind) {
     "faucet" -> "Request Faucet"
-    "spend" -> "Belanja FLOP"
+    "spend" -> "Kirim / Transfer FLOP"
     "refill" -> "Refill"
     "balances" -> "Refresh Saldo"
     else -> "Aksi"
 }
 
-/** v1.15: label ringkas untuk busyKind di kartu Tugas (termasuk
- *  agent_session = sesi belanja buyTask). */
+/**
+ * v1.15: label ringkas untuk busyKind di kartu Tugas.
+ * v1.17.5: "spend" (kirim/transfer antar wallet) DIPISAH dari
+ * "agent_session" (beli sesi agent = Belanja Miner) — dulu keduanya
+ * sama-sama dilabel "Belanja Miner" padahal beda operasi.
+ */
 private fun runningLabel(kind: String): String = when (kind) {
     "faucet" -> "Request Faucet"
-    "spend", "agent_session" -> "Belanja Miner"
+    "spend" -> "Kirim / Transfer FLOP"
+    "agent_session" -> "Belanja Miner"
     "refill" -> "Refill"
     "recovery" -> "Recovery"
     "voucher" -> "Cek Voucher"

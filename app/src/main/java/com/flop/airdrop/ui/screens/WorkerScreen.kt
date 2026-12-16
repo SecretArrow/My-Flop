@@ -246,7 +246,7 @@ fun WorkerScreen() {
                     TaskToggleRow("Request faucet (klaim harian)", cfg.taskFaucetEnabled) { v ->
                         scope.launch { engine.settings.setTaskFaucetEnabled(v) }
                     }
-                    TaskToggleRow("Belanjakan FLOP (spend ke miner)", cfg.taskSpendEnabled) { v ->
+                    TaskToggleRow("Belanja Miner (beli sesi agent dari miner)", cfg.taskSpendEnabled) { v ->
                         scope.launch { engine.settings.setTaskSpendEnabled(v) }
                     }
                     TaskToggleRow("Refill (klaim ulang saat saldo rendah)", cfg.taskRefillEnabled) { v ->

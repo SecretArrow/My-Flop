@@ -469,7 +469,7 @@ class MinerWatchEngine(
 
                     // Re-check real-time: saldo live diambil ULANG sebelum
                     // tiap sesi; setting juga bisa berubah selama menunggu.
-                    // v1.15: toggle tugas "Belanjakan FLOP" ikut dicek — OFF →
+                    // v1.15: toggle tugas "Belanja Miner" ikut dicek — OFF →
                     // drain berhenti, bukan jalan terus lalu gagal per sesi.
                     if (!settings.snapshot().let { it.minerAutoSpend && it.taskSpendEnabled }) {
                         LogHub.warn("belanja beruntun berhenti: minerAutoSpend/tugas belanja dimatikan saat belanja beruntun")
@@ -745,11 +745,11 @@ class MinerWatchEngine(
         balance: Double,
         spend: Double,
     ): Boolean {
-        // v1.15: gate toggle tugas "Belanjakan FLOP" — auto-spend miner-watch
+        // v1.15: gate toggle tugas "Belanja Miner" — auto-spend miner-watch
         // ikut berhenti saat toggle OFF (runSession juga digate di AgentEngine;
         // cek di sini supaya loop drain berhenti dengan pesan jelas).
         if (!settings.snapshot().taskSpendEnabled) {
-            LogHub.warn("auto-spend diblokir: tugas \"Belanjakan FLOP\" OFF (toggle di Worker/Dashboard)")
+            LogHub.warn("auto-spend diblokir: tugas \"Belanja Miner\" OFF (toggle di Worker/Dashboard)")
             return false
         }
         val now = System.currentTimeMillis()

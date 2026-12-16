@@ -43,7 +43,9 @@ enum class ProxyActivity { FAUCET, SPEND, RECOVERY, REFILL;
     /** Label Indonesia untuk UI. */
     fun label(): String = when (this) {
         FAUCET -> "Faucet"
-        SPEND -> "Belanja FLOP"
+        // v1.17.5: aktivitas SPEND dipakai jalur KIRIM (transfer antar wallet)
+        // DAN BELANJA (beli sesi agent dari miner) — label mencakup keduanya.
+        SPEND -> "Kirim / Belanja FLOP"
         RECOVERY -> "Recovery"
         REFILL -> "Refill"
     }
