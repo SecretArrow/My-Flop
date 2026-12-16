@@ -17,6 +17,9 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -89,46 +92,46 @@ class VoucherPersistTest {
             @Suppress("UNCHECKED_CAST")
             JsonStoreFileIo.read(
                 File(dir, "wallets.json"),
-                kotlinx.serialization.builtins.ListSerializer(Wallet.serializer()),
+                ListSerializer(Wallet.serializer()),
                 emptyList<Wallet>(),
             ).map { com.flop.airdrop.data.WalletCrypto.fromStorage(it) }.toMutableList()
         }
         every { st.saveWallets(any(), any()) } answers {
             JsonStoreFileIo.write(
                 File(dir, "wallets.json"),
-                kotlinx.serialization.builtins.ListSerializer(Wallet.serializer()),
+                ListSerializer(Wallet.serializer()),
                 firstArg<List<Wallet>>().map { com.flop.airdrop.data.WalletCrypto.toStorage(it.copy()) },
             )
         }
         every { st.loadBalances() } answers {
             JsonStoreFileIo.read(
                 File(dir, "balances.json"),
-                kotlinx.serialization.builtins.MapSerializer(
-                    kotlinx.serialization.builtins.String.serializer(), BalanceEntry.serializer()),
+                MapSerializer(
+                    String.serializer(), BalanceEntry.serializer()),
                 emptyMap(),
             )
         }
         every { st.saveBalances(any()) } answers {
             JsonStoreFileIo.write(
                 File(dir, "balances.json"),
-                kotlinx.serialization.builtins.MapSerializer(
-                    kotlinx.serialization.builtins.String.serializer(), BalanceEntry.serializer()),
+                MapSerializer(
+                    String.serializer(), BalanceEntry.serializer()),
                 firstArg(),
             )
         }
         every { st.loadVouchers() } answers {
             JsonStoreFileIo.read(
                 File(dir, "vouchers.json"),
-                kotlinx.serialization.builtins.MapSerializer(
-                    kotlinx.serialization.builtins.String.serializer(), VoucherWalletEntry.serializer()),
+                MapSerializer(
+                    String.serializer(), VoucherWalletEntry.serializer()),
                 emptyMap(),
             )
         }
         every { st.saveVouchers(any()) } answers {
             JsonStoreFileIo.write(
                 File(dir, "vouchers.json"),
-                kotlinx.serialization.builtins.MapSerializer(
-                    kotlinx.serialization.builtins.String.serializer(), VoucherWalletEntry.serializer()),
+                MapSerializer(
+                    String.serializer(), VoucherWalletEntry.serializer()),
                 firstArg(),
             )
         }
@@ -166,7 +169,7 @@ class VoucherPersistTest {
     // ================= (a) checkAllVouchers persist merge =================
 
     @Test
-    fun `checkAllVouchers persist merge - entry baru benar + field lama preserved`() = runTest {
+    fun `checkAllVouchers persist merge - entry baru benar plus field lama preserved`() = runTest {
         val dir = tmp.newFolder()
         val store = newStore(dir)
         store.saveWallets(listOf(wallet(1, addr1), wallet(2, addr2)))
@@ -186,7 +189,7 @@ class VoucherPersistTest {
         )
         val engine = faucetEngine(store, settingsMock(), net)
 
-        val out = engine.checkAllVouchers { _, _ -> }
+        val out = engine.checkAllVouchers(onProgress = { _, _ -> })
 
         assertEquals(2.5, out[addr1]!!, 1e-9)
         assertEquals(1.75, out[addr2]!!, 1e-9)
@@ -218,7 +221,7 @@ class VoucherPersistTest {
         coEvery { net.fetchVoucherSummary(any(), any()) } returns HttpResult(500, "")
         val engine = faucetEngine(store, settingsMock(), net)
 
-        val out = engine.checkAllVouchers { _, _ -> }
+        val out = engine.checkAllVouchers(onProgress = { _, _ -> })
 
         assertTrue(out.isEmpty())
         // entry lama tetap ada — error tidak menghapus data sukses sebelumnya.
@@ -240,7 +243,7 @@ class VoucherPersistTest {
         every { net.formatUnits("1000000000000000000", any()) } returns "1"
         val engine = faucetEngine(store, settingsMock(mode = "manual"), net)
 
-        val out = engine.checkAllBalances { _, _ -> }
+        val out = engine.checkAllBalances(onProgress = { _, _ -> })
 
         assertEquals("1", out[addr1]?.flop)
         // saveBalances dipanggil dengan map ter-merge (verifikasi mock).

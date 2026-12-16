@@ -57,7 +57,7 @@ class RootProbeTtlTest {
     }
 
     @Test
-    fun `konstanta v1.17 - timeout probe 15s dan TTL 30s`() {
+    fun `konstanta v1_17 - timeout probe 15 detik dan TTL 30 detik`() {
         assertTrue(
             "popup Magisk butuh waktu dijawab — timeout lama 5s terlalu pendek",
             RootShellTransport.PROBE_TIMEOUT_MS == 15_000L)
