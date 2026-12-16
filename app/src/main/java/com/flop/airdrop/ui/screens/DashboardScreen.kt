@@ -127,6 +127,11 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     // FlopEngine, pola identik balances) — StatCard Voucher langsung
     // berubah saat cek voucher menulis file.
     val vouchersFlow by engine.voucherFlow.collectAsState()
+    // v1.17.4: kesehatan proxy reaktif — dipoll FlopEngine (scope IO engine,
+    // interval 15 s; mtime file proxy + purge TTL blacklist), dashboard TIDAK
+    // lagi memanggil listFor()/blockedSummary() di composition (I/O main
+    // thread + angka basi saat dashboard idle).
+    val proxyHealth by engine.proxyHealth.collectAsState()
     // v1.14.3: jurnal belanja live — dasar stat "Butuh Recovery".
     val spendEntries by engine.spendJournal.entries.collectAsState()
     val watch by engine.minerWatch.status.collectAsState()
@@ -441,35 +446,28 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                     }
                 }
                 // v1.17.3: indikator PROXY hidup/mati — tampil hanya bila proxy
-                // aktif (global ON). Per aktivitas: total daftar vs jumlah
-                // terblokir (blacklist TTL 5 menit) = hidup vs mati.
-                if (cfg.useProxy) {
-                    val coordinator = engine.proxyCoordinator
-                    val enabledActs = com.flop.airdrop.network.ProxyActivity.entries
-                        .filter { coordinator.activityEnabled(cfg, it) }
-                    if (enabledActs.isNotEmpty()) {
-                        val total = enabledActs.sumOf { coordinator.listFor(it).size }
-                        val dead = enabledActs.sumOf {
-                            engine.proxyRouter.blockedSummary(it).size
-                        }
-                        val alive = (total - dead).coerceAtLeast(0)
-                        StatusBanner(
-                            when {
-                                total == 0 -> BannerKind.WARN
-                                alive == 0 -> BannerKind.ERROR
-                                else -> BannerKind.SUCCESS
-                            },
-                            when {
-                                total == 0 ->
-                                    "Proxy ON tapi daftar kosong — isi di Pengaturan → Proxy " +
-                                        "(${enabledActs.joinToString { it.label() }})"
-                                else ->
-                                    "Proxy aktif — hidup $alive / mati $dead dari $total " +
-                                        "(${enabledActs.joinToString { it.label() }})" +
-                                        if (dead > 0) " · proxy mati diblokir 5 menit lalu dirotasi" else ""
-                            },
-                        )
-                    }
+                // aktif (global ON). Data dari proxyHealth flow (v1.17.4):
+                // reaktif + dihitung di scope engine, bukan I/O di composition.
+                if (cfg.useProxy && proxyHealth.enabled) {
+                    val total = proxyHealth.total
+                    val dead = proxyHealth.dead
+                    val alive = proxyHealth.alive
+                    StatusBanner(
+                        when {
+                            total == 0 -> BannerKind.WARN
+                            alive == 0 -> BannerKind.ERROR
+                            else -> BannerKind.SUCCESS
+                        },
+                        when {
+                            total == 0 ->
+                                "Proxy ON tapi daftar kosong — isi di Pengaturan → Proxy " +
+                                    "(${proxyHealth.labels})"
+                            else ->
+                                "Proxy aktif — hidup $alive / mati $dead dari $total " +
+                                    "(${proxyHealth.labels})" +
+                                    if (dead > 0) " · proxy mati diblokir 5 menit lalu dirotasi" else ""
+                        },
+                    )
                 }
                 if (cfg.ipGuardEnabled) {
                     StatusBanner(

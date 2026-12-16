@@ -52,6 +52,32 @@ class FlopEngine(
     private val _voucherFlow = MutableStateFlow(VoucherSummary())
     val voucherFlow: StateFlow<VoucherSummary> = _voucherFlow.asStateFlow()
 
+    /**
+     * v1.17.4: ringkasan kesehatan PROXY reaktif untuk indikator dashboard.
+     * Sebelumnya DashboardScreen memanggil coordinator.listFor() (stat mtime
+     * file = I/O) langsung di composition — main thread + angka tidak
+     * reaktif (proxy yang pulih setelah TTL 5 menit tetap terhitung "mati"
+     * sampai state lain kebetulan berubah). Kini flow ini yang jadi sumber
+     * tunggal tampilan: dihitung di scope engine, dashboard tinggal collect.
+     */
+    data class ProxyHealth(
+        /** true bila proxy global ON dan minimal satu aktivitas aktif. */
+        val enabled: Boolean = false,
+        /** Total proxy di daftar semua aktivitas aktif (faucet/spend/…). */
+        val total: Int = 0,
+        /** Proxy terblokir (TTL 5 mnt) = MATI. */
+        val dead: Int = 0,
+        /** Label aktivitas aktif utk pesan banner (mis. "Faucet, Belanja FLOP"). */
+        val labels: String = "",
+        /** Waktu hitung terakhir (epoch ms). */
+        val updatedAt: Long = 0,
+    ) {
+        val alive: Int get() = (total - dead).coerceAtLeast(0)
+    }
+
+    private val _proxyHealth = MutableStateFlow(ProxyHealth())
+    val proxyHealth: StateFlow<ProxyHealth> = _proxyHealth.asStateFlow()
+
     init {
         // refresh ringkasan saldo saat start + tiap kali balances.json berubah
         scope.launch {
@@ -104,6 +130,61 @@ class FlopEngine(
                     // stat gagal (atomic rename) — coba lagi tick berikutnya.
                 }
                 kotlinx.coroutines.delay(5000)
+            }
+        }
+        // v1.17.4: poller kesehatan proxy — pola identik poller balances/
+        // vouchers. Dua pemicu digabung: (1) TTL blacklist 5 menit — entri
+        // kedaluwarsa harus hilang dari "mati" TANPA menunggu state lain
+        // berubah (bug lama: banner proxy basi saat dashboard idle);
+        // (2) mtime file list proxy — edit daftar di Pengaturan langsung
+        // terlihat. Interval 15 detik cukup (indikator, bukan kontrol).
+        scope.launch {
+            while (isActive) {
+                try {
+                    val cfg = settings.snapshot()
+                    // Selalu recompute tiap 15 s: TTL blacklist bisa habis
+                    // kapan pun. Murah — listFor() cache by (mtime,size),
+                    // parse ulang hanya bila file list berubah.
+                    refreshProxyHealth(cfg)
+                } catch (_: Exception) {
+                    // stat gagal (atomic rename) — coba lagi tick berikutnya.
+                }
+                kotlinx.coroutines.delay(15_000)
+            }
+        }
+    }
+
+    /**
+     * Hitung ulang [ProxyHealth] — dipanggil poller init + refresh manual.
+     * cfg opsional (null = ambil snapshot sendiri di dalam coroutine scope
+     * engine — tanpa runBlocking default param yang bisa memblok caller).
+     * Body dibungkus try/catch: poller init bisa dispatch SEBELUM konstruktor
+     * selesai (proxyRouter/proxyCoordinator dideklarasikan setelah init block)
+     * — akses premature di-skip, tick poller berikutnya mengulang.
+     */
+    fun refreshProxyHealth(cfgOrNull: AppSettings.Snapshot? = null) {
+        scope.launch {
+            try {
+                val cfg = cfgOrNull ?: settings.snapshot()
+                val enabledActs = com.flop.airdrop.network.ProxyActivity.entries
+                    .filter { proxyCoordinator.activityEnabled(cfg, it) }
+                if (enabledActs.isEmpty()) {
+                    _proxyHealth.value = ProxyHealth(enabled = false, updatedAt = System.currentTimeMillis())
+                    return@launch
+                }
+                val total = enabledActs.sumOf { proxyCoordinator.listFor(it).size }
+                // blockedSummary sudah purge entri TTL kedaluwarsa (fix v1.17.3).
+                val dead = enabledActs.sumOf { proxyRouter.blockedSummary(it).size }
+                _proxyHealth.value = ProxyHealth(
+                    enabled = true,
+                    total = total,
+                    dead = dead,
+                    labels = enabledActs.joinToString { it.label() },
+                    updatedAt = System.currentTimeMillis(),
+                )
+            } catch (_: Exception) {
+                // konstruksi belum selesai / file sedang di-rename atomic —
+                // tick poller berikutnya (15 s) mencoba lagi.
             }
         }
     }
