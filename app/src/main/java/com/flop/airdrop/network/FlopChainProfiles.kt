@@ -2,10 +2,16 @@ package com.flop.airdrop.network
 
 /**
  * FlopChainProfiles (v1.8) — sumber kebenaran tunggal konstanta chain FLOP di
- * app, MIRROR dari `@flop-labs/sdk` 0.17.1 (`dist/chain.js`):
+ * app, MIRROR dari `@flop-labs/sdk` 0.17.2 (`dist/chain.js` — di-diff vs
+ * 0.17.1: profil IDENTIK, tidak ada perubahan RPC/gateway/genesis):
  * FLOP_NETWORK_PROFILES, FLOP_SS58_FORMAT=42, FLOP_DECIMALS=18,
  * FLOP_TOKEN_SYMBOL="FLOP", expectedGenesisHash testnet dipin
  * "pin-before-live" (0x918abd…d800).
+ *
+ * Catatan runtime (v1.17.6): testnet & devnet live kini spec 1014057
+ * (transactionVersion 2) — extrinsic signing kini MENUNTUT CheckMetadataHash
+ * + compact length-prefix saat submit (lihat TransferEngine). Runtime lama
+ * 1014049 (golden lama) tidak lagi dipakai node live.
  *
  * Workflow pembaruan SDK (README "Pembaruan SDK flop-labs"):
  *  1. `npm view @flop-labs/sdk version` → bila beda dari [PINNED_SDK_VERSION],
@@ -17,7 +23,7 @@ package com.flop.airdrop.network
 object FlopChainProfiles {
 
     /** Versi @flop-labs/sdk yang profil di bawah ini MIRROR-kan (dist/chain.js). */
-    const val PINNED_SDK_VERSION = "0.17.1"
+    const val PINNED_SDK_VERSION = "0.17.2"
 
     /** SS58 address prefix untuk akun FLOP (substrate generic) — SDK: FLOP_SS58_FORMAT. */
     const val SS58_FORMAT = 42

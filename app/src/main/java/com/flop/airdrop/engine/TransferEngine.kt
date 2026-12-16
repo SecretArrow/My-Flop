@@ -17,14 +17,18 @@ import kotlinx.serialization.json.jsonPrimitive
  * berlabel "Belanja FLOP"): kirim FLOP antar alamat
  * (balances.transfer_keep_alive) via author_submitExtrinsic.
  *
- * Encoding SCALE verified terhadap testnet (spec 1014049) — lihat
- * scripts/flop-live/live_test.js (polkadot-js) sebagai referensi golden:
+ * Encoding SCALE verified terhadap testnet — lihat scripts/flop-live/
+ * live_test.js (polkadot-js) sebagai referensi golden:
  *  - amount = Compact<u128>  (BUKAN u128 LE)
  *  - dest   = MultiAddress::Id = 0x00 + pubkey(32B)
  *  - extrinsic signed V4: 0x84 | signer(0x00+32B) | sig(0x01+64B sr25519)
- *      | era(0x00 immortal) | nonce(Compact) | tip(Compact 0) | call
- *  - signing payload: call | era | nonce | tip | specVersion u32LE
- *      | txVersion u32LE | genesis32 | genesis32  (immortal checkpoint)
+ *      | era(0x00 immortal) | nonce(Compact) | tip(Compact 0) [| mode 0x00]
+ *      | call  (mode byte CheckMetadataHash sejak runtime 1014056)
+ *  - signing payload: call | era | nonce | tip [| mode 0x00] | specVersion
+ *      u32LE | txVersion u32LE | genesis32 | genesis32 [| 0x00]  (immortal)
+ *  - v1.17.6: runtime live testnet & devnet = 1014057 (txVersion 2) —
+ *    CheckMetadataHash WAJIB (tanpa mode byte node menolak dgn wasm trap;
+ *    terverifikasi live via author_submitExtrinsic, scripts/verify-flop-runtime.js).
  */
 class TransferEngine(
     private val settings: AppSettings,
@@ -63,8 +67,25 @@ class TransferEngine(
         // Balances pallet index & transfer_keep_alive call index di runtime
         // FLOP testnet — diverifikasi byte-for-byte vs polkadot-js metadata live
         // (scripts/flop-live/gen_golden.js: callHex 040300... MATCH).
+        // v1.17.6: TETAP [4,3] di runtime 1014057 (variant index eksplisit
+        // di metadata — posisi array tidak sama dgn discriminant SCALE).
         const val BALANCES_PALLET_INDEX = 4
         const val CALL_TRANSFER_KEEP_ALIVE = 3
+
+        /**
+         * v1.17.6: runtime FLOP >= 1014056 (testnet & devnet live kini
+         * 1014057, txVersion 2) mewajibkan signed extension CheckMetadataHash
+         * pada extrinsic signing payload. Mode DISABLED (mode byte 0x00 di
+         * extra + additionalSigned 0x00 kosong di akhir payload) — divalidasi
+         * live via author_submitExtrinsic: tanpa mode byte node menjawab
+         * "wasm unreachable trap" (semua tx gagal), dengan mode byte node
+         * menerima decoding (jawab "Invalid Transaction" utk sig dummy —
+         * sama dgn polkadot-js 16). Lihat scripts/verify-flop-runtime.js.
+         */
+        const val SPEC_CHECK_METADATA_HASH = 1014056
+
+        fun checkMetadataHashRequired(specVersion: Int): Boolean =
+            specVersion >= SPEC_CHECK_METADATA_HASH
 
         /** FLOP -> wei (18 decimals). */
         fun flopToWei(flop: Double): java.math.BigInteger =
@@ -230,9 +251,9 @@ class TransferEngine(
 
         val nonceCompact = compactLong(nonce)
         val tipCompact = byteArrayOf(0)
-        val payload = callBytes +
-            byteArrayOf(0x00.toByte()) + nonceCompact + tipCompact +
-            u32Le(specVersion) + u32Le(txVersion) + genesisBytes + genesisBytes
+        val payload = buildSigningPayload(
+            callBytes, nonceCompact, tipCompact, specVersion, txVersion, genesisBytes,
+        )
 
         // Sig dummy 64B 0 (queryInfo tidak verifikasi) + signer = pubkey
         // fromAddress — bentuk extrinsic identik signed V4 (0x84).
@@ -243,12 +264,10 @@ class TransferEngine(
         }
         if (signer.size != 32) return null
         val sig = ByteArray(64)
-        val ext = byteArrayOf(0x84.toByte()) +
-            byteArrayOf(0x00.toByte()) + signer +
-            byteArrayOf(0x01.toByte()) + sig +
-            byteArrayOf(0x00.toByte()) + nonceCompact + tipCompact +
-            callBytes
-        val extHex = Hashing.toHex0x(ext)
+        val ext = buildSignedExtrinsic(
+            signer, sig, nonceCompact, tipCompact, callBytes, specVersion,
+        )
+        val extHex = extrinsicSubmitHex(ext)
 
         val info = try {
             network.rpc("payment_queryInfo", listOf(extHex), proxy)
@@ -384,26 +403,27 @@ class TransferEngine(
 
         // 3) signing payload V4 immortal:
         //    call | era(0x00) | nonce(Compact) | tip(Compact 0)
-        //        | specVersion u32LE | txVersion u32LE | genesis32 | genesis32
+        //        | [mode(0x00) bila CheckMetadataHash] | specVersion u32LE
+        //        | txVersion u32LE | genesis32 | genesis32 | [0x00 kosong bila CMH]
+        //    v1.17.6: mode byte CheckMetadataHash wajib sejak runtime 1014056.
         val nonceCompact = compactLong(nonce)
         val tipCompact = byteArrayOf(0)
-        val payload = callBytes +
-            byteArrayOf(0x00.toByte()) + nonceCompact + tipCompact +
-            u32Le(specVersion) + u32Le(txVersion) + genesisBytes + genesisBytes
+        val payload = buildSigningPayload(
+            callBytes, nonceCompact, tipCompact, specVersion, txVersion, genesisBytes,
+        )
 
         val sig = pair.sign(payload)
         if (sig.size != 64) return TransferResult(false, error = "signature ${sig.size}B != 64B")
 
         // 4) extrinsic signed V4:
-        //    0x84 | 0x00+signerPub(32) | 0x01+sig(64) | era|nonce|tip | call
-        val ext = byteArrayOf(0x84.toByte()) +
-            byteArrayOf(0x00.toByte()) + pair.publicKey +
-            byteArrayOf(0x01.toByte()) + sig +
-            byteArrayOf(0x00.toByte()) + nonceCompact + tipCompact +
-            callBytes
+        //    0x84 | 0x00+signerPub(32) | 0x01+sig(64) | era|nonce|tip[|mode] | call
+        val ext = buildSignedExtrinsic(
+            pair.publicKey, sig, nonceCompact, tipCompact, callBytes, specVersion,
+        )
 
-        // 5) submit
-        val submit = network.rpc("author_submitExtrinsic", listOf(Hashing.toHex0x(ext)), proxy)
+        // 5) submit — v1.17.6: hex dgn compact length-prefix (wajib runtime
+        //    1014057; tanpa prefix node trap).
+        val submit = network.rpc("author_submitExtrinsic", listOf(extrinsicSubmitHex(ext)), proxy)
         if (submit.result == null) {
             return TransferResult(false, error = "submit: ${submit.error}")
         }
@@ -431,10 +451,66 @@ class TransferEngine(
     // ============ helpers ============
 
     /**
+     * v1.17.6: signing payload V4 immortal. Runtime >= 1014056 menuntut
+     * CheckMetadataHash: mode byte 0x00 (disabled) di extra SETELAH tip, dan
+     * additionalSigned 0x00 kosong di AKHIR payload. Layout (CMH aktif):
+     *  call | era00 | nonceC | tipC | mode00 | spec u32LE | txv u32LE
+     *  | genesis32 | genesis32 | 00
+     * Layout lama (runtime < 1014056) dipertahankan utk kompatibilitas.
+     */
+    private fun buildSigningPayload(
+        callBytes: ByteArray,
+        nonceCompact: ByteArray,
+        tipCompact: ByteArray,
+        specVersion: Int,
+        txVersion: Int,
+        genesisBytes: ByteArray,
+    ): ByteArray {
+        val cmh = checkMetadataHashRequired(specVersion)
+        val modeByte = if (cmh) byteArrayOf(0x00.toByte()) else ByteArray(0)
+        val tailByte = if (cmh) byteArrayOf(0x00.toByte()) else ByteArray(0)
+        return callBytes +
+            byteArrayOf(0x00.toByte()) + nonceCompact + tipCompact + modeByte +
+            u32Le(specVersion) + u32Le(txVersion) + genesisBytes + genesisBytes + tailByte
+    }
+
+    /**
+     * v1.17.6: extrinsic signed V4. Extra: era00 | nonceC | tipC [| mode00
+     * bila CheckMetadataHash] — harus KONSISTEN dengan [buildSigningPayload].
+     */
+    private fun buildSignedExtrinsic(
+        signerPub: ByteArray,
+        sig: ByteArray,
+        nonceCompact: ByteArray,
+        tipCompact: ByteArray,
+        callBytes: ByteArray,
+        specVersion: Int,
+    ): ByteArray {
+        val modeByte = if (checkMetadataHashRequired(specVersion)) byteArrayOf(0x00.toByte()) else ByteArray(0)
+        return byteArrayOf(0x84.toByte()) +
+            byteArrayOf(0x00.toByte()) + signerPub +
+            byteArrayOf(0x01.toByte()) + sig +
+            byteArrayOf(0x00.toByte()) + nonceCompact + tipCompact + modeByte +
+            callBytes
+    }
+
+    /**
+     * v1.17.6: hex author_submitExtrinsic. Runtime FLOP 1014057 menuntut
+     * extrinsic DIDAHULUI compact length-prefix (persis output polkadot-js:
+     * 0x3d02|84…, len 145). Tanpa prefix node menjawab "wasm unreachable
+     * trap" — terverifikasi live (scripts/verify-flop-runtime.js). Prefix
+     * ditambahkan di SINI (bukan di [buildSignedExtrinsic]) supaya ext
+     * tetap polos utk golden test & jurnal.
+     */
+    private fun extrinsicSubmitHex(ext: ByteArray): String =
+        Hashing.toHex0x(compactBigInt(java.math.BigInteger.valueOf(ext.size.toLong())) + ext)
+
+    /**
      * Call bytes transfer_keep_alive. Pallet index & call index runtime FLOP
-     * testnet (metadata V14 spec 1014049; stabil untuk runtime minor update —
-     * bila runtime ganti pallet order, submit akan gagal dan index bisa
-     * diperbarui; fallback 404/parse error dilaporkan jelas).
+     * testnet (metadata V14; [4,3] TERKONFIRMASI tetap valid di spec 1014057
+     * via variant index eksplisit metadata — bila runtime ganti pallet order,
+     * submit akan gagal dan index bisa diperbarui; fallback 404/parse error
+     * dilaporkan jelas).
      */
     private fun buildTransferCall(
         palletIndex: Int,

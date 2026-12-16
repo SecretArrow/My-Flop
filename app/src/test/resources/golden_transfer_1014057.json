@@ -1,0 +1,16 @@
+{
+  "palletIdx": 4,
+  "tkaIdx": 3,
+  "specVersion": 1014057,
+  "txVersion": 2,
+  "nonce": 0,
+  "tip": 0,
+  "srcAddress": "5DRYeLmECPc9V9iLxzS3WKf72sRYqF2hiDzQguTTU98NHPWk",
+  "destAddress": "5CobUF3tZbKtsR3kwuHPDUQ1hBPXZcCzXwb8YWKqHPCQWqeW",
+  "amountWei": "580000000000000000",
+  "callHex": "04030020b60d91e3ded3d78f78045296c037f04e18d5e3407e93fa29c63e435e39d4200f00a01bd52ec980",
+  "payloadHex": "04030020b60d91e3ded3d78f78045296c037f04e18d5e3407e93fa29c63e435e39d4200f00a01bd52ec9800000000029790f0002000000918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd80000",
+  "extHex": "84003c215ff168a9b862602efd587408eec63f943882d8ae3f3de598e53770c3c70801c8c0c046948ffcdbbcc1ecd72e06c3387d1f900b5c7738d169aa6a80ac2f830674b42ef402c1cc468708ef35fa0ab3d3d81b5ede7122afec9574ddd6d5fdb98f0000000004030020b60d91e3ded3d78f78045296c037f04e18d5e3407e93fa29c63e435e39d4200f00a01bd52ec980",
+  "extSubmitHex": "490284003c215ff168a9b862602efd587408eec63f943882d8ae3f3de598e53770c3c70801c8c0c046948ffcdbbcc1ecd72e06c3387d1f900b5c7738d169aa6a80ac2f830674b42ef402c1cc468708ef35fa0ab3d3d81b5ede7122afec9574ddd6d5fdb98f0000000004030020b60d91e3ded3d78f78045296c037f04e18d5e3407e93fa29c63e435e39d4200f00a01bd52ec980",
+  "note": "runtime 1014057: CheckMetadataHash disabled (mode 00 + tail 00) + compact length-prefix saat submit. Diverifikasi DITERIMA node live via author_submitExtrinsic (Invalid Transaction utk sig dummy vs wasm trap utk format lama). Generator: scripts/gen-golden-1014057.js."
+}

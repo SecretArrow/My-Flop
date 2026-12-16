@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * ChainProfilesTest (v1.8) — mengunci mirror @flop-labs/sdk 0.17.1:
+ * ChainProfilesTest (v1.8) — mengunci mirror @flop-labs/sdk 0.17.2:
  * dist/chain.js FLOP_NETWORK_PROFILES + FLOP_SS58_FORMAT/DECIMALS/SYMBOL/SLIP44
  * + faucet.js D10_FAUCET_GENESIS_HASH. Bila test ini gagal setelah memperbarui
  * PINNED_SDK_VERSION tanpa menyesuaikan profil, berarti mirror tidak lengkap.

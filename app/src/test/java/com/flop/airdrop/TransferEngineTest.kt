@@ -424,6 +424,69 @@ class TransferEngineTest {
         assertArrayEquals(compactGolden, compactKotlin)
     }
 
+    // ========== v1.17.6: GOLDEN RUNTIME 1014057 (CheckMetadataHash + prefix) ==========
+    // Fixture golden_transfer_1014057.json (generator scripts/gen-golden-1014057.js,
+    // diverifikasi LIVE via author_submitExtrinsic: format ini diterima node —
+    // jawab "Invalid Transaction" utk sig dummy; format lama/tanpa prefix = wasm trap).
+
+    /** Loader fixture golden runtime 1014057. */
+    private fun golden1057(): Map<String, String> {
+        val txt = java.io.File(
+            TransferEngineTest::class.java.classLoader!!
+                .getResource("golden_transfer_1014057.json")!!.toURI()
+        ).readText()
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(txt)
+            .let { it as kotlinx.serialization.json.JsonObject }
+        return root.entries.associate { (k, v) ->
+            k to ((v as? kotlinx.serialization.json.JsonPrimitive)?.content ?: v.toString())
+        }
+    }
+
+    @Test
+    fun `runtime 1014057 menuntut CheckMetadataHash`() {
+        assertTrue(TransferEngine.checkMetadataHashRequired(1014057))
+        assertTrue(TransferEngine.checkMetadataHashRequired(1014056))
+        // runtime lama — layout tanpa mode byte tetap sah
+        assertTrue(!TransferEngine.checkMetadataHashRequired(1014049))
+    }
+
+    @Test
+    fun `payload signing parity runtime 1014057 - mode byte + tail`() {
+        val g = golden1057()
+        val call = com.flop.airdrop.crypto.Hashing.fromHex(g["callHex"]!!)
+        val nonceC = TransferEngine.compactLong(g["nonce"]!!.toLong())
+        val tipC = byteArrayOf(0)
+        val genesis = com.flop.airdrop.crypto.Hashing.fromHex(
+            "918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+        )
+        val payload = call + byteArrayOf(0x00.toByte()) + nonceC + tipC +
+            byteArrayOf(0x00.toByte()) + // mode CheckMetadataHash disabled
+            byteArrayOf(0x29.toByte(), 0x79.toByte(), 0x0F.toByte(), 0x00.toByte()) + // spec 1014057 u32LE
+            byteArrayOf(2, 0, 0, 0) + // txVersion u32LE
+            genesis + genesis +
+            byteArrayOf(0x00.toByte()) // additionalSigned CMH kosong
+        assertEquals(
+            "payload 1014057 HARUS byte-for-byte sama dgn golden live",
+            g["payloadHex"],
+            com.flop.airdrop.crypto.Hashing.toHex(payload),
+        )
+    }
+
+    @Test
+    fun `extrinsic submit hex runtime 1014057 - length prefix wajib`() {
+        val g = golden1057()
+        val ext = com.flop.airdrop.crypto.Hashing.fromHex(g["extHex"]!!)
+        val submit = com.flop.airdrop.crypto.Hashing.fromHex(g["extSubmitHex"]!!)
+        // prefix = compact(len ext) di depan
+        val prefix = TransferEngine.compactBigInt(BigInteger.valueOf(ext.size.toLong()))
+        assertArrayEquals(
+            "extSubmit = compact(len(ext)) + ext",
+            prefix + ext, submit,
+        )
+        assertEquals(146, ext.size)
+        assertEquals(148, submit.size)
+    }
+
     /** Loader fixture golden_transfer.json dari test resources. */
     private fun golden(): GoldenTransfer = GOLDEN
 }
