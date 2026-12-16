@@ -231,7 +231,7 @@ class VoucherPersistTest {
     // ================= (b) checkAllBalances merge =================
 
     @Test
-    fun `checkAllBalances merge - wallet tak terpilih tetap ada di balances.json`() = runTest {
+    fun `checkAllBalances merge - wallet tak terpilih tetap ada di balances_json`() = runTest {
         val dir = tmp.newFolder()
         val store = newStore(dir)
         store.saveWallets(listOf(wallet(1, addr1), wallet(2, addr2)))
