@@ -80,14 +80,13 @@ class SendEngineTest {
         assertEquals(3, s.okCount)
         assertNull(s.error)
         assertEquals(1.5, s.totalSentFlop, 1e-9)
-        val wSlot = slot<Wallet>()
-        val dSlot = slot<String>()
-        val aSlot = slot<Double>()
+        val dList = mutableListOf<String>()
+        val aList = mutableListOf<Double>()
         coVerify(exactly = 3) {
-            transfer.spend(capture(wSlot), capture(dSlot), capture(aSlot), any(), any())
+            transfer.spend(any(), capture(dList), capture(aList), any(), any())
         }
-        assertEquals(dest, dSlot.captured)
-        assertEquals(0.5, aSlot.captured, 0.0)
+        assertEquals(List(3) { dest }, dList)
+        assertEquals(List(3) { 0.5 }, aList.map { it })
     }
 
     @Test
@@ -206,11 +205,12 @@ class SendEngineTest {
         )
 
         assertEquals(2, s.okCount)
-        val wSlot = slot<Wallet>()
-        coVerify(exactly = 2) { transfer.spend(capture(wSlot), any(), eq(0.25), any(), any()) }
-        assertEquals(wallets[0].id, wSlot.captured.id)
+        // MockK: slot tunggal + exactly=2 dilarang — pakai coVerify per dest
+        // (jumlah panggilan 2, tiap dest 1x, wallet sumber = wallet pertama).
+        coVerify(exactly = 2) { transfer.spend(any(), any(), eq(0.25), any(), any()) }
         coVerify(exactly = 1) { transfer.spend(any(), eq(dest), any(), any(), any()) }
         coVerify(exactly = 1) { transfer.spend(any(), eq(dest2), any(), any(), any()) }
+        assertEquals(wallets[0].id, s.results.first().walletId)
     }
 
     @Test
@@ -231,9 +231,10 @@ class SendEngineTest {
         // per penerima = (0.10 − 0.00002*2 − 0.001) / 2 = 0.09896/2 = 0.04948.
         assertEquals(2, s.okCount)
         assertEquals(2 * 0.04948, s.totalSentFlop, 1e-9)
-        val aSlot = slot<Double>()
-        coVerify(exactly = 2) { transfer.spend(any(), any(), capture(aSlot), any(), any()) }
-        assertEquals(0.04948, aSlot.captured, 1e-9)
+        val amounts = mutableListOf<Double>()
+        coVerify(exactly = 2) { transfer.spend(any(), any(), capture(amounts), any(), any()) }
+        assertEquals(2, amounts.size)
+        assertTrue(amounts.all { kotlin.math.abs(it - 0.04948) < 1e-9 })
     }
 
     // ================= Stop & error per-item =================

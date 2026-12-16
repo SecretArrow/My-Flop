@@ -166,6 +166,9 @@ class ManualTaskOrchestratorTest {
             recovery = recoveryMock,
         )
 
+        // v1.17.0 rc3: asMock() membuat mock BARU tiap panggilan — verify
+        // harus pakai instance yang SAMA dengan yang di-inject orchestrator.
+        val coordinatorMock: ProxyCoordinator? = if (withCoordinator) coordinator.asMock() else null
         val orchestrator = ManualTaskOrchestrator(
             settings = settings,
             store = store,
@@ -175,7 +178,7 @@ class ManualTaskOrchestratorTest {
             manualOps = manualOps,
             ipGuard = guard.asMock(),
             airplane = rotator.asMock(),
-            coordinator = if (withCoordinator) coordinator.asMock() else null,
+            coordinator = coordinatorMock,
         )
 
         init {
@@ -564,7 +567,8 @@ class ManualTaskOrchestratorTest {
         assertEquals(2, r.okCount)
         assertEquals(2, h.claimCalls.get())
         // resolve() pre-check tidak pernah dipanggil (tidak ada exception)
-        io.mockk.coVerify(exactly = 0) { h.coordinator.asMock().resolve(any(), any()) }
+        val cm = h.coordinatorMock ?: throw IllegalStateException("coordinator mock harus ada")
+        io.mockk.coVerify(exactly = 0) { cm.resolve(any(), any()) }
     }
 
     /** Pesawat + proxy aktif → klaim tetap serial (guardBypass=true, bukan paralel). */
