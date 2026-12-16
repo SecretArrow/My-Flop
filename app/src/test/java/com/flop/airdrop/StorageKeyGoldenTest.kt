@@ -58,7 +58,8 @@ class StorageKeyGoldenTest {
         // Key utuh memuat komponen blake2b128 yang benar pada posisi 32..48:
         val key = net().systemAccountKey(aliceAddress)
         // twox128("System")||twox128("Account") = 32 byte pertama dikunci test lain.
-        assertEquals(64 + 2 * 16, key.length) // "0x" + 32+16+32 = 80 byte hex chars
+        // "0x" + (16+16+16+32) byte = 2 + 2*80 = 162 hex chars.
+        assertEquals(2 + 2 * 80, key.length)
         assertEquals("de1e86a9a8c739864cf3cc5ec2bea59f" + Hashing.toHex(pub), key.substring(2 + 64))
     }
 
