@@ -131,6 +131,25 @@ object Notifications {
             .setContentIntent(contentIntent(context))
             .build()
 
+    /**
+     * v1.17.2: notifikasi RUTIN realtime (klaim OK / spend OK / refill /
+     * transfer dari collector log worker) — channel PROGRESS yang silent
+     * (IMPORTANCE_LOW, tanpa bunyi/heads-up). Sebelumnya memakai CHANNEL_STATUS
+     * (DEFAULT, bersuara) sehingga saat faucet aktif deretan notifikasi
+     * berbunyi tiap beberapa detik terasa "mengganggu notification bar"
+     * (keluhan pengguna). Operasi manual (tombol user) tetap CHANNEL_STATUS.
+     */
+    fun silentStatusNotification(context: Context, title: String, text: String): Notification =
+        NotificationCompat.Builder(context, FlopApp.CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_stat_flop)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent(context))
+            .build()
+
     /** Notifikasi kritis (crash, worker berhenti, error beruntun). */
     fun criticalNotification(context: Context, title: String, text: String): Notification =
         NotificationCompat.Builder(context, FlopApp.CHANNEL_CRITICAL)

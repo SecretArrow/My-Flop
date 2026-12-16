@@ -185,18 +185,24 @@ fun WalletExportScreen(
         }
     }
 
-    Scaffold(topBar = {
-        FlopHeaderBar(
-            title = "Export Wallet",
-            subtitle = "Tulis daftar wallet ke Downloads/FLOP-Airdrop",
-            onBack = onBack,
-        )
-    }) { padding ->
+    // v1.17.2 FIX insets: header keluar dari slot topBar Scaffold (slot topBar
+    // tanpa padding system-bar; FlopHeaderBar Row polos → header tadinya
+    // tergambar DI BELAKANG STATUS BAR). Kini item pertama di content
+    // ber-innerPadding — pola PaneScaffold.
+    Scaffold { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item {
+                FlopHeaderBar(
+                    title = "Export Wallet",
+                    subtitle = "Tulis daftar wallet ke Downloads/FLOP-Airdrop",
+                    onBack = onBack,
+                )
+            }
+
             // ---------- Banner status ----------
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

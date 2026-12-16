@@ -213,9 +213,21 @@ class AgentEngine(
         lease.withNetworkOrDirect("balance:$address") {
             val res = network.freeBalance(address, proxy)
             if (res.result != null) {
-                val raw = network.decodeFreeBalance(res.result) ?: return@withNetworkOrDirect 0.0
-                network.formatUnits(raw).toDoubleOrNull() ?: 0.0
-            } else 0.0
+                val raw = network.decodeFreeBalance(res.result)
+                if (raw == null) {
+                    // v1.17.2: decode-gagal TIDAK lagi ditelan jadi 0.0 senyap —
+                    // log jelas supaya "saldo 0" bisa didiagnosis, bukan misteri.
+                    com.flop.airdrop.engine.LogHub.net(
+                        "saldo $address gagal decode AccountInfo (cek tidak valid)")
+                    0.0
+                } else network.formatUnits(raw).toDoubleOrNull() ?: 0.0
+            } else {
+                // v1.17.2: result null (RPC gagal / akun belum ada) — catat supaya
+                // "saldo 0" yang menyesatkan kelihatan alasannya di log.
+                com.flop.airdrop.engine.LogHub.net(
+                    "saldo $address gagal dicek RPC${res.error?.let { ": $it" } ?: " (result null)"}")
+                0.0
+            }
         }
 
     /**

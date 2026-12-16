@@ -113,6 +113,35 @@ class FaucetEngine(
     }
 
     /**
+     * v1.17.2: cek saldo live SATU wallet setelah klaim sukses lalu merge ke
+     * balances.json (entry baru menimpa, wallet lain dipertahankan — pola
+     * merge checkAllBalances). Gagal total → entry error ditulis juga supaya
+     * UI menampilkan status jujur; jangan lempar exception ke jalur klaim.
+     */
+    private suspend fun refreshWalletBalanceAfterClaim(address: String) {
+        try {
+            val res = network.freeBalance(address)
+            val raw = res.result?.let { network.decodeFreeBalance(it) }
+            val entry = com.flop.airdrop.data.BalanceEntry(
+                address,
+                res.result,
+                raw?.let { network.formatUnits(it) },
+                // cek gagal → error informatif, bukan null senyap
+                if (raw == null) (res.error ?: "cek saldo pasca-klaim gagal") else null,
+            )
+            store.saveBalances(store.loadBalances() + (address to entry))
+            if (raw != null) {
+                LogHub.ok("saldo ${short(address)} = ${entry.flop} FLOP (pasca-klaim)")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // best-effort: gagal cek tidak boleh mengganggu jalur klaim
+            LogHub.net("cek saldo pasca-klaim ${short(address)} gagal: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /**
      * Proxy pool round-robin LEGACY (pre-v1.10) — masih dipakai sebagai
      * fallback bila ProxyCoordinator tidak di-inject (unit test lama).
      * v1.10: jalur utama = coordinator.resolve(FAUCET/REFILL, walletIdx).
@@ -584,6 +613,11 @@ class FaucetEngine(
                         w.faucetLastAt = st.lastAt
                         eventsChannel.trySend(Event.WalletDone(w.id, w.address, "OK", result.txHash))
                         notifyClaimOutcome(w.id, w.address, ok = true, body = result.body)
+                        // v1.17.2 FIX: sama seperti singleClaim — saldo wallet ini
+                        // langsung di-merge ke balances.json setelah klaim OK agar
+                        // UI (poller mtime FlopEngine) segera menampilkan hasil
+                        // klaim, bukan menunggu checkAllBalances siklus berikut.
+                        refreshWalletBalanceAfterClaim(w.address)
                         return
                     }
                     "BUSY", "COOLDOWN", "PENDING", "RETRY", "NET" -> {
@@ -646,6 +680,8 @@ class FaucetEngine(
                                     w.faucetLastAt = st.lastAt
                                     eventsChannel.trySend(Event.WalletDone(w.id, w.address, "OK", poll.txHash))
                                     notifyClaimOutcome(w.id, w.address, ok = true, body = poll.body)
+                                    // v1.17.2: klaim async final-OK juga merge saldo langsung
+                                    refreshWalletBalanceAfterClaim(w.address)
                                     return
                                 }
                                 if (poll.httpCode == 202 || (poll.httpCode == 503 && poll.reason == "faucet_busy")) {
@@ -822,6 +858,13 @@ class FaucetEngine(
                     LogHub.ok("#${w.id} ${short(w.address)} refill ok tx=${result.txHash?.let { short(it) }}")
                     w.faucetStatus = "success"; w.faucetTxHash = result.txHash
                     notifyClaimOutcome(w.id, w.address, ok = true, body = result.body)
+                    // v1.17.2 FIX: klaim sukses kini LANGSUNG cek saldo live dan
+                    // merge ke balances.json — sebelumnya satu-satunya penulis
+                    // balances.json adalah checkAllBalances yang jalan SEBELUM
+                    // fase faucet, sehingga hasil klaim baru terlihat siklus
+                    // berikutnya (atau tidak pernah bila autorun off → "saldo
+                    // tidak pernah terlihat"). Single wallet: RPC murah.
+                    refreshWalletBalanceAfterClaim(w.address)
                     return true
                 }
                 outcome == "NET" -> {
@@ -908,7 +951,12 @@ class FaucetEngine(
                                         )
                                         break
                                     } else {
-                                        entry = com.flop.airdrop.data.BalanceEntry(w.address, null, null, res.error)
+                                        // v1.17.2: pesan error jelas saat result null —
+                                        // "cek gagal: ..." bukan null kosong yang
+                                        // menampilkan chip "—" tanpa penjelasan.
+                                        val err = res.error
+                                            ?: "cek gagal: RPC tidak mengembalikan data"
+                                        entry = com.flop.airdrop.data.BalanceEntry(w.address, null, null, err)
                                         attempt++
                                         if (attempt <= cfg.balanceRetryAttempts) delay(500L * attempt)
                                     }

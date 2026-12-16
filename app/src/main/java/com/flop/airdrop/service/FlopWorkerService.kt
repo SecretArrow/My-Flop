@@ -599,7 +599,10 @@ class FlopWorkerService : Service() {
                 else -> "Transfer FLOP sukses"
             }
             val id = Notifications.ID_MANUAL + 60 + (cat.hashCode().mod(10))
-            nm.notify(id, Notifications.statusNotification(this@FlopWorkerService, title, e.message))
+            // v1.17.2: notifikasi rutin realtime kini SILENT (channel LOW) —
+            // keluhan "menabrak notification bar": deretan notifikasi bersuara
+            // tiap beberapa detik saat worker aktif terasa mengganggu.
+            nm.notify(id, Notifications.silentStatusNotification(this@FlopWorkerService, title, e.message))
         }
     }
 

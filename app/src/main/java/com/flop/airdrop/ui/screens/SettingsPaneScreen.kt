@@ -73,8 +73,11 @@ fun SettingsPaneScreen(pane: String, onExit: () -> Unit) {
 /** Fallback: pane id tak dikenal — header "Tidak ditemukan" + tombol kembali. */
 @Composable
 private fun PlaceholderPane(pane: String, onExit: () -> Unit) {
+    // v1.17.2 FIX insets: fallback pane beralih ke Scaffold agar konten tidak
+    // menabrak status bar / navigation bar (LazyColumn polos tanpa insets).
+    androidx.compose.material3.Scaffold { padding ->
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().padding(padding),
         contentPadding = PaddingValues(16.dp),
     ) {
         item {
@@ -93,5 +96,6 @@ private fun PlaceholderPane(pane: String, onExit: () -> Unit) {
                 OutlinedButton(onClick = onExit) { Text("Kembali") }
             }
         }
+    }
     }
 }

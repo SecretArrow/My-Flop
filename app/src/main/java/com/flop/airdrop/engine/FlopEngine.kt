@@ -31,6 +31,11 @@ class FlopEngine(
         /** v1.14.3: jumlah wallet dengan flop > 0 (stat "Wallet Bersaldo"). */
         val walletsWithFlop: Int = 0,
         val updatedAt: Long = 0,
+        /** v1.17.2: jumlah entry flop=null (cek RPC gagal / akun belum ada
+         *  di chain) — membedakan "0 karena semua cek gagal" dari "0 sejati".
+         *  UI memakai ini untuk indikator cek-gagal, bukan angka 0.00 polos
+         *  yang tampak seperti data valid. */
+        val failedCount: Int = 0,
     )
 
     private val _balanceFlow = MutableStateFlow(BalanceSummary())
@@ -118,7 +123,10 @@ class FlopEngine(
             // v1.14.3: wallet BERSALDO (flop > 0) ikut dibawa di ringkasan —
             // dashboard butuh angka itu tanpa membaca ulang file di composition.
             val withBalance = b.values.count { (it.flop?.toDoubleOrNull() ?: 0.0) > 0.0 }
-            _balanceFlow.value = BalanceSummary(b.size, total, withBalance, System.currentTimeMillis())
+            // v1.17.2: jumlah cek gagal (flop=null) ikut dibawa — UI bisa
+            // menunjukkan "cek gagal utk N wallet" alih-alih 0.00 menyesatkan.
+            val failed = b.values.count { it.flop == null }
+            _balanceFlow.value = BalanceSummary(b.size, total, withBalance, System.currentTimeMillis(), failed)
         }
     }
 

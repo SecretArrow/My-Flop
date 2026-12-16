@@ -22,6 +22,24 @@ object Hashing {
         return out
     }
 
+    /**
+     * blake2b-128 (digest 16 byte) — hasher Blake2_128Concat Substrate untuk
+     * storage key System.Account. v1.17.2 FIX: sebelumnya key dihitung dengan
+     * blake2b256(pub)[:16] yang secara matematis BERBEDA dari blake2b-128
+     * (digest size adalah bagian parameter block Blake2, RFC 7693), sehingga
+     * semua query state_getStorage memetakan ke key yang tidak pernah cocok →
+     * node mengembalikan null → saldo selalu terbaca 0 di seluruh layar.
+     * Golden vector (pubkey Alice Polkadot d43593a7…b80e0000):
+     *   blake2b128 = ccaed588eebf05180aca278395f24a7f
+     */
+    fun blake2b128(data: ByteArray): ByteArray {
+        val digest = org.bouncycastle.crypto.digests.Blake2bDigest(128)
+        digest.update(data, 0, data.size)
+        val out = ByteArray(digest.digestSize)
+        digest.doFinal(out, 0)
+        return out
+    }
+
     /** twox64 = xxhash64 dengan seed, LE (implementasi inline — see XxHash64 below). */
     fun twox64(data: ByteArray, seed: Int): ByteArray {
         val h = XxHash64.hash64(data, seed.toLong() and 0xFFFFFFFFL)

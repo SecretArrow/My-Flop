@@ -273,17 +273,18 @@ private fun ProxyManagerScreen(onBack: () -> Unit, initialActivity: String?) {
         }
     }
 
-    Scaffold(
-        topBar = {
+    // v1.17.2 FIX insets: header keluar dari slot topBar Scaffold — slot
+    // topBar TIDAK menerima padding system-bar dan FlopHeaderBar Row polos,
+    // sehingga header tadinya tergambar DI BELAKANG STATUS BAR. Kini header
+    // item pertama di dalam Column ber-innerPadding (pola PaneScaffold).
+    Scaffold { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
             FlopHeaderBar(
                 title = "Proxy Manager",
                 subtitle = "Daftar proxy per aktivitas — ${cur().lines.size} baris di ${curActivity().label()}",
                 onBack = onBack,
                 actions = { FlopBadge("${cur().lines.size}", ok = cur().lines.isNotEmpty()) },
             )
-        },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
             if (banner != null) {
                 StatusBanner(banner!!.first, banner!!.second)
             }

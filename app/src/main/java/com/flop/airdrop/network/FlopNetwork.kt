@@ -208,21 +208,27 @@ class FlopNetwork(
         return rpc("state_getStorage", listOf(key), proxy)
     }
 
-    /** twox128("System")||twox128("Account")||blake2b128(pubkey)||pubkey. */
+    /** twox128("System")||twox128("Account")||blake2b128(pubkey)||pubkey.
+     *  v1.17.2 FIX: hash key = blake2b-128 ASLI (digest 16 byte, hasher
+     *  Blake2_128Concat Substrate) — bukan potongan blake2b256 yang salah
+     *  sejak awal dan membuat semua query saldo mengembalikan null. */
     fun systemAccountKey(address: String): String {
         val pub = com.flop.airdrop.crypto.Ss58Codec.decode(address).second
         val prefix = com.flop.airdrop.crypto.Hashing.twox128("System".toByteArray()) +
             com.flop.airdrop.crypto.Hashing.twox128("Account".toByteArray())
-        val hash = com.flop.airdrop.crypto.Hashing.blake2b256(pub).copyOfRange(0, 16)
+        val hash = com.flop.airdrop.crypto.Hashing.blake2b128(pub)
         return com.flop.airdrop.crypto.Hashing.toHex0x(prefix + hash + pub)
     }
 
     /** Decode free balance u128 LE dari AccountInfo hex (spec 03 §1.6).
-     *  Null/kosong = akun belum ada di chain → saldo 0 (bukan error hex). */
+     *  v1.17.2: null/kosong = akun BELUM ADA di chain → saldo memang 0 —
+     *  tapi dipisahkan dari decode-gagal agar pemanggil bisa membedakan
+     *  "akun tidak ada" (null-safe, return "0") dari "data tidak bisa
+     *  dibaca" (return null → error, BUKAN saldo 0). */
     fun decodeFreeBalance(storageHex: String?): String? {
-        if (storageHex == null) return "0"
+        if (storageHex == null) return null
         val trimmed = storageHex.trim().trim('"')
-        if (trimmed.isEmpty() || trimmed.equals("null", true)) return "0"
+        if (trimmed.isEmpty() || trimmed.equals("null", true)) return null
         val bytes = com.flop.airdrop.crypto.Hashing.fromHex(trimmed)
         if (bytes.size < 32) return null
         // AccountInfo: nonce u32, consumers u32, providers u32, sufficients u32 (offset 0..16), free u128 @16

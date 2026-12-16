@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -365,11 +366,22 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 // v1.14.3: "diperbarui HH:mm" kecil di bawah saldo —
                 // updatedAt dari balanceFlow (mtime poll engine), jujur
                 // menunjukkan kapan saldo terakhir benar-benar dibaca ulang.
-                if (balances.updatedAt > 0) {
+                // v1.17.2: dua state jujur ditambahkan — (1) belum ada data,
+                // (2) sebagian/semua cek gagal (failedCount) supaya "0.00"
+                // tidak lagi tampak seperti saldo valid.
+                if (balances.updatedAt > 0 && balances.failedCount == 0) {
                     MonoText(
                         "saldo diperbarui " + msToClock(balances.updatedAt),
                         maxLines = 1,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (balances.failedCount > 0) {
+                    MonoText(
+                        "cek saldo gagal utk ${balances.failedCount} wallet" +
+                            (if (balances.updatedAt > 0) " · terakhir " + msToClock(balances.updatedAt) else "") +
+                            " — cek koneksi/RPC",
+                        maxLines = 2,
+                        color = MaterialTheme.colorScheme.error,
                     )
                 } else {
                     MonoText(
@@ -725,13 +737,32 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         }
 
         // ---------- Aktivitas terakhir (fitur v1.3.0 — dipertahankan) ----------
+        // v1.17.2: tiap baris log clickable — membuka LogDetailActivity dengan
+        // pesan lengkap (keluhan: "pesan di logs terlalu panjang" → klik utk
+        // tampil new activity dengan pesan lengkapnya).
         item {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
             SectionCard("Aktivitas Terakhir") {
                 if (logs.isEmpty()) {
                     MonoText("Belum ada log.", maxLines = 2)
                 } else {
                     logs.takeLast(12).reversed().forEach { e ->
-                        Row {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    ctx.startActivity(
+                                        android.content.Intent(
+                                            ctx,
+                                            com.flop.airdrop.ui.LogDetailActivity::class.java,
+                                        )
+                                            .putExtra(com.flop.airdrop.ui.LogDetailActivity.EXTRA_MESSAGE, e.message)
+                                            .putExtra(com.flop.airdrop.ui.LogDetailActivity.EXTRA_TIME_TEXT, e.timeText)
+                                            .putExtra(com.flop.airdrop.ui.LogDetailActivity.EXTRA_TAG, e.tag.name)
+                                            .putExtra(com.flop.airdrop.ui.LogDetailActivity.EXTRA_LINE, e.line)
+                                    )
+                                },
+                        ) {
                             // Minimalis: metadata waktu/tag per baris disembunyikan,
                             // hanya pesan utama yang tampil.
                             if (!density.isCompact) {

@@ -146,6 +146,10 @@ fun LogsScreen() {
         // v1.12: indeks ikut key — dua log identik pada ms yang sama dari
         // worker paralel tidak lagi menghasilkan key duplikat (crash
         // IllegalArgumentException "Key was already used").
+        // v1.17.2: baris log jadi CLICKABLE — membuka LogDetailActivity dengan
+        // pesan lengkap (keluhan "pesan di logs terlalu panjang"): di sini
+        // pesan dipotong 2 baris, isi penuh dibaca di layar detail.
+        val ctx = androidx.compose.ui.platform.LocalContext.current
         itemsIndexed(
             reversed,
             key = { i, e -> "$i:${e.time}:${e.tag.name}:${e.message.hashCode()}" },
@@ -157,6 +161,18 @@ fun LogsScreen() {
                         MaterialTheme.colorScheme.surfaceVariant,
                         RoundedCornerShape(6.dp),
                     )
+                    .clickable {
+                        ctx.startActivity(
+                            android.content.Intent(
+                                ctx,
+                                com.flop.airdrop.ui.LogDetailActivity::class.java,
+                            )
+                                .putExtra(com.flop.airdrop.ui.LogDetailActivity.EXTRA_MESSAGE, e.message)
+                                .putExtra(com.flop.airdrop.ui.LogDetailActivity.EXTRA_TIME_TEXT, e.timeText)
+                                .putExtra(com.flop.airdrop.ui.LogDetailActivity.EXTRA_TAG, e.tag.name)
+                                .putExtra(com.flop.airdrop.ui.LogDetailActivity.EXTRA_LINE, e.line)
+                        )
+                    }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 // Minimalis: metadata sekunder per baris (waktu & tag)
@@ -182,9 +198,11 @@ fun LogsScreen() {
                     )
                 }
                 // Detail: pesan penuh tanpa batas maxLines (tanpa ellipsis).
+                // v1.17.2: Standart/Minimalis kini 2 baris (dulu 3) —
+                // pesan panjang dibaca lengkap di LogDetailActivity via klik.
                 MonoText(
                     e.message,
-                    maxLines = if (density.showRaw) Int.MAX_VALUE else 3,
+                    maxLines = if (density.showRaw) Int.MAX_VALUE else 2,
                     modifier = Modifier.weight(1f),
                 )
             }

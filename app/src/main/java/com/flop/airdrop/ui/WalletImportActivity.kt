@@ -159,18 +159,25 @@ fun WalletImportScreen(onBack: () -> Unit) {
         }
     }
 
-    Scaffold(topBar = {
-        FlopHeaderBar(
-            title = "Import Wallet",
-            subtitle = "Baca wallet dari file atau teks (JSON/CSV)",
-            onBack = onBack,
-        )
-    }) { padding ->
+    // v1.17.2 FIX insets: FlopHeaderBar keluar dari slot topBar Scaffold —
+    // slot topBar TIDAK diberi padding system-bar oleh Scaffold (kontrak M3),
+    // dan FlopHeaderBar adalah Row polos tanpa insets internal, sehingga header
+    // tergambar di y=0 DI BELAKANG STATUS BAR (keluhan: "menabrak notification
+    // bar"). Header kini item pertama di dalam content yang sudah menerima
+    // innerPadding — pola identik 19 pane settings (PaneScaffold).
+    Scaffold { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item {
+                FlopHeaderBar(
+                    title = "Import Wallet",
+                    subtitle = "Baca wallet dari file atau teks (JSON/CSV)",
+                    onBack = onBack,
+                )
+            }
             // ---------- Banner hasil ----------
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
