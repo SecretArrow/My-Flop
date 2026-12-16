@@ -255,7 +255,7 @@ object SpendAdvisor {
         roiHistoris: Double?,
         saldoTerbesar: Double,
     ): String? {
-        val reserve = input.cfg.agentSpendReserve
+        val reserve = input.cfg.agentSpendReserve + input.cfg.minimumSaldoWallet
         // Gate (a): saldo × safety factor harus menutup harga + buffer.
         // Kurang → penolakan "SKIP" (butuh faucet/refill dulu).
         if (o.minEscrow + TX_BUFFER_FLOP > saldoTerbesar * SAFETY_FACTOR ||

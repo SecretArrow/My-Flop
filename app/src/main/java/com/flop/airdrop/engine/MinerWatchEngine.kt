@@ -455,7 +455,7 @@ class MinerWatchEngine(
                     }
 
                     // Quick-reject saldo live (sebelum menunggu rate-limit).
-                    if (liveBalance(w.address) < spend + cfg.agentSpendReserve) continue
+                    if (liveBalance(w.address) < spend + cfg.minimumSaldoWallet + cfg.agentSpendReserve) continue
 
                     // Rate-limit per-miner 60s + global 30s: TUNGGU sisa
                     // waktu via delay (bukan skip diam-diam) agar ronde
@@ -476,7 +476,7 @@ class MinerWatchEngine(
                         break@drain
                     }
                     val balance = liveBalance(w.address)
-                    if (balance < spend + cfg.agentSpendReserve) continue
+                    if (balance < spend + cfg.minimumSaldoWallet + cfg.agentSpendReserve) continue
 
                     if (runOneSession(offer, w, balance, spend)) okSessions++
                     sessions++

@@ -135,7 +135,10 @@ class TransferEngine(
         }
         if (amountFlop <= 0.0) return Result.failure(IllegalArgumentException("jumlah harus > 0"))
         if (amountFlop < 0.000001) return Result.failure(IllegalArgumentException("jumlah terlalu kecil"))
-        val reserve = if (cfg.accountMode == "manual") 0.001 else cfg.agentSpendReserve
+        // v1.17.3: reserve = saldo minimum wallet (default 2 FLOP, setting
+        // user) + reserve fee lama — saldo tidak boleh turun di bawahnya.
+        val reserve = cfg.minimumSaldoWallet +
+            (if (cfg.accountMode == "manual") 0.001 else cfg.agentSpendReserve)
         if (bal - amountFlop < reserve) {
             return Result.failure(IllegalStateException(
                 "saldo tidak cukup: %.6f FLOP tersedia, butuh %.6f + reserve %.6f".format(bal, amountFlop, reserve)))

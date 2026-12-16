@@ -107,6 +107,9 @@ class AppSettings(private val context: Context) {
         val agentOfferMaxEscrow = doublePreferencesKey("agent_offer_max_escrow")
         val agentMinFlop = doublePreferencesKey("agent_min_flop")
         val agentSpendReserve = doublePreferencesKey("agent_spend_reserve")
+        /** v1.17.3: batas minimum saldo per wallet yang TIDAK BOLEH dipakai
+         *  ( belanja/transfer/agent tidak boleh turunkan saldo di bawah ini ). */
+        val minimumSaldoWallet = doublePreferencesKey("minimum_saldo_wallet")
         val agentRepeatSec = intPreferencesKey("agent_repeat_sec")
         val agentConcurrency = intPreferencesKey("agent_concurrency")
         val agentVerifyTries = intPreferencesKey("agent_verify_tries")
@@ -247,6 +250,11 @@ class AppSettings(private val context: Context) {
          *  belanja bila ada miner/offer yang cocok (mis. escrow 0.5 FLOP). */
         val agentMinFlop: Double = 0.5,
         val agentSpendReserve: Double = 0.1,
+        /** v1.17.3: saldo minimum per wallet yang tidak boleh dipakai (dipakai
+         *  oleh jalur spend manual, agent, miner-watch: wallet di bawah nilai
+         *  ini tidak dipilih sebagai sumber dana). Default 2 FLOP — faucet
+         *  per klaim 0.425–0.85, jadi 2 FLOP aman utk 2–4 klaim cadangan. */
+        val minimumSaldoWallet: Double = 2.0,
         val agentRepeatSec: Int = 86400,
         val agentConcurrency: Int = 2,
         val agentVerifyTries: Int = 6,
@@ -400,6 +408,7 @@ class AppSettings(private val context: Context) {
             agentOfferMaxEscrow = p[Keys.agentOfferMaxEscrow] ?: 2.0,
             agentMinFlop = p[Keys.agentMinFlop] ?: 0.5,
             agentSpendReserve = p[Keys.agentSpendReserve] ?: 0.1,
+            minimumSaldoWallet = p[Keys.minimumSaldoWallet] ?: 2.0,
             agentRepeatSec = p[Keys.agentRepeatSec] ?: 86400,
             agentConcurrency = p[Keys.agentConcurrency] ?: 2,
             agentVerifyTries = p[Keys.agentVerifyTries] ?: 6,
@@ -539,6 +548,7 @@ class AppSettings(private val context: Context) {
     suspend fun setOneSeedPerWallet(v: Boolean) = set(Keys.oneSeedPerWallet, v)
     suspend fun setAgentOfferMaxEscrow(v: Double) = set(Keys.agentOfferMaxEscrow, v)
     suspend fun setAgentMinFlop(v: Double) = set(Keys.agentMinFlop, v)
+    suspend fun setMinimumSaldoWallet(v: Double) = set(Keys.minimumSaldoWallet, v)
     suspend fun setRequestTimeoutSec(v: Double) = set(Keys.requestTimeoutSec, v)
     suspend fun setMinerWatchEnabled(v: Boolean) = set(Keys.minerWatchEnabled, v)
     suspend fun setMinerWatchIntervalSec(v: Int) = set(Keys.minerWatchIntervalSec, v)

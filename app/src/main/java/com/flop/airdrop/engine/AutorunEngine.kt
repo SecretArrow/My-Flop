@@ -555,7 +555,7 @@ class AutorunEngine(
         for (w in wallets) {
             try {
                 val balance = agent.liveBalanceFlop(w.address)
-                val best = offers.firstOrNull { it.minEscrow <= balance - cfg.agentSpendReserve }
+                val best = offers.firstOrNull { it.minEscrow <= balance - cfg.minimumSaldoWallet - cfg.agentSpendReserve }
                 if (best == null) {
                     LogHub.info(
                         "AUTORUN spend #${w.id}: saldo %.2f tidak cukup untuk offer termurah — skip"

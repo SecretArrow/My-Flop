@@ -179,7 +179,7 @@ class AgentEngine(
         for (w in wList) {
             // v1.10: saldo live via proxy SPEND wallet ini (bukan direct).
             val balance = liveBalanceFlop(w.address, spendProxyFor(w))
-            val best = offers.firstOrNull { it.minEscrow <= balance - cfg.agentSpendReserve }
+            val best = offers.firstOrNull { it.minEscrow <= balance - cfg.minimumSaldoWallet - cfg.agentSpendReserve }
             val spend = computeSpend(balance, best?.minEscrow, cfg)
             val status = when {
                 best == null && balance < cfg.agentMinFlop -> "low_balance"
@@ -239,7 +239,7 @@ class AgentEngine(
      */
     fun computeSpend(balanceFlop: Double, minEscrow: Double?, cfg: AppSettings.Snapshot): Double? {
         val need = maxOf(cfg.agentMinFlop, minEscrow ?: 0.0)
-        return if (balanceFlop - cfg.agentSpendReserve >= need) need else null
+        return if (balanceFlop - cfg.minimumSaldoWallet - cfg.agentSpendReserve >= need) need else null
     }
 
     // ================= Sesi =================

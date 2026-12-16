@@ -37,7 +37,7 @@ fun AgentPane(onExit: () -> Unit) {
                     it.toIntOrNull()?.let { v -> state.edit { setAgentRepeatSec(v.coerceIn(0, 2_592_000)) } }
                 }
                 HintText(
-                    "0 = tanpa jeda antar ronde drain (belanja beruntun, perilaku lama). " +
+                    "0 = tanpa jeda antar ronde belanja beruntun / auto-spend (perilaku lama). " +
                         "Default 86400 (sekali sehari) dipakai sebagai jeda antar ronde " +
                         "pembelian otomatis miner-watch (agent_repeat_sec).",
                 )
@@ -55,7 +55,7 @@ fun AgentPane(onExit: () -> Unit) {
                     "Hanya penawaran (offer) dengan escrow <= nilai ini yang dibeli — " +
                         "default 2.0 FLOP: penawaran live termurah 0.49-0.89, aturan server " +
                         "refill butuh spend compute-channel >= 0.425 FLOP. Dulu field ini berupa " +
-                        "\"cap 9.9\" yang dipakai ganda (filter penawaran + drain saldo per wallet).",
+                        "\"cap 9.9\" yang dipakai ganda (filter penawaran + belanja beruntun saldo per wallet).",
                 )
                 DebouncedNumberField("Spend minimum (FLOP)", cfg.agentMinFlop.toString(), decimal = true) {
                     it.replace(',', '.').toDoubleOrNull()?.let { v ->
@@ -65,6 +65,19 @@ fun AgentPane(onExit: () -> Unit) {
                 HintText(
                     "Lantai spend per sesi (default 0.5) — sesi dibeli sekecil mungkin: " +
                         "spend = max(minimum ini, escrow penawaran), bukan sebanyak saldo wallet.",
+                )
+                // v1.17.3: batas minimum saldo wallet — dana lindungan yang
+                // tidak boleh ikut dibelanjakan (semua jalur spend manual,
+                // agent, belanja beruntun miner-watch).
+                DebouncedNumberField("Saldo minimum wallet (FLOP)", cfg.minimumSaldoWallet.toString(), decimal = true) {
+                    it.replace(',', '.').toDoubleOrNull()?.let { v ->
+                        state.edit { setMinimumSaldoWallet(v.coerceIn(0.0, 100.0)) }
+                    }
+                }
+                HintText(
+                    "Sisa saldo per wallet yang TIDAK boleh dipakai belanja/transfer " +
+                        "(default 2 FLOP) — wallet tidak akan dipilih sebagai sumber " +
+                        "dana bila saldonya <= nilai ini + reserve fee.",
                 )
                 DebouncedNumberField("Concurrency agent", cfg.agentConcurrency.toString()) {
                     it.toIntOrNull()?.let { v -> state.edit { setAgentConcurrency(v.coerceIn(1, 16)) } }

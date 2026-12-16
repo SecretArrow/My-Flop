@@ -440,6 +440,37 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                         }
                     }
                 }
+                // v1.17.3: indikator PROXY hidup/mati — tampil hanya bila proxy
+                // aktif (global ON). Per aktivitas: total daftar vs jumlah
+                // terblokir (blacklist TTL 5 menit) = hidup vs mati.
+                if (cfg.useProxy) {
+                    val coordinator = engine.proxyCoordinator
+                    val enabledActs = com.flop.airdrop.network.ProxyActivity.entries
+                        .filter { coordinator.activityEnabled(cfg, it) }
+                    if (enabledActs.isNotEmpty()) {
+                        val total = enabledActs.sumOf { coordinator.listFor(it).size }
+                        val dead = enabledActs.sumOf {
+                            engine.proxyRouter.blockedSummary(it).size
+                        }
+                        val alive = (total - dead).coerceAtLeast(0)
+                        StatusBanner(
+                            when {
+                                total == 0 -> BannerKind.WARN
+                                alive == 0 -> BannerKind.ERROR
+                                else -> BannerKind.SUCCESS
+                            },
+                            when {
+                                total == 0 ->
+                                    "Proxy ON tapi daftar kosong — isi di Pengaturan → Proxy " +
+                                        "(${enabledActs.joinToString { it.label() }})"
+                                else ->
+                                    "Proxy aktif — hidup $alive / mati $dead dari $total " +
+                                        "(${enabledActs.joinToString { it.label() }})" +
+                                        if (dead > 0) " · proxy mati diblokir 5 menit lalu dirotasi" else ""
+                            },
+                        )
+                    }
+                }
                 if (cfg.ipGuardEnabled) {
                     StatusBanner(
                         BannerKind.INFO,
@@ -475,7 +506,8 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 if (!density.isCompact) {
                     MonoText(
                         "Klaim faucet, belanja/transfer FLOP, refill, dan refresh saldo — " +
-                            "target mengikuti mode akun (pilih sendiri: hanya wallet ter-cek).",
+                            "target mengikuti mode akun. Saldo minimum wallet " +
+                            "(${cfg.minimumSaldoWallet} FLOP) tidak ikut dibelanjakan.",
                         maxLines = 2,
                     )
                 }
@@ -743,6 +775,15 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         item {
             val ctx = androidx.compose.ui.platform.LocalContext.current
             SectionCard("Aktivitas Terakhir") {
+                // v1.17.3: info singkat cara pakai — klik baris = detail pesan
+                // lengkap di LogDetailActivity (fitur v1.17.2).
+                if (!density.isCompact) {
+                    MonoText(
+                        "Klik baris untuk membuka pesan lengkap.",
+                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (logs.isEmpty()) {
                     MonoText("Belum ada log.", maxLines = 2)
                 } else {
@@ -750,6 +791,7 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(vertical = 2.dp)
                                 .clickable {
                                     ctx.startActivity(
                                         android.content.Intent(

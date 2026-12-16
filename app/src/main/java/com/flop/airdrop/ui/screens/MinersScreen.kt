@@ -212,7 +212,7 @@ fun MinersScreen() {
         }
 
         // v1.14.3: AI BELANJA ADVISOR — ringkasan keputusan terakhir advisor
-        // (drain auto-spend saat AI aktif) + tombol "Minta Saran" untuk
+        // (belanja beruntun / auto-spend saat AI aktif) + tombol "Minta Saran" untuk
         // menjalankan advisor sekali atas data live. Ringkas by design:
         // satu baris MonoText + hasil lengkap di-expandable detail.
         SectionCard("AI Belanja Advisor") {
