@@ -31,6 +31,8 @@ class FaucetClient(
         val refusal: String? = null,
         val reason: String? = null,
         val retryAfterSec: Long? = null,
+        /** Receipt klaim asinkron (202) — dipakai pollAsyncClaim; paritas SDK. */
+        val receipt: String? = null,
         val body: String = "",
     )
 
@@ -47,6 +49,12 @@ class FaucetClient(
     /**
      * Kirim klaim faucet. genesisHash dari GET /chain.
      * nonce harus kanonik desimal (epoch-ms).
+     *
+     * v1.17.1 (paritas SDK faucet.js 0.17.1): bila chainInfo (GET /chain)
+     * melaporkan `asyncClaims == true`, body klaim diberi `"async":true` —
+     * faucet menjawab 202 + `receipt` (0x + 32 hex) dan transfer dieksekusi
+     * asinkron. [pollAsyncClaim] memeriksa `{CLAIM_PATH}/status` dengan
+     * header `Authorization: Bearer <receipt>`.
      */
     suspend fun claim(
         walletAddress: String,
@@ -55,8 +63,10 @@ class FaucetClient(
         userAgent: String?,
         proxy: ProxySpec? = null,
         timeoutSec: Long = 60,
+        asyncClaims: Boolean = false,
     ): ClaimResult {
-        val body = """{"address":"$walletAddress","nonce":"$nonce","signature":"$signatureHex"}"""
+        val asyncField = if (asyncClaims) ",\"async\":true" else ""
+        val body = """{"address":"$walletAddress","nonce":"$nonce","signature":"$signatureHex"$asyncField}"""
         val headers = buildMap {
             put("Content-Type", "application/json")
             put("Origin", faucetUrl())
@@ -73,6 +83,34 @@ class FaucetClient(
         return parseClaimResponse(res)
     }
 
+    /**
+     * Poll klaim asinkron (paritas SDK faucet.js postFunding 202-loop):
+     * GET {faucet}/v1/testnet/agent-claims/status dengan Bearer receipt.
+     * 200 → hasil final; 202/503-busy → masih pending (retryAfterSec);
+     * null → caller memanggil lagi setelah delay.
+     */
+    suspend fun pollAsyncClaim(
+        receipt: String,
+        userAgent: String?,
+        proxy: ProxySpec? = null,
+        timeoutSec: Long = 30,
+    ): ClaimResult? {
+        val headers = buildMap {
+            put("Authorization", "Bearer $receipt")
+            put("Accept", "application/json, text/plain, */*")
+            put("Origin", faucetUrl())
+            put("Referer", faucetUrl() + "/")
+            put("Sec-Fetch-Dest", "empty")
+            put("Sec-Fetch-Mode", "cors")
+            put("Sec-Fetch-Site", "same-origin")
+            if (userAgent != null) put("User-Agent", userAgent)
+        }
+        val res = network.httpJson(
+            faucetUrl() + CLAIM_PATH + "/status", "GET", null, headers, proxy, timeoutSec
+        )
+        return parseClaimResponse(res)
+    }
+
     fun parseClaimResponse(res: HttpResult): ClaimResult {
         val obj = try {
             if (res.body.isNotEmpty()) json.parseToJsonElement(res.body).jsonObject else JsonObject(emptyMap())
@@ -81,6 +119,10 @@ class FaucetClient(
         val tx = obj["txHash"]?.toString()?.trim('"')
             ?: obj["tx"]?.toString()?.trim('"')
             ?: obj["hash"]?.toString()?.trim('"')
+        // v1.17.1 (paritas SDK faucet.js): receipt 202 — "0x" + 32 hex,
+        // dipakai untuk poll {CLAIM_PATH}/status (Bearer).
+        val receipt = obj["receipt"]?.toString()?.trim('"')
+            ?.takeIf { Regex("^0x[0-9a-fA-F]{32}$").matches(it) }
         val reason = obj["reason"]?.toString()?.trim('"')
             ?: obj["message"]?.toString()?.trim('"')
             ?: obj["error"]?.toString()?.trim('"')
@@ -116,6 +158,13 @@ class FaucetClient(
             res.code == 409 -> ClaimResult(
                 409, refusal = refusal ?: "nonce_reused", reason = reason, body = res.body
             )
+            // v1.17.1 (paritas SDK faucet.js 0.17.1 asyncClaims): 202 = klaim
+            // DITERIMA tapi transfer belum dieksekusi (receipt diberikan). Bukan
+            // FAIL terminal — PENDING (engine retry 60s, nonce & signature sama).
+            res.code == 202 -> ClaimResult(
+                202, refusal = "grant_pending", reason = reason ?: "claim_accepted_async",
+                retryAfterSec = retryAfter, receipt = receipt, body = res.body
+            )
             else -> ClaimResult(res.code, refusal = refusal, reason = reason ?: res.error, body = res.body)
         }
     }
@@ -141,6 +190,11 @@ class FaucetClient(
         // sebelumnya belum ada spend compute-channel miner yang difinalisasi —
         // transfer biasa TIDAK dihitung. Klass khusus agar pesan ke user jelas.
         r.refusal == "agent_spend_missing" || r.httpCode == 403 -> "SPEND_REQUIRED"
+        // v1.17.1 (uji runtime 2026-12-16): 407 = kredensial proxy SALAH/ditolak —
+        // bukan penolakan faucet. Harus NET (transient + blacklist proxy + rotasi),
+        // bukan FAIL (terminal) — dengan FAIL, proxy kredensial-buruk tidak pernah
+        // di-blacklist dan tidak pernah dirotasi, request terus menghantam gateway.
+        r.httpCode == 407 -> "NET"
         r.httpCode <= 0 -> "NET"
         else -> "FAIL"
     }

@@ -555,8 +555,11 @@ class FaucetEngine(
                 }
 
                 val nonce = faucetClient.canonicalNonce(System.currentTimeMillis())
-                val genesis = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong(), proxy = proxy)
-                    ?.get("genesisHash")?.toString()?.trim('"') ?: cfg.genesisHash
+                val chainInfo = network.faucetChain(cfg.faucetUrl, cfg.faucetCacheSec.toLong(), proxy = proxy)
+                val genesis = chainInfo?.get("genesisHash")?.toString()?.trim('"') ?: cfg.genesisHash
+                // v1.17.1 (paritas SDK faucet.js 0.17.1): faucet dengan
+                // asyncClaims=true menerima body "async":true → 202 + receipt.
+                val asyncClaims = chainInfo?.get("asyncClaims")?.toString()?.trim('"') == "true"
                 val sig = try {
                     faucetClient.signClaimPayload(walletManager.pairOf(w), genesis, w.address, nonce)
                 } catch (e: Exception) {
@@ -565,7 +568,7 @@ class FaucetEngine(
                     return
                 }
 
-                val result = faucetClient.claim(w.address, nonce, sig, w.userAgent, proxy, cfg.requestTimeoutSec.toLong())
+                val result = faucetClient.claim(w.address, nonce, sig, w.userAgent, proxy, cfg.requestTimeoutSec.toLong(), asyncClaims)
                 val outcome = faucetClient.classifyOutcome(result)
                 logAttempt(w, result, outcome, attempt)
 
@@ -621,6 +624,39 @@ class FaucetEngine(
                             return
                         }
                         waitWithControl(retrySec * 1000)
+                        // v1.17.1 (paritas SDK faucet.js 202-loop): klaim 202 dengan
+                        // receipt — JANGAN kirim klaim baru (nonce baru = klaim ganda);
+                        // poll {CLAIM_PATH}/status dengan Bearer receipt sampai final.
+                        if (outcome == "PENDING" && result.httpCode == 202 && result.receipt != null) {
+                            var receipt = result.receipt!!
+                            var polls = 0
+                            while (polls < 10 && !stopRequested && !pauseRequested) {
+                                polls++
+                                val poll = faucetClient.pollAsyncClaim(receipt, w.userAgent, proxy, cfg.requestTimeoutSec.toLong())
+                                    ?: break
+                                val pollOutcome = faucetClient.classifyOutcome(poll)
+                                logAttempt(w, poll, pollOutcome, attempt + polls)
+                                if (pollOutcome == "OK") {
+                                    counters.ok.incrementAndGet()
+                                    st.success = true; st.failed = false; st.pending = false
+                                    st.txHash = poll.txHash; st.http = 200; st.reason = null
+                                    st.attempts = attemptsTotal + polls; st.lastAt = Instant.now().toString()
+                                    w.faucetStatus = "success"; w.faucetTxHash = poll.txHash
+                                    w.faucetHttp = 200; w.faucetReason = null
+                                    w.faucetLastAt = st.lastAt
+                                    eventsChannel.trySend(Event.WalletDone(w.id, w.address, "OK", poll.txHash))
+                                    notifyClaimOutcome(w.id, w.address, ok = true, body = poll.body)
+                                    return
+                                }
+                                if (poll.httpCode == 202 || (poll.httpCode == 503 && poll.reason == "faucet_busy")) {
+                                    // masih pending — tunggu sesuai retryAfter (default 3s, cap 30s)
+                                    waitWithControl((poll.retryAfterSec ?: 3L).coerceAtMost(30L) * 1000)
+                                    continue
+                                }
+                                // gagal final di status route — keluar loop, round retry normal
+                                break
+                            }
+                        }
                     }
                     "SIGN" -> {
                         counters.sign.incrementAndGet()

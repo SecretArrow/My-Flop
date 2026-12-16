@@ -298,7 +298,13 @@ object HttpClientFactory {
                 if (spec.username != null) {
                     val cred = Credentials.basic(spec.username, spec.password ?: "")
                     builder.proxyAuthenticator { _: okhttp3.Route?, response: Response ->
-                        response.request.newBuilder()
+                        // v1.17.1 (uji runtime 2026-12-16): bila request yang DITOLAK sudah
+                        // membawa cred ini (407 ulang setelah retry berkredensial), berarti
+                        // kredensial salah → null = menyerah. Tanpa ini okhttp mengulang
+                        // kredensial sama 21x ("Too many follow-up requests: 21") —
+                        // menghantam gateway 21 kali per request bila user/pass salah.
+                        if (response.request.header("Proxy-Authorization") == cred) null
+                        else response.request.newBuilder()
                             .header("Proxy-Authorization", cred)
                             .build()
                     }

@@ -98,7 +98,13 @@ class FlopNetwork(
      */
     fun client(proxy: ProxySpec?, timeoutSec: Long = callTimeoutSec): OkHttpClient {
         if (proxy == null) return direct(timeoutSec, timeoutSec)
-        val key = "${proxy.scheme}://${proxy.host}:${proxy.port}/u=${proxy.username ?: "-"}/t=$timeoutSec"
+        // v1.17.1 (uji runtime 2026-12-16): key kini MENYERTAKAN password —
+        // dua baris user sama/password beda (paket gateway berbeda) tadinya
+        // berbagi SATU client → kredensial kedua tidak pernah dipakai → 407
+        // selamanya. Hash (bukan raw) supaya password tidak pernah keluar dari
+        // memori/heap-dump untuk kunci cache.
+        val passHash = (proxy.password ?: "").hashCode()
+        val key = "${proxy.scheme}://${proxy.host}:${proxy.port}/u=${proxy.username ?: "-"}/p=$passHash/t=$timeoutSec"
         val c = proxyClients.computeIfAbsent(key) {
             HttpClientFactory.build(proxy, connectTimeoutSec, timeoutSec)
         }

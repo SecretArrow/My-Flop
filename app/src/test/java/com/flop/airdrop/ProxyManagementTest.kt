@@ -404,6 +404,69 @@ class ProxyManagementTest {
         assertNotEquals(a, net.client(ProxySpec("r1", "http", "1.2.3.4", 8080, "u1", "p1"), 60))
     }
 
+    // ================= 6b. Regresi v1.17.1 (uji runtime proxy 2026-12-16) =================
+
+    @Test
+    fun `client cache — user sama password BEDA = beda client (407-selamanya)`() {
+        // v1.17.1: key cache lama hanya scheme/host/port/username — dua baris
+        // "u:p1@h" dan "u:p2@h" berbagi client → kredensial kedua tidak pernah
+        // dipakai → 407 selamanya untuk baris kedua.
+        val net = FlopNetwork({ "http://x" })
+        val a = net.client(ProxySpec("r1", "http", "1.2.3.4", 8080, "u", "p1"), 30)
+        val b = net.client(ProxySpec("r2", "http", "1.2.3.4", 8080, "u", "p2"), 30)
+        assertNotEquals("user sama password beda HARUS beda client", a, b)
+        val c = net.client(ProxySpec("r3", "http", "1.2.3.4", 8080, "u", "p2"), 30)
+        assertEquals("password sama (hash) = client cache sama", b, c)
+    }
+
+    @Test
+    fun `authenticator 407 — kredensial salah berhenti (tidak loop 21x)`() {
+        // v1.17.1: bila request yang ditolak SUDAH membawa kredensial kita dan
+        // tetap 407, authenticator harus null (menyerah) — bukan memasang
+        // kredensial sama lagi (dulu: 21 retry "Too many follow-up requests").
+        val s = ProxySpec("raw", "http", "127.0.0.1", 3128, "user", "salahpass")
+        val client = HttpClientFactory.build(s, 5, 15)
+        val auth = client.proxyAuthenticator
+        assertTrue("authenticator terpasang untuk user:pass", auth != null)
+        // Bangun request seolah sudah dikirim dengan kredensial kita lalu ditolak 407.
+        val cred = okhttp3.Credentials.basic("user", "salahpass")
+        val rejected = okhttp3.Request.Builder()
+            .url("http://target.test/x")
+            .header("Proxy-Authorization", cred)
+            .build()
+        val fake407 = okhttp3.Response.Builder()
+            .request(rejected)
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(407)
+            .message("Proxy Authentication Required")
+            .build()
+        val next = auth?.authenticate(null, fake407)
+        assertNull("407 ULANG setelah kredensial kita → null (berhenti), dapat: $next", next)
+        // Fase pertama (tanpa kredensial) tetap dipasang:
+        val bare = okhttp3.Request.Builder().url("http://target.test/x").build()
+        val fake407b = okhttp3.Response.Builder()
+            .request(bare)
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(407)
+            .message("Proxy Authentication Required")
+            .build()
+        val first = auth?.authenticate(null, fake407b)
+        assertTrue("fase-1 407 → kredensial dipasang", first != null)
+        assertEquals(cred, first?.header("Proxy-Authorization"))
+    }
+
+    @Test
+    fun `classify 407 = NET (transient + blacklist proxy), bukan FAIL`() {
+        // v1.17.1: 407 dari gateway ber-user:pass harus masuk kategori NET —
+        // proxy salah kredensial di-blacklist + dirotasi, bukan dianggap
+        // penolakan terminal faucet.
+        val net = FlopNetwork({ "http://x" })
+        val fc = FaucetClient(net) { "http://f" }
+        val r407 = HttpResult(407, "", null, null)
+        assertEquals("NET", fc.classifyOutcome(fc.parseClaimResponse(r407)))
+        assertEquals("transient", fc.classifyRound(fc.parseClaimResponse(r407)))
+    }
+
     // ================= 7. Persist round-trip per aktivitas =================
 
     @Test
