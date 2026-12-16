@@ -50,5 +50,6 @@ class SettingsItemActivity : ComponentActivity() {
         const val PANE_GATEWAY = "gateway"
         const val PANE_PARTICIPANTS = "participants-settings"
         const val PANE_DISPLAY = "display"
+        const val PANE_SEND = "send"
     }
 }

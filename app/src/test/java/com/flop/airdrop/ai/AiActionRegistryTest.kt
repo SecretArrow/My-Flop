@@ -64,6 +64,8 @@ class AiActionRegistryTest {
     private lateinit var airplane: AirplaneModeRotator
     private lateinit var spendJournal: SpendJournal
     private lateinit var recovery: RecoveryEngine
+    // v1.17: mock engine kirim massal (aksi send_flop_batch).
+    private lateinit var sendEngine: com.flop.airdrop.engine.SendEngine
     private lateinit var registry: AiActionRegistry
 
     /** Flow status miner-watch bersama (bisa dimutasi per-test). */
@@ -126,6 +128,9 @@ class AiActionRegistryTest {
         every { engine.airplane } returns airplane
         every { engine.spendJournal } returns spendJournal
         every { engine.recovery } returns recovery
+        // v1.17: stub eksplisit sendEngine (jangan andalkan relaxed mock).
+        sendEngine = mockk(relaxed = true)
+        every { engine.sendEngine } returns sendEngine
         every { manualOps.state } returns manualState
         every { orchestrator.progress } returns orchProgress
         every { ipGuard.state } returns MutableStateFlow(IpGuard.GuardState())
@@ -178,9 +183,11 @@ class AiActionRegistryTest {
             "transfer_flop", "set_ai_settings", "set_app_settings",
             "get_task_progress", "get_proxy_status",
             "get_spend_advice", "buy_best_miner",
+            // v1.17: aksi kirim massal pane Send.
+            "send_flop_batch",
         )
         for (r in required) assertTrue("aksi $r hilang", r in names)
-        assertTrue(registry.describeAll().size >= 32)
+        assertTrue(registry.describeAll().size >= 33)
         // aksi baca HARUS berprefix get_/list_ (klasifikasi paralel orchestrator)
         val readOnly = listOf("get_wallet_detail", "get_task_progress", "get_proxy_status")
         for (r in readOnly) assertTrue(r.startsWith("get_") || r.startsWith("list_"))
@@ -747,10 +754,94 @@ class AiActionRegistryTest {
         val dest = "5TransferDestinationAddressXXXXXXXXXXXXXX"
         val from = wallets[0].address
         coEvery { manualOps.spendFlop(any(), any(), any()) } returns ManualOps.OpResult("spend", true, "OK")
-        registry.execute("transfer_flop", """{"amount":0.5,"to_address":"$dest","from_address":"$from"}""")
+        registry.execute("transfer_flop", "{\"amount\":0.5,\"to_address\":\"$dest\",\"from_address\":\"$from\"}")
         val addrSlot = slot<String>()
         coVerify(exactly = 1) { manualOps.spendFlop(capture(addrSlot), eq(dest), eq(0.5)) }
         assertEquals(from, addrSlot.captured)
+    }
+
+    // ================= v1.17: send_flop_batch =================
+
+    @Test
+    fun `send_flop_batch runSend dipanggil dengan spec dan wallet yang benar`() = runBlocking {
+        val dest = "5TransferDestinationAddressXXXXXXXXXXXXXX"
+        coEvery { sendEngine.runSend(any(), any()) } returns com.flop.airdrop.engine.SendEngine.SendSummary(
+            okCount = 2, failCount = 0, skipCount = 0,
+            totalSentFlop = 2.0, firstTxHash = "0xfirst",
+        )
+
+        val res = registry.execute(
+            "send_flop_batch",
+            "{\"mode\":\"all_to_one\",\"to_address\":\"$dest\",\"amount\":1.0}",
+        )
+
+        // Spec yang diteruskan: mode ALL_TO_ONE + dest + amount tetap.
+        val specSlot = slot<com.flop.airdrop.engine.SendEngine.SendSpec>()
+        val walletsSlot = slot<List<Wallet>>()
+        coVerify(exactly = 1) {
+            sendEngine.runSend(capture(specSlot), capture(walletsSlot))
+        }
+        assertEquals(com.flop.airdrop.engine.SendEngine.SendMode.ALL_TO_ONE, specSlot.captured.mode)
+        assertEquals(dest, specSlot.captured.destAddress)
+        assertEquals(1.0, specSlot.captured.amountFlop!!, 0.0)
+        assertFalse(specSlot.captured.maxSaldo)
+        // Wallet eligible = AccountMode.select (automatic → semua wallet fixture).
+        assertEquals(wallets.map { it.address }, walletsSlot.captured.map { it.address })
+        // Ringkasan konvensi string.
+        assertTrue("hasil: $res", res.contains("2/2 sukses"))
+        assertTrue(res.contains("2.000000 FLOP"))
+        assertTrue(res.contains("txHash pertama: 0xfirst"))
+    }
+
+    @Test
+    fun `send_flop_batch parsing to_addresses newline koma dan max_saldo`() = runBlocking {
+        coEvery { sendEngine.runSend(any(), any()) } returns com.flop.airdrop.engine.SendEngine.SendSummary(
+            okCount = 1, failCount = 0, skipCount = 0, totalSentFlop = 5.0,
+        )
+
+        val res = registry.execute(
+            "send_flop_batch",
+            "{\"mode\":\"batch_20\",\"to_addresses\":\"a1,\\nb2, c3\",\"max_saldo\":true}",
+        )
+
+        val specSlot = slot<com.flop.airdrop.engine.SendEngine.SendSpec>()
+        coVerify(exactly = 1) { sendEngine.runSend(capture(specSlot), any()) }
+        assertEquals(com.flop.airdrop.engine.SendEngine.SendMode.BATCH_20_TO_LIST, specSlot.captured.mode)
+        assertEquals(listOf("a1", "b2", "c3"), specSlot.captured.recipients)
+        assertTrue(specSlot.captured.maxSaldo)
+        assertNull(specSlot.captured.amountFlop)
+        assertTrue("hasil: $res", res.contains("1/1 sukses"))
+    }
+
+    @Test
+    fun `send_flop_batch error bila arg kurang atau invalid`() = runBlocking {
+        // mode hilang
+        assertTrue(registry.execute("send_flop_batch", "{}").startsWith("ERROR"))
+        // mode tidak dikenal
+        assertTrue(
+            registry.execute("send_flop_batch", "{\"mode\":\"ship_it\"}").startsWith("ERROR"),
+        )
+        // all_to_one tanpa to_address
+        assertTrue(
+            registry.execute("send_flop_batch", "{\"mode\":\"all_to_one\",\"amount\":1.0}").startsWith("ERROR"),
+        )
+        // batch_20 tanpa to_addresses
+        assertTrue(
+            registry.execute("send_flop_batch", "{\"mode\":\"batch_20\",\"amount\":1.0}").startsWith("ERROR"),
+        )
+        // amount tidak ada / <= 0 tanpa max_saldo
+        assertTrue(
+            registry.execute("send_flop_batch", "{\"mode\":\"one_to_many\",\"to_addresses\":\"a,b\"}")
+                .startsWith("ERROR"),
+        )
+        assertTrue(
+            registry.execute(
+                "send_flop_batch",
+                "{\"mode\":\"one_to_many\",\"to_addresses\":\"a,b\",\"amount\":0}",
+            ).startsWith("ERROR"),
+        )
+        // tidak ada pemanggilan runSend untuk arg invalid
+        coVerify(exactly = 0) { sendEngine.runSend(any(), any()) }
     }
 
     // ================= v1.14.4: set_ai_settings =================

@@ -69,6 +69,7 @@ import com.flop.airdrop.data.Wallet
 import com.flop.airdrop.engine.FaucetEngine
 import com.flop.airdrop.engine.LogHub
 import com.flop.airdrop.ui.LocalUiDensity
+import com.flop.airdrop.ui.formatFlopShort
 import com.flop.airdrop.ui.isCompact
 import com.flop.airdrop.ui.showRaw
 import com.flop.airdrop.ui.components.BannerKind
@@ -121,6 +122,10 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     // v1.14.3: balanceFlow kini carry walletsWithFlop + updatedAt (dari
     // FlopEngine poll mtime balances.json — lihat komentar engine).
     val balances by engine.balanceFlow.collectAsState()
+    // v1.17: voucherFlow — ringkasan vouchers.json reaktif (poll mtime
+    // FlopEngine, pola identik balances) — StatCard Voucher langsung
+    // berubah saat cek voucher menulis file.
+    val vouchersFlow by engine.voucherFlow.collectAsState()
     // v1.14.3: jurnal belanja live — dasar stat "Butuh Recovery".
     val spendEntries by engine.spendJournal.entries.collectAsState()
     val watch by engine.minerWatch.status.collectAsState()
@@ -135,6 +140,8 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     var claimsToday by remember { mutableStateOf(0) }
     // v1.14.3: total voucher FLOP semua wallet (vouchers.json via
     // store.loadVouchers — fungsi JsonStore tambahan v1.14.3).
+    // v1.17: kini juga reaktif lewat vouchersFlow (poll mtime vouchers.json)
+    // — LaunchedEffect di bawah me-recompute tiap flow itu berubah.
     var voucherTotal by remember { mutableStateOf(0.0) }
     // v1.14.3: jumlah wallet berhasil refill (definisi: faucetStatus ==
     // "success" di wallets.json + state.json success — persisten, dihitung
@@ -188,7 +195,7 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     // IO di Dispatchers.IO (tanpa blocking composition).
     LaunchedEffect(
         manual.last?.atMs, autorun.cycle, progress?.processed,
-        resumeTick, balances.updatedAt,
+        resumeTick, balances.updatedAt, vouchersFlow.updatedAt,
     ) {
         wallets = withContext(Dispatchers.IO) { engine.store.loadWallets() }
         val states = withContext(Dispatchers.IO) { engine.store.loadClaimStates() }
@@ -200,8 +207,15 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         // v1.14.3: voucher total = jumlahkan VoucherWalletEntry.voucherFlop
         // dari vouchers.json (cache per-address; sub-kontra Entities:
         // "error tidak menghapus data sukses" — null di-skip aman).
+        // v1.17: vouchersFlow.updatedAt sudah menjadi key effect — recompute
+        // total ini juga saat poller engine mendeteksi vouchers.json berubah.
         val vouchers = withContext(Dispatchers.IO) { engine.store.loadVouchers() }
         voucherTotal = vouchers.values.mapNotNull { it.voucherFlop }.sum()
+        // sinkron-kan cache reaktif engine (single source of truth tampilan
+        // StatCard Voucher) supaya poller tidak menimpa nilai lama saat race.
+        if (vouchersFlow.totalVoucherFlop != voucherTotal) {
+            engine.refreshVoucherSummary()
+        }
         // v1.14.3: "Refill Sukses" = wallet dengan klaim faucet OK yang
         // persisten: faucetStatus "success" di wallets.json DAN state.json
         // success. FaucetEngine menulis kedua flag di SETIAP klaim OK (worker
@@ -281,20 +295,28 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         // teks pendek per kartu supaya tetap terbaca di layar sempit.
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // v1.17: voucher ditampilkan dari vouchersFlow (reactive,
+                // poll mtime engine); voucherTotal hasil LaunchedEffect
+                // dipakai bila flow belum tick (awal screen sebelum poll).
+                val voucherShown =
+                    if (vouchersFlow.updatedAt > 0) vouchersFlow.totalVoucherFlop else voucherTotal
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     StatCard(
                         "Saldo Total",
-                        // Detail: angka presisi penuh; lainnya 2 desimal.
+                        // v1.17: formatFlopShort — presisi adaptif (2/4/6/8
+                        // desimal menurut besaran) supaya nilai kecil tetap
+                        // terbaca; density DETAIL tetap 8 desimal penuh.
                         if (density.showRaw) "%.8f FLOP".format(balances.totalFlop)
-                        else "%.2f FLOP".format(balances.totalFlop),
+                        else formatFlopShort(balances.totalFlop) + " FLOP",
                         Modifier.weight(1f), icon = Icons.Filled.Bolt,
                     )
                     StatCard(
-                        // v1.14.3: total voucher FLOP semua wallet
-                        // (vouchers.json via store.loadVouchers).
+                        // v1.17: nilai voucher voucherShown (reactive di atas);
+                        // formatFlopShort = presisi adaptif supaya nilai kecil
+                        // tetap terbaca; DETAIL tetap 8 desimal penuh.
                         "Voucher",
-                        if (density.showRaw) "%.8f FLOP".format(voucherTotal)
-                        else "%.2f FLOP".format(voucherTotal),
+                        if (density.showRaw) "%.8f FLOP".format(voucherShown)
+                        else formatFlopShort(voucherShown) + " FLOP",
                         Modifier.weight(1f), icon = Icons.Filled.Paid,
                     )
                 }

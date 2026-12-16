@@ -860,9 +860,10 @@ class FaucetEngine(
                             // tersebut, lanjut wallet lain.
                             try {
                                 while (attempt <= cfg.balanceRetryAttempts) {
-                                    val res = lease.withNetworkOrDirect("balance:${w.address.take(8)}") {
-                                        network.freeBalance(w.address)
-                                    }
+                                    // v1.17: cek saldo dipanggil LANGSUNG tanpa lease —
+                                    // withNetwork MENUNGGU saat rotasi pesawat memasang
+                                    // hold, tombol "Cek Saldo" harus tetap responsif.
+                                    val res = network.freeBalance(w.address)
                                     if (res.result != null) {
                                         val raw = network.decodeFreeBalance(res.result)
                                         entry = com.flop.airdrop.data.BalanceEntry(
@@ -901,9 +902,14 @@ class FaucetEngine(
             // tersimpan. Ringkasan FlopEngine tidak disentuh di sini (bentrok
             // subagent lain) — UI membaca hasil langsung dari callback, dan
             // refresh summary digabung koordinator.
-            store.saveBalances(out)
+            // v1.17 (merge-persist): wallets = AccountMode.select(cfg, store)
+            // SUBSET daftar wallet (mis. mode "aktif saja") — save penuh dengan
+            // `out` menimpa balances.json dan MENGHAPUS entry wallet tak
+            // terpilih. Merge: entri lama wallet lain dipertahankan, entri baru
+            // menimpa entri lama alamat sama (hasil cek lebih segar).
+            store.saveBalances(store.loadBalances() + out)
         }
-        store.saveBalances(out)
+        store.saveBalances(store.loadBalances() + out)
         val total = out.values.mapNotNull { it.flop?.toDoubleOrNull() }.sum()
         LogHub.summary("saldo: ${out.size} wallet, total %.4f FLOP".format(total))
         return out
@@ -938,10 +944,11 @@ class FaucetEngine(
                         while (attempt < maxAttempts) {
                             if (shouldStop?.invoke() == true) return@withPermit
                             attempt++
+                            // v1.17: cek voucher dipanggil LANGSUNG tanpa lease —
+                            // withNetwork MENUNGGU saat rotasi pesawat memasang
+                            // hold, tombol "Cek Voucher" harus tetap responsif.
                             val res = try {
-                                lease.withNetworkOrDirect("voucher:${w.address.take(8)}") {
-                                    network.fetchVoucherSummary(w.address)
-                                }
+                                network.fetchVoucherSummary(w.address)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -974,6 +981,34 @@ class FaucetEngine(
         }
         val total = results.values.sum()
         LogHub.summary("voucher: ${results.size} wallet, total %.4f FLOP".format(total))
+        // v1.17 (persist): hasil cek voucher tidak pernah tersimpan — nilai
+        // voucher hilang tiap restart app, StatCard/Dashboard selalu "—".
+        // Merge-persist pola AgentEngine.voucherFlop: entry lama wallet lain
+        // dipertahankan; field lama alamat sama dipreserve via .copy.
+        try {
+            val merged = store.loadVouchers().toMutableMap()
+            val now = java.time.Instant.now().toString()
+            for ((address, value) in results) {
+                merged[address] = com.flop.airdrop.data.VoucherWalletEntry(
+                    voucherFlop = value,
+                    checkedAt = now,
+                    lastGoodAt = now,
+                ).let { fresh ->
+                    merged[address]?.let { old ->
+                        fresh.copy(
+                            id = old.id,
+                            lastError = old.lastError,
+                            streams = old.streams,
+                            head = old.head,
+                        )
+                    } ?: fresh
+                }
+            }
+            store.saveVouchers(merged)
+        } catch (_: Exception) {
+            // best-effort persist — kegagalan disk/parse tidak boleh
+            // mengubah hasil return pemanggil.
+        }
         return results
     }
 }

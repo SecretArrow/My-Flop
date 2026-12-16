@@ -238,7 +238,7 @@ class TransferEngineTest {
         coEvery { n.decodeFreeBalance(any()) } returns "10000000000000000000"
         coEvery { n.formatUnits(any(), any()) } returns "10"
         coEvery { n.rpc("state_getRuntimeVersion", any(), any()) } returns
-            RpcResult("""{"specVersion":"1014049","transactionVersion":"3"}""", null)
+            RpcResult("{\"specVersion\":\"1014049\",\"transactionVersion\":\"3\"}", null)
         coEvery { n.rpc("state_getBlockHash", any(), any()) } returns
             RpcResult("0x" + "ab".repeat(32), null)
         coEvery { n.rpc("system_accountNextIndex", any(), any()) } returns RpcResult("0", null)
@@ -298,6 +298,83 @@ class TransferEngineTest {
         assertTrue(!res.ok)
         assertTrue(res.error!!.contains("kosong"))
         io.mockk.coVerify(atLeast = 0) { n.rpc(any(), any(), any()) }
+    }
+
+    // ================= v1.17: estimateFeeFlop (payment_queryInfo) =================
+
+    /** Mock network dengan RPC dasar + partialFee hasil payment_queryInfo. */
+    private fun feeNetwork(partialFeeResult: String?): FlopNetwork {
+        val n = mockk<FlopNetwork>()
+        val rtJson = "{\"specVersion\":\"1014049\",\"transactionVersion\":\"3\"}"
+        coEvery { n.rpc("state_getRuntimeVersion", any(), any()) } returns RpcResult(rtJson, null)
+        coEvery { n.rpc("state_getBlockHash", any(), any()) } returns
+            RpcResult("0x" + "ab".repeat(32), null)
+        coEvery { n.rpc("system_accountNextIndex", any(), any()) } returns RpcResult("0", null)
+        coEvery { n.rpc("payment_queryInfo", any(), any()) } answers {
+            if (partialFeeResult == null) RpcResult(null, "rpc: node busy")
+            else RpcResult("{\"partialFee\":\"" + partialFeeResult + "\"}", null)
+        }
+        return n
+    }
+
+    @Test
+    fun `estimateFeeFlop partialFee hex dikonversi ke FLOP`() = runTest {
+        // 0x5a95ee9ea000 wei = 99_600_000_000_000 wei = 0.0000996 FLOP.
+        val eng = TransferEngine(settingsMock(), mockk(relaxed = true), feeNetwork("0x5a95ee9ea000"))
+        val fee = eng.estimateFeeFlop(destAddress, 0.5, srcAddress)
+        assertNotNull("fee estimasi tidak boleh null", fee)
+        assertEquals(0.0000996, fee!!, 1e-15)
+    }
+
+    @Test
+    fun `estimateFeeFlop partialFee desimal dikonversi ke FLOP`() = runTest {
+        val eng = TransferEngine(settingsMock(), mockk(relaxed = true), feeNetwork("99600000000000"))
+        val fee = eng.estimateFeeFlop(destAddress, 0.5, srcAddress)
+        assertNotNull(fee)
+        assertEquals(0.0000996, fee!!, 1e-15)
+    }
+
+    @Test
+    fun `estimateFeeFlop null bila payment_queryInfo gagal total`() = runTest {
+        // Percobaan pertama error DAN retry "null" juga error → hasil null.
+        val n = mockk<FlopNetwork>()
+        coEvery { n.rpc("state_getRuntimeVersion", any(), any()) } returns
+            RpcResult("{\"specVersion\":\"1014049\",\"transactionVersion\":\"3\"}", null)
+        coEvery { n.rpc("state_getBlockHash", any(), any()) } returns
+            RpcResult("0x" + "ab".repeat(32), null)
+        coEvery { n.rpc("system_accountNextIndex", any(), any()) } returns RpcResult("0", null)
+        coEvery { n.rpc("payment_queryInfo", any(), any()) } returns RpcResult(null, "rpc: 500")
+        val eng = TransferEngine(settingsMock(), mockk(relaxed = true), n)
+
+        assertNull(eng.estimateFeeFlop(destAddress, 0.5, srcAddress))
+    }
+
+    @Test
+    fun `estimateFeeFlop null bila dest invalid SS58`() = runTest {
+        // Dest sampah → buildTransferCall (Ss58Codec) gagal → null tanpa queryInfo.
+        val n = feeNetwork("0x0")
+        val eng = TransferEngine(settingsMock(), mockk(relaxed = true), n)
+
+        assertNull(eng.estimateFeeFlop("bukan-alamat-ss58", 0.5, srcAddress))
+    }
+
+    @Test
+    fun `parsePartialFeeWei menerima hex dan desimal, tolak sampah`() {
+        val eng = TransferEngine(settingsMock(), mockk(relaxed = true), networkMock(1.0))
+        // hex → desimal wei
+        assertEquals("99600000000000", eng.parsePartialFeeWei("0x5a95ee9ea000"))
+        assertEquals("99600000000000", eng.parsePartialFeeWei("0X5A95EE9EA000"))
+        assertEquals("99600000000000", eng.parsePartialFeeWei("0x5a95ee9ea000"))
+        // desimal diterima apa adanya
+        assertEquals("99600000000000", eng.parsePartialFeeWei("99600000000000"))
+        assertEquals("0", eng.parsePartialFeeWei("0"))
+        // sampah ditolak (null)
+        assertNull(eng.parsePartialFeeWei("0x"))
+        assertNull(eng.parsePartialFeeWei("0xZZ"))
+        assertNull(eng.parsePartialFeeWei("-1"))
+        assertNull(eng.parsePartialFeeWei("12.5"))
+        assertNull(eng.parsePartialFeeWei("abc"))
+        assertNull(eng.parsePartialFeeWei(""))
     }
 
     // ================= GOLDEN PARITY vs polkadot-js (metadata live) =================

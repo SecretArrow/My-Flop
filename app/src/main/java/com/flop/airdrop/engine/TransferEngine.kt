@@ -156,6 +156,148 @@ class TransferEngine(
         }
 
     /**
+     * v1.17: varian liveBalanceFlop yang MEMBEDAKAN "gagal cek" dari "saldo
+     * 0" — return null saat rpc result null / decode null / parse null.
+     * Dipakai tombol "Cek Saldo (wallet ini)": null → UI menampilkan
+     * peringatan "cek gagal", bukan 0.0 yang menyesatkan.
+     */
+    suspend fun liveBalanceFlopOrNull(
+        address: String,
+        proxy: com.flop.airdrop.network.ProxySpec? = null,
+    ): Double? =
+        lease.withNetworkOrDirect("balance:$address") {
+            val res = network.freeBalance(address, proxy)
+            if (res.result == null) return@withNetworkOrDirect null
+            val raw = network.decodeFreeBalance(res.result) ?: return@withNetworkOrDirect null
+            network.formatUnits(raw).toDoubleOrNull()
+        }
+
+    /**
+     * v1.17: estimasi fee (FLOP) SATU tx transfer_keep_alive destAddress
+     * sejumlah amountFlop dari fromAddress — tanpa submit, hanya query.
+     * Pola PERSIS spendAtomic langkah 1-4 (runtime→genesis→nonce→call→
+     * payload V4 immortal→sig dummy/signer dummy); hasil extrinsic dikirim ke
+     * `payment_queryInfo` (partialFee wei → FLOP). Bila rpc pertama error,
+     * dicoba SEKALI dengan argumen kedua "null" (node lama butuh placeholder
+     * era). Gagal total → null (caller fallback ke konstanta konservatif).
+     * Signer pakai pubkey fromAddress (sig dummy 0 — queryInfo tidak
+     * memverifikasi signature, hanya butuh panjang byte benar).
+     */
+    suspend fun estimateFeeFlop(
+        destAddress: String,
+        amountFlop: Double,
+        fromAddress: String,
+        proxy: com.flop.airdrop.network.ProxySpec? = null,
+    ): Double? {
+        val dest = destAddress.trim()
+        val rtRes = network.rpc("state_getRuntimeVersion", emptyList(), proxy)
+        if (rtRes.result == null) return null
+        val rt = try {
+            json.parseToJsonElement(rtRes.result).jsonObject
+        } catch (_: Exception) {
+            return null
+        }
+        val specVersion = rt["specVersion"]?.jsonPrimitive?.content?.toIntOrNull() ?: return null
+        val txVersion = rt["transactionVersion"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+
+        val genesis = network.rpc("state_getBlockHash", listOf("0"), proxy).result?.removeSurrounding("\"")
+            ?: return null
+        val genesisBytes = try {
+            Hashing.fromHex(genesis)
+        } catch (_: Exception) {
+            return null
+        }
+        if (genesisBytes.size != 32) return null
+
+        val nonceRes = network.rpc("system_accountNextIndex", listOf(fromAddress), proxy)
+        val nonce = nonceRes.result?.removeSurrounding("\"")?.toBigIntegerOrNull()?.toLong() ?: return null
+
+        // Call bytes sama spendAtomic (validasi SS58 dest → null bila rusak).
+        val callBytes = try {
+            buildTransferCall(
+                palletIndex = BALANCES_PALLET_INDEX,
+                callIndex = CALL_TRANSFER_KEEP_ALIVE,
+                destAddress = dest,
+                amountWei = flopToWei(amountFlop),
+            )
+        } catch (_: Exception) {
+            return null
+        }
+
+        val nonceCompact = compactLong(nonce)
+        val tipCompact = byteArrayOf(0)
+        val payload = callBytes +
+            byteArrayOf(0x00.toByte()) + nonceCompact + tipCompact +
+            u32Le(specVersion) + u32Le(txVersion) + genesisBytes + genesisBytes
+
+        // Sig dummy 64B 0 (queryInfo tidak verifikasi) + signer = pubkey
+        // fromAddress — bentuk extrinsic identik signed V4 (0x84).
+        val signer = try {
+            Ss58Codec.decode(fromAddress).second
+        } catch (_: Exception) {
+            return null
+        }
+        if (signer.size != 32) return null
+        val sig = ByteArray(64)
+        val ext = byteArrayOf(0x84.toByte()) +
+            byteArrayOf(0x00.toByte()) + signer +
+            byteArrayOf(0x01.toByte()) + sig +
+            byteArrayOf(0x00.toByte()) + nonceCompact + tipCompact +
+            callBytes
+        val extHex = Hashing.toHex0x(ext)
+
+        val info = try {
+            network.rpc("payment_queryInfo", listOf(extHex), proxy)
+        } catch (_: Exception) {
+            null
+        }
+        val raw = extractPartialFee(info?.result)
+            ?: try {
+                val retry = network.rpc("payment_queryInfo", listOf(extHex, "null"), proxy)
+                extractPartialFee(retry.result)
+            } catch (_: Exception) {
+                null
+            }
+        val wei = raw ?: return null
+        return weiToFlop(wei)
+    }
+
+    /** Ambil string partialFee (hex 0x…/desimal) dari hasil payment_queryInfo. */
+    private fun extractPartialFee(resultJson: String?): String? {
+        if (resultJson == null) return null
+        val obj = try {
+            json.parseToJsonElement(resultJson).jsonObject
+        } catch (_: Exception) {
+            return null
+        }
+        val v = obj["partialFee"]?.jsonPrimitive?.content ?: return null
+        return parsePartialFeeWei(v)
+    }
+
+    /**
+     * Parse partialFee wei: terima "0x…" hex atau string desimal; sampah /
+     * negatif → null. Nilai balik string wei (bukan hex) siap weiToFlop.
+     */
+    fun parsePartialFeeWei(raw: String): String? {
+        val s = raw.trim()
+        if (s.isEmpty()) return null
+        if (s.startsWith("0x") || s.startsWith("0X")) {
+            val hex = s.removePrefix("0x").removePrefix("0X")
+            if (hex.isEmpty() || !hex.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
+                return null
+            }
+            val v = try {
+                java.math.BigInteger(hex, 16)
+            } catch (_: Exception) {
+                null
+            }
+            return if (v != null && v.signum() >= 0) v.toString(10) else null
+        }
+        if (!s.all { it.isDigit() }) return null
+        return s
+    }
+
+    /**
      * SPEND — kirim `amountFlop` dari wallet ke destAddress.
      * Flow mirror harness live_test.js:
      *  1. runtime info (specVersion, transactionVersion) + genesis + nonce

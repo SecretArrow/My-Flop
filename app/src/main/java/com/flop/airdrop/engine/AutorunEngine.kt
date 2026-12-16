@@ -743,7 +743,11 @@ class AutorunEngine(
         // SETIAP wallet (dulu hanya saat guard menolak — pola runSerial:
         // pesawat ON→tahan→OFF per wallet, IP baru, baru klaim).
         if (ipGuard != null) {
-            if (!IpGuard.guardActive(cfg) && cfg.airplaneEnabled && airplane != null) {
+            // v1.17: rotasi proaktif per wallet jalan kapanpun pesawat aktif —
+            // syarat !IpGuard.guardActive(cfg) DIHAPUS (kombinasi ipGuardEnabled +
+            // airplaneOnlyForGuard + airplaneEnabled membuat guardActive selalu
+            // true sehingga rotasi proaktif MATI, hanya jalan saat guard reject).
+            if (cfg.airplaneEnabled && airplane != null) {
                 LogHub.info("AUTORUN $guardTask: rotasi proaktif mode pesawat #${w.id} (per wallet)")
                 val rot = airplane.rotateOnce("$guardTask #${w.id} ${short(w.address)}")
                 if (!rot.ok) {

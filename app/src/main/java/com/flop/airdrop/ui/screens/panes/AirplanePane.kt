@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,6 +21,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.flop.airdrop.FlopApp
 import com.flop.airdrop.engine.AirplaneMethod
 import com.flop.airdrop.engine.AirplaneState
@@ -58,6 +62,9 @@ fun AirplanePane(onExit: () -> Unit) {
     val rotatorState by rotator.state.collectAsState()
     var refresh by remember { mutableStateOf(0) }
 
+    // v1.17: feedback inline via StatusBanner (semua aksi chip/refresh).
+    var banner by remember { mutableStateOf<Pair<BannerKind, String>?>(null) }
+
     // Status live: state pesawat sekarang (sumber: Settings.Global via rotator).
     val airplaneNow = rotatorState.airplaneNow
     val a11yEnabledNow = remember(refresh, rotatorState.phase) { rotator.isA11yAvailable() }
@@ -75,6 +82,19 @@ fun AirplanePane(onExit: () -> Unit) {
             refresh++
             delay(2000)
         }
+    }
+
+    // v1.17: refresh status saat user PULANG dari Settings Android (grant
+    // root Magisk / aktifkan a11y) — pola PermissionsPane ON_RESUME:
+    // window re-focus → refresh++ → root/a11y dibaca ulang (a11y lewat
+    // remember(refresh); root lewat probe di bawah).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     PaneScaffold(
@@ -110,7 +130,35 @@ fun AirplanePane(onExit: () -> Unit) {
                         ).forEach { (value, label) ->
                             FilterChip(
                                 selected = cfg.airplaneMethod == value,
-                                onClick = { state.edit { setAirplaneMethod(value) } },
+                                onClick = {
+                                    state.edit { setAirplaneMethod(value) }
+                                    // v1.17: feedback inline per chip (kontrak
+                                    // "tanpa Toast" — banner StatusBanner).
+                                    if (value == "adb_root") {
+                                        // v1.17: DENIED ber-TTL — grant Magisk
+                                        // belakangan tidak menunggu TTL: RESET
+                                        // probe lalu probe ulang SEKARANG.
+                                        scope.launch {
+                                            rotator.resetRootProbe()
+                                            rootAvailable = rotator.isRootAvailable()
+                                            banner = if (rootAvailable == true) {
+                                                BannerKind.SUCCESS to
+                                                    "Metode Root (su) aktif — grant su terbaca tersedia."
+                                            } else {
+                                                BannerKind.WARN to
+                                                    "Root (su) tetap tidak tersedia — grant root belum " +
+                                                        "diberikan (buka Magisk → Superuser → izinkan app), " +
+                                                        "lalu Refresh status."
+                                            }
+                                        }
+                                    } else if (value == "accessibility" && !rotator.isA11yAvailable()) {
+                                        banner = BannerKind.WARN to
+                                            "Service Accessibility belum aktif — ketuk baris " +
+                                                "\"Accessibility\" di Status di bawah (atau tombol " +
+                                                "\"Buka Settings > Accessibility\") untuk membuka " +
+                                                "pengaturannya."
+                                    }
+                                },
                                 label = { Text(label) },
                             )
                         }
@@ -126,6 +174,8 @@ fun AirplanePane(onExit: () -> Unit) {
         // ================= STATUS REAL-TIME =================
         item {
             SectionCard("Status perangkat") {
+                // v1.17: feedback inline semua aksi pane (chip / refresh).
+                banner?.let { (kind, msg) -> StatusBanner(kind, msg) }
                 FlopBadge(
                     when (airplaneNow) {
                         AirplaneState.ON -> "MODE PESAWAT: ON"
@@ -146,12 +196,33 @@ fun AirplanePane(onExit: () -> Unit) {
                         null -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
+                // v1.17: root belum grant → WARN + petunjuk (bukan diam).
+                if (rootAvailable == false) {
+                    StatusBanner(
+                        BannerKind.WARN,
+                        "Root belum di-grant — metode Root (su) tidak akan bekerja sampai " +
+                            "Magisk/superuser mengizinkan app. Setelah grant, ketuk Refresh status " +
+                            "(probe cache di-reset otomatis) atau pilih ulang chip Root (su).",
+                    )
+                }
                 Text(
                     "Accessibility: ${if (a11yEnabledNow) "aktif & terhubung" else "belum aktif"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (a11yEnabledNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     modifier = Modifier.clickable { rotator.openAccessibilitySettings() },
                 )
+                // v1.17: a11y off → WARN + akses cepat ke Settings a11y.
+                if (!a11yEnabledNow) {
+                    StatusBanner(
+                        BannerKind.WARN,
+                        "Service Accessibility belum aktif — metode Accessibility tidak bisa " +
+                            "men-toggle pesawat. Buka Settings Android > Accessibility > " +
+                            "\"My Flop (Mode Pesawat)\" lalu aktifkan.",
+                    )
+                    OutlinedButton(onClick = { rotator.openAccessibilitySettings() }) {
+                        Text("Buka Settings > Accessibility")
+                    }
+                }
                 Text(
                     "Manual: selalu tersedia",
                     style = MaterialTheme.typography.labelSmall,
@@ -187,7 +258,13 @@ fun AirplanePane(onExit: () -> Unit) {
                     OutlinedButton(onClick = {
                         // v1.12: root + a11y di-probe ulang di sini (bukan
                         // otomatis tiap 2s) — refresh eksplisit oleh user.
-                        scope.launch { rootAvailable = rotator.isRootAvailable() }
+                        // v1.17: RESET probe cache dulu supaya DENIED
+                        // berumur tidak menahan hasil (grant Magisk baru
+                        // langsung terlihat tanpa menunggu TTL 30s).
+                        scope.launch {
+                            rotator.resetRootProbe()
+                            rootAvailable = rotator.isRootAvailable()
+                        }
                         refresh++
                     }) { Text("Refresh status") }
                 }

@@ -314,8 +314,10 @@ class AppSettings(private val context: Context) {
         /** Kalibrasi posisi ikon pesawat di quick settings (untuk a11y gesture). */
         val airplaneTileX: Double = 100.0,
         val airplaneTileY: Double = 140.0,
-        /** Batas rotasi pesawat per jam (anti abuse; 0 = tanpa batas). */
-        val airplaneMaxRotationsPerHour: Int = 6,
+        /** Batas rotasi pesawat per jam (anti abuse; 0 = tanpa batas).
+         *  v1.17: default 6→30 — rotasi per wallet semua task (manual+autorun)
+         *  butuh ~2 rotasi per faucet/refill cycle; 6/jam kehabisan cepat. */
+        val airplaneMaxRotationsPerHour: Int = 30,
         /** "Hindari IP sama utk wallet berbeda" hanya berlaku saat mode pesawat aktif. */
         val airplaneOnlyForGuard: Boolean = true,
         /** v1.9: retry maksimum per perintah toggle (root/a11y/manual); 0 = tanpa retry. */
@@ -446,7 +448,7 @@ class AppSettings(private val context: Context) {
             airplaneMethod = p[Keys.airplaneMethod] ?: "auto",
             airplaneTileX = p[Keys.airplaneTileX] ?: 100.0,
             airplaneTileY = p[Keys.airplaneTileY] ?: 140.0,
-            airplaneMaxRotationsPerHour = p[Keys.airplaneMaxRotationsPerHour] ?: 6,
+            airplaneMaxRotationsPerHour = p[Keys.airplaneMaxRotationsPerHour] ?: 30, // v1.17: 6→30
             airplaneOnlyForGuard = p[Keys.airplaneOnlyForGuard] ?: true,
             airplaneRetryMax = p[Keys.airplaneRetryMax] ?: 2,
             airplaneOpTimeoutSec = p[Keys.airplaneOpTimeoutSec] ?: 90,

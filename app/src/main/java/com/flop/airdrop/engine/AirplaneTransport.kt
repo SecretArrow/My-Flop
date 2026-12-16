@@ -99,12 +99,18 @@ class RootShellTransport(private val appContext: Context) : AirplaneTransport {
     private enum class RootState { UNKNOWN, AVAILABLE, DENIED }
 
     override suspend fun probe(): Boolean {
+        val now = System.currentTimeMillis()
         when (rootState) {
             RootState.AVAILABLE -> return true
-            RootState.DENIED -> return false
+            // v1.17: DENIED ber-TTL — grant Magisk belakangan terdeteksi tanpa
+            // restart app (dulu DENIED tercache selamanya). Belum lewat TTL →
+            // jangan spam `su` (popup grant tiap probe mengecewakan user).
+            RootState.DENIED ->
+                if (!deniedCacheExpired(rootState.name, lastProbeAtMs, now)) return false
             RootState.UNKNOWN -> {}
         }
-        rootState = if (ShellUtil.exec(listOf("su", "-c", "true"), 5_000).exit == 0) {
+        lastProbeAtMs = now
+        rootState = if (ShellUtil.exec(listOf("su", "-c", "true"), PROBE_TIMEOUT_MS).exit == 0) {
             RootState.AVAILABLE
         } else {
             RootState.DENIED
@@ -112,8 +118,14 @@ class RootShellTransport(private val appContext: Context) : AirplaneTransport {
         return rootState == RootState.AVAILABLE
     }
 
+    /** v1.17: timestamp probe terakhir (untuk TTL cache DENIED). */
+    @Volatile private var lastProbeAtMs: Long = 0L
+
     /** Paksa cek ulang (diagnostics / setelah user meng-grant root). */
-    fun resetProbe() { rootState = RootState.UNKNOWN }
+    fun resetProbe() {
+        rootState = RootState.UNKNOWN
+        lastProbeAtMs = 0L
+    }
 
     override fun currentState(): AirplaneState = readGlobalAirplane(appContext)
 
@@ -170,6 +182,34 @@ class RootShellTransport(private val appContext: Context) : AirplaneTransport {
     }
 
     companion object {
+
+        /**
+         * v1.17: timeout eksekusi probe `su -c true` — popup grant Magisk
+         * butuh waktu dijawab user; 5s lama terlalu pendek (probe timeout
+         * dibaca DENIED palsu saat user masih berpikir) → naik ke 15s.
+         */
+        const val PROBE_TIMEOUT_MS: Long = 15_000L
+
+        /** v1.17: TTL cache DENIED — 30s (bukan permanen). */
+        const val DENIED_TTL_MS: Long = 30_000L
+
+        /**
+         * Murni (diuji unit): cache DENIED layak di-probe ulang?
+         *  - state DENIED + (now - lastProbeAtMs) >= ttl → true (probe ulang).
+         *  - AVAILABLE → selalu false (cache stabil — tidak pernah kedaluwarsa).
+         *  - UNKNOWN → false (belum pernah di-probe — jalur probe normal,
+         *    bukan "kedaluwarsa").
+         */
+        fun deniedCacheExpired(
+            state: String,
+            lastProbeAtMs: Long,
+            nowMs: Long,
+            ttlMs: Long = DENIED_TTL_MS,
+        ): Boolean {
+            if (state != "DENIED") return false
+            return nowMs - lastProbeAtMs >= ttlMs
+        }
+
         /**
          * Perintah per SDK. API 33+: `cmd connectivity airplane-mode` (cara
          * modern, tanpa broadcast terproteksi); fallback `settings put global`

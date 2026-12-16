@@ -28,6 +28,7 @@ import com.flop.airdrop.ui.screens.panes.NotificationsPane
 import com.flop.airdrop.ui.screens.panes.ParticipantsSettingsPane
 import com.flop.airdrop.ui.screens.panes.PermissionsPane
 import com.flop.airdrop.ui.screens.panes.RecoveryPane
+import com.flop.airdrop.ui.screens.panes.SendPane
 import com.flop.airdrop.ui.screens.panes.WalletPane
 import com.flop.airdrop.ui.screens.panes.WorkerPane
 
@@ -60,6 +61,7 @@ fun SettingsPaneScreen(pane: String, onExit: () -> Unit) {
         com.flop.airdrop.ui.SettingsItemActivity.PANE_NOTIFICATIONS -> NotificationsPane(onExit)
         com.flop.airdrop.ui.SettingsItemActivity.PANE_ENDPOINT -> EndpointPane(onExit)
         com.flop.airdrop.ui.SettingsItemActivity.PANE_DISPLAY -> DisplayPane(onExit)
+        com.flop.airdrop.ui.SettingsItemActivity.PANE_SEND -> SendPane(onExit)
         PANE_RECOVERY -> RecoveryPane(onExit)
         PANE_ABOUT -> AboutPane(onExit)
         PANE_GATEWAY -> GatewayPane(onExit)

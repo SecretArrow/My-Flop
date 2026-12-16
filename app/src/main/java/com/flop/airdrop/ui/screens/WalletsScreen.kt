@@ -69,6 +69,7 @@ import com.flop.airdrop.ui.WalletDetailActivity
 import com.flop.airdrop.ui.WalletExportActivity
 import com.flop.airdrop.ui.WalletImportActivity
 import com.flop.airdrop.ui.LocalUiDensity
+import com.flop.airdrop.ui.formatFlopShort
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.FlopBadge
 import com.flop.airdrop.ui.components.FlopHeaderBar
@@ -927,7 +928,9 @@ fun WalletsScreen() {
                         // baris di layar sempit (ellipsis aman).
                         Column(horizontalAlignment = Alignment.End) {
                             FlopBadge(
-                                if (bal != null) "%.4f FLOP".format(bal) else "—",
+                                // v1.17: formatFlopShort presisi adaptif; "—"
+                                // hanya bila saldo belum ada (null).
+                                if (bal != null) formatFlopShort(bal) + " FLOP" else "—",
                                 ok = (bal ?: 0.0) > 0.0,
                             )
                             Spacer(Modifier.height(2.dp))
@@ -935,7 +938,7 @@ fun WalletsScreen() {
                                 when {
                                     voucherStreams != null -> "V: $voucherStreams"
                                     voucher == null -> "V: —"
-                                    else -> "V: %.4f".format(voucher)
+                                    else -> "V: " + formatFlopShort(voucher)
                                 },
                                 ok = (voucher ?: 0.0) > 0.0,
                             )

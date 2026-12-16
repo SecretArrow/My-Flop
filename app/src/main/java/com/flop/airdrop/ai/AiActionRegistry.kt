@@ -190,6 +190,12 @@ class AiActionRegistry(
             "Kirim FLOP antar alamat via jalur tombol Belanja FLOP (jurnal recovery + verifikasi on-chain). Arg amount (double FLOP) + to_address wajib; from_address opsional — kosong = wallet aktif (manual mode) atau wallet eligible pertama dengan saldo cukup.",
             """{"type":"object","properties":{"amount":{"type":"number","description":"jumlah FLOP"},"to_address":{"type":"string","description":"alamat tujuan SS58"},"from_address":{"type":"string","description":"alamat sumber (opsional)"}},"required":["amount","to_address"]}""",
         ),
+        // v1.17: kirim massal (pane Send) — mode all_to_one / batch_20 / one_to_many.
+        ToolSpec(
+            "send_flop_batch",
+            "Kirim FLOP massal via pane Kirim FLOP. Mode all_to_one (semua wallet eligible → satu alamat, wajib to_address), batch_20 (chunk 20 wallet → daftar penerima round-robin, wajib to_addresses), one_to_many (wallet aktif → setiap penerima, wajib to_addresses). Arg amount wajib kecuali max_saldo=true (kirim saldo maksimal dikurangi fee + reserve). Estimasi fee otomatis via payment_queryInfo.",
+            """{"type":"object","properties":{"mode":{"type":"string","enum":["all_to_one","batch_20","one_to_many"],"description":"mode kirim"},"to_address":{"type":"string","description":"alamat tujuan tunggal (mode all_to_one)"},"to_addresses":{"type":"string","description":"daftar penerima — newline atau koma (mode batch_20 / one_to_many)"},"amount":{"type":"number","description":"jumlah FLOP per tx (wajib bila max_saldo false)"},"max_saldo":{"type":"boolean","description":"kirim saldo maksimal (dikurangi fee + reserve)"}},"required":["mode"]}""",
+        ),
         // v1.14.4: pengaturan AI & app bisa diubah lewat AI.
         ToolSpec(
             "set_ai_settings",
@@ -322,6 +328,8 @@ class AiActionRegistry(
                     args.str("to_address") ?: args.str("dest_address") ?: args.str("to"),
                     args.str("from_address") ?: args.str("address"),
                 )
+                // v1.17: kirim massal (pane Send).
+                "send_flop_batch" -> sendFlopBatch(args)
                 // v1.14.4: pengaturan AI & app via AI.
                 "set_ai_settings" -> setAiSettings(args)
                 "set_app_settings" -> setAppSettings(args)
@@ -1000,6 +1008,76 @@ class AiActionRegistry(
             }
         } else {
             "ERROR: ${r.message}"
+        }
+    }
+
+    /**
+     * v1.17: send_flop_batch — kirim massal via [com.flop.airdrop.engine.SendEngine]
+     * (pane Kirim FLOP). Mode "all_to_one" (to_address) / "batch_20" & "one_to_many"
+     * (to_addresses — newline/koma). Validasi minimal di sini; validasi level-spec
+     * (wallet kosong, arg wajib) tetap di SendEngine.validateSpec.
+     */
+    private suspend fun sendFlopBatch(args: Args): String {
+        val modeStr = args.str("mode")?.lowercase()?.trim()
+            ?: return "ERROR: arg mode (all_to_one|batch_20|one_to_many) wajib diisi"
+        val mode = when (modeStr) {
+            "all_to_one" -> com.flop.airdrop.engine.SendEngine.SendMode.ALL_TO_ONE
+            "batch_20" -> com.flop.airdrop.engine.SendEngine.SendMode.BATCH_20_TO_LIST
+            "one_to_many" -> com.flop.airdrop.engine.SendEngine.SendMode.ONE_TO_MANY
+            else -> return "ERROR: mode harus \"all_to_one\", \"batch_20\" atau \"one_to_many\" (dapat: $modeStr)"
+        }
+        val toAddress = args.str("to_address")?.trim()?.ifEmpty { null }
+        val recipients = args.str("to_addresses")
+            ?.split("\n", ",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+        val amount = args.double("amount")
+        val maxSaldo = args.bool("max_saldo") ?: false
+
+        // Validasi minimal: dest/recipients sesuai mode; amount>0 atau max_saldo.
+        when (mode) {
+            com.flop.airdrop.engine.SendEngine.SendMode.ALL_TO_ONE -> {
+                if (toAddress == null) return "ERROR: arg to_address wajib untuk mode all_to_one"
+            }
+            com.flop.airdrop.engine.SendEngine.SendMode.BATCH_20_TO_LIST,
+            com.flop.airdrop.engine.SendEngine.SendMode.ONE_TO_MANY -> {
+                if (recipients.isEmpty()) {
+                    return "ERROR: arg to_addresses (daftar alamat, newline/koma) wajib untuk mode $modeStr"
+                }
+            }
+        }
+        if (!maxSaldo && (amount == null || amount <= 0.0)) {
+            return "ERROR: arg amount (number > 0) wajib kecuali max_saldo=true"
+        }
+
+        val cfg = settings.snapshot()
+        val spec = com.flop.airdrop.engine.SendEngine.SendSpec(
+            mode = mode,
+            destAddress = toAddress,
+            recipients = recipients,
+            amountFlop = amount,
+            maxSaldo = maxSaldo,
+        )
+        val summary = engine.sendEngine.runSend(spec, AccountMode.select(cfg, store))
+        LogHub.ok(
+            "AI aksi send_flop_batch ($modeStr): ${summary.okCount}/${summary.okCount + summary.failCount} " +
+                "sukses, total %.6f FLOP".format(summary.totalSentFlop),
+        )
+        return if (summary.error != null) {
+            "ERROR: ${summary.error}"
+        } else {
+            buildString {
+                append(
+                    "send_flop_batch ($modeStr): ${summary.okCount}/${summary.okCount + summary.failCount} " +
+                        "sukses (${summary.skipCount} dilewati), total %.6f FLOP".format(summary.totalSentFlop),
+                )
+                summary.feeEstimateFlop?.let {
+                    append("\n- fee estimasi: %.6f FLOP/tx".format(it))
+                }
+                summary.firstTxHash?.let { append("\n- txHash pertama: $it") }
+                if (summary.stopped) append("\n- dihentikan (hasil parsial)")
+            }
         }
     }
 

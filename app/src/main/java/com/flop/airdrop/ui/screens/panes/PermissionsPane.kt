@@ -292,9 +292,9 @@ fun PermissionsPane(onExit: () -> Unit) {
                 leading = Icons.Filled.Accessibility,
                 title = "Accessibility (Mode Pesawat)",
                 subtitle = if (a11yOn) {
-                    "Service \"FLOP Airplane Toggle\" aktif — rotasi via gesture siap."
+                    "Service \"My Flop (Mode Pesawat)\" aktif — rotasi via gesture siap."
                 } else {
-                    "Aktifkan service \"FLOP Airplane Toggle\" di Settings Android > Accessibility."
+                    "Aktifkan service \"My Flop (Mode Pesawat)\" di Settings Android > Accessibility."
                 },
                 trailing = {
                     Row(

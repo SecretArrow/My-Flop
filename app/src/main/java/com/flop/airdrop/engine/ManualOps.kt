@@ -5,6 +5,7 @@ import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.data.JsonStore
 import com.flop.airdrop.data.Wallet
 import com.flop.airdrop.crypto.KeyPairFlop
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +38,8 @@ class ManualOps(
     /** v1.10: koordinator proxy (null = test lama; jalur manual direct). */
     val coordinator: com.flop.airdrop.network.ProxyCoordinator? = null,
     private val walletIndexOf: (Wallet) -> Int = { it.id - 1 },
+    /** v1.17: rotator mode pesawat (null = test lama tanpa rotasi). */
+    private val airplane: AirplaneModeRotator? = null,
 ) {
 
     /**
@@ -192,6 +195,18 @@ class ManualOps(
     // ============ FAUCET (tombol "Request Faucet") ============
 
     /**
+     * v1.17: rotasi IP proaktif untuk satu wallet (mirror runSerial v1.16.1
+     * di ManualTaskOrchestrator) — dipanggil SEBELUM singleClaim saat mode
+     * pesawat aktif. Return rotasi (null = rotator tidak ada / pesawat OFF).
+     */
+    private suspend fun rotateForWallet(cfg: AppSettings.Snapshot, reason: String):
+        AirplaneModeRotator.Rotation? {
+        if (!cfg.airplaneEnabled) return null
+        val rotator = airplane ?: return null
+        return rotator.rotateOnce(reason)
+    }
+
+    /**
      * Klaim faucet manual. Address null → semua wallet eligible (automatic)
      * atau wallet aktif (manual mode).
      */
@@ -214,14 +229,36 @@ class ManualOps(
         }
         var ok = 0
         var stopped = false
+        // v1.17: rotasi proaktif per wallet saat mode pesawat aktif (mirror
+        // runSerial v1.16.1 — rotasi SETIAP wallet termasuk pertama).
+        // Gagal → wallet di-skip + warn; 2 gagal berturut-turut → stop loop.
+        var consecutiveRotFail = 0
+        var rotStopped = false
+        var rotLastError: String? = null
         for (w in targets) {
             if (stopFlag.get()) { stopped = true; break }
+            val rot = rotateForWallet(cfg, "faucet wallet#${w.id}")
+            if (rot != null && !rot.ok) {
+                consecutiveRotFail++
+                rotLastError = rot.error
+                LogHub.warn(
+                    "manual faucet: rotasi IP wallet #${w.id} gagal — wallet di-skip (${rot.error ?: "?"})")
+                if (consecutiveRotFail >= 2) {
+                    rotStopped = true
+                    LogHub.fail("manual faucet: 2 rotasi gagal berturut — stop loop")
+                    break
+                }
+                continue
+            }
+            if (rot != null) consecutiveRotFail = 0
             if (faucet.singleClaim(w, shouldStop = { stopFlag.get() })) ok++
         }
         store.saveWallets(all)
         publish(OpResult(
             "faucet", ok > 0,
             when {
+                rotStopped -> "Faucet dihentikan: rotasi IP gagal 2× berturut-turut " +
+                    "(${rotLastError ?: "?"}) — cek metode rotasi di Settings (mode pesawat)"
                 stopped -> "Faucet dihentikan: $ok/${targets.size} wallet diproses"
                 ok == targets.size -> "Faucet OK: $ok/${targets.size} wallet"
                 else -> "Faucet selesai: $ok/${targets.size} sukses"
@@ -308,6 +345,9 @@ class ManualOps(
     /**
      * Refill manual — klaim faucet ulang tanpa cek saldo (mirror menu 6.2).
      * Address null → semua wallet eligible serial (jeda agentFaucetMinIntervalSec).
+     *
+     * v1.17: mode pesawat aktif → loop sendiri (bukan agent.refillAll) supaya
+     * rotasi IP per wallet jalan DAN klaim tetap serial; OFF → jalur lama.
      */
     suspend fun refill(address: String? = null): OpResult = runOpGuarded("refill", address) {
         runOp("refill", address) {
@@ -323,6 +363,46 @@ class ManualOps(
                 "refill", done,
                 if (done) "Refill wallet #${w.id} OK" else "Refill wallet #${w.id} gagal (lihat Logs)",
                 txHash = w.faucetTxHash,
+            ))
+        } else if (cfg.airplaneEnabled && airplane != null) {
+            // v1.17: jalur refill-all serial dengan rotasi per wallet —
+            // klaim serial + jeda min interval (mirror requestFaucet).
+            val targets = AccountMode.select(cfg, store)
+            var okCount = 0
+            var consecutiveRotFail = 0
+            var rotStopped = false
+            var rotLastError: String? = null
+            for ((i, w) in targets.withIndex()) {
+                if (stopFlag.get()) break
+                val rot = rotateForWallet(cfg, "refill wallet#${w.id}")
+                if (rot != null && !rot.ok) {
+                    consecutiveRotFail++
+                    rotLastError = rot.error
+                    LogHub.warn(
+                        "manual refill: rotasi IP wallet #${w.id} gagal — wallet di-skip (${rot.error ?: "?"})")
+                    if (consecutiveRotFail >= 2) {
+                        rotStopped = true
+                        LogHub.fail("manual refill: 2 rotasi gagal berturut — stop loop")
+                        break
+                    }
+                    continue
+                }
+                if (rot != null) consecutiveRotFail = 0
+                if (faucet.singleClaim(w, shouldStop = { stopFlag.get() }, refill = true)) okCount++
+                if (i < targets.size - 1 && cfg.agentFaucetMinIntervalSec > 0) {
+                    delay(cfg.agentFaucetMinIntervalSec * 1000L)
+                }
+            }
+            store.saveWallets(all)
+            val stopped = stopFlag.get() || rotStopped
+            publish(OpResult(
+                "refill", okCount > 0,
+                when {
+                    rotStopped -> "Refill dihentikan: rotasi IP gagal 2× berturut-turut " +
+                        "(${rotLastError ?: "?"}) — cek metode rotasi di Settings (mode pesawat)"
+                    stopped -> "Refill dihentikan: $okCount/${targets.size} wallet diproses"
+                    else -> "Refill selesai: $okCount/${targets.size} wallet sukses"
+                },
             ))
         } else {
             val okCount = agent.refillAll({ _, _, _, _ -> }, shouldStop = { stopFlag.get() })

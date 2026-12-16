@@ -223,9 +223,9 @@ class ManualTaskOrchestratorTest {
         h2.coordinator.enabled = true
         assertEquals(ManualTaskOrchestrator.ExecMode.PROXY_PARALLEL,
             h2.orchestrator.executionMode(cfgProxyOn, ProxyActivity.FAUCET))
-        // proxy aktif tapi airplane on → proxy MENANG (proxy paralel)
+        // v1.17 FLIP: proxy aktif + airplane on → pesawat MENANG (serial).
         h2.coordinator.enabled = true
-        assertEquals(ManualTaskOrchestrator.ExecMode.PROXY_PARALLEL,
+        assertEquals(ManualTaskOrchestrator.ExecMode.AIRPLANE_SERIAL,
             h2.orchestrator.executionMode(
                 snapshot(useProxy = true, proxyFaucetEnabled = true, airplaneEnabled = true),
                 ProxyActivity.FAUCET))
@@ -539,5 +539,48 @@ class ManualTaskOrchestratorTest {
         assertTrue("pesan menyebut toggle OFF: ${r.message}", r.message.contains("OFF"))
         assertEquals(0, h.claimCalls.get())
         assertNull(h.orchestrator.progress.value)
+    }
+
+    // ================= v1.17: pesawat di atas proxy =================
+
+    /**
+     * v1.17 FLIP: keduanya aktif (proxy faucet + pesawat) → pesawat menang:
+     * task jalan AIRPLANE_SERIAL, pre-check coordinator.resolve() TIDAK
+     * dipanggil (dulu proxy unavailable menolak task seketika), proxy
+     * paralel dilewati (tidak ada warn resolve-fail), klaim tetap serial.
+     */
+    @Test
+    fun `airplane aktif menang atas proxy - pre-check resolve dilewati task tetap jalan`() = runTest {
+        val ws = mutableListOf(wallet(1), wallet(2))
+        val h = Harness(
+            snapshot(useProxy = true, proxyFaucetEnabled = true, airplaneEnabled = true), ws,
+            withCoordinator = true,
+        )
+        h.coordinator.enabled = true
+        // proxy bermasalah — dulu menolak task; kini tidak relevan (serial)
+        h.coordinator.unavailable = "proxy faucet aktif tapi daftar kosong"
+        val r = h.orchestrator.faucetTask()
+        assertEquals(ManualTaskOrchestrator.ExecMode.AIRPLANE_SERIAL, r.mode)
+        assertEquals(2, r.okCount)
+        assertEquals(2, h.claimCalls.get())
+        // resolve() pre-check tidak pernah dipanggil (tidak ada exception)
+        io.mockk.coVerify(exactly = 0) { h.coordinator.asMock().resolve(any(), any()) }
+    }
+
+    /** Pesawat + proxy aktif → klaim tetap serial (guardBypass=true, bukan paralel). */
+    @Test
+    fun `airplane aktif dengan proxy aktif klaim serial dengan guardBypass`() = runTest {
+        val ws = mutableListOf(wallet(1), wallet(2))
+        val h = Harness(
+            snapshot(useProxy = true, proxyFaucetEnabled = true, airplaneEnabled = true), ws,
+            withCoordinator = true,
+        )
+        h.coordinator.enabled = true
+        val r = h.orchestrator.faucetTask()
+        assertEquals(ManualTaskOrchestrator.ExecMode.AIRPLANE_SERIAL, r.mode)
+        // serial: orchestrator mengelola guard → singleClaim guardBypass=true
+        assertEquals(2, h.claimGuardBypass.count { it == true })
+        // rotasi per wallet tetap jalan (termasuk wallet pertama)
+        assertEquals(2, h.rotator.calls.get())
     }
 }

@@ -159,14 +159,16 @@ class ManualTaskOrchestrator(
 
     /**
      * Aturan inti mode eksekusi (murni — diuji unit 8 kombinasi):
-     * proxy aktivitas aktif → PROXY_PARALLEL; else pesawat aktif →
-     * AIRPLANE_SERIAL; else DIRECT_SERIAL.
+     * v1.17: pesawat aktif → AIRPLANE_SERIAL (DI ATAS proxy — rotasi IP
+     * per wallet lebih andal daripada proxy paralel; keduanya aktif →
+     * proxy paralel dilewati + warn sekali); else proxy aktivitas aktif →
+     * PROXY_PARALLEL; else DIRECT_SERIAL.
      */
     fun executionMode(cfg: AppSettings.Snapshot, activity: ProxyActivity): ExecMode {
+        if (cfg.airplaneEnabled && airplane != null) return ExecMode.AIRPLANE_SERIAL
         if (coordinator != null && coordinator.activityEnabled(cfg, activity)) {
             return ExecMode.PROXY_PARALLEL
         }
-        if (cfg.airplaneEnabled && airplane != null) return ExecMode.AIRPLANE_SERIAL
         return ExecMode.DIRECT_SERIAL
     }
 
@@ -230,6 +232,17 @@ class ManualTaskOrchestrator(
             return TaskResult(kind, ExecMode.DIRECT_SERIAL, 0, total, message = msg)
         }
         val cfg = settings.snapshot()
+        // v1.17: pesawat aktif menang atas proxy — skip pre-check
+        // coordinator.resolve() (jalur AIRPLANE_SERIAL tidak memakai proxy;
+        // resolve di sini hanya menunda start task + bisa gagal palsu saat
+        // proxy bermasalah padahal task tidak butuh proxy).
+        if (cfg.airplaneEnabled && airplane != null) {
+            if (coordinator != null && coordinator.activityEnabled(cfg, activity)) {
+                LogHub.warn(
+                    "task-manual $kind: mode pesawat aktif — proxy paralel dilewati untuk task ini")
+            }
+            return null
+        }
         if (coordinator != null && coordinator.activityEnabled(cfg, activity)) {
             try {
                 coordinator.resolve(activity, 0)

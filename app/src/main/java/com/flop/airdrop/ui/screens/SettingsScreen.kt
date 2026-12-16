@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -126,6 +127,12 @@ fun SettingsScreen(onOpenPane: ((String) -> Unit)? = null) {
         HubItem(
             SettingsItemActivity.PANE_RECOVERY, "Recovery",
             "Auto-recovery realtime & jurnal belanja", Icons.Filled.ShoppingCart,
+        ),
+        // v1.17: pintu masuk pane Send (Kirim FLOP massal) — sebelumnya hanya
+        // aksi AI; kini bisa dijalankan manual dari Settings.
+        HubItem(
+            SettingsItemActivity.PANE_SEND, "Kirim FLOP",
+            "Kirim ke satu/daftar address — fee otomatis, opsi max saldo", Icons.Filled.Send,
         ),
         HubItem(
             SettingsItemActivity.PANE_GATEWAY, "Auto-Gateway",

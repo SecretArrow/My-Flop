@@ -463,12 +463,14 @@ class AirplaneModeRotator(
 
     private fun failResult(r: Rotation, error: String): Rotation {
         LogHub.fail("airplane[${r.seq}]: $error")
+        notifyRootFailureIfNeeded(error)
         return r.copy(finishedAtMs = System.currentTimeMillis(), ok = false, error = error,
             phases = phaseLog.toList())
     }
 
     private fun finishState(r: Rotation) {
         val lastOk = r.ok
+        if (!lastOk) r.error?.let { notifyRootFailureIfNeeded(it) }
         pushState(_state.value.copy(
             rotating = false,
             waitingManual = false,
@@ -481,6 +483,48 @@ class AirplaneModeRotator(
             lastError = r.error,
         ))
     }
+
+    /**
+     * v1.17: error rotasi yang menyebut infrastruktur metode (root/su atau
+     * a11y) → notifikasi KRITIKAL sekali per 10 menit (dedup static) supaya
+     * user tahu rotasi diam-diam gagal jalan (rotasi nyaman gagal senyap).
+     * Pattern mirror notifyManualInstruction — try/catch, tidak kritikal.
+     */
+    private fun notifyRootFailureIfNeeded(error: String?) {
+        val e = error?.lowercase() ?: return
+        val infrastructure = e.contains("tidak tersedia") || e.contains("root") ||
+            e.contains("su") || e.contains("a11y") || e.contains("accessibility")
+        if (!infrastructure) return
+        val now = System.currentTimeMillis()
+        synchronized(NotifyGate) {
+            if (now - lastRootFailureNotifyAtMs < ROOT_FAILURE_NOTIFY_DEDUP_MS) return
+            lastRootFailureNotifyAtMs = now
+        }
+        try {
+            val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE)
+                as android.app.NotificationManager
+            val n = com.flop.airdrop.service.Notifications.criticalNotification(
+                appContext,
+                "Rotasi IP mode pesawat gagal — cek metode",
+                "Rotasi gagal: ${error.take(160)} — buka Settings (Mode Pesawat), " +
+                    "cek grant root (su) / service a11y, lalu tes kembali.",
+            )
+            nm.notify(3006, n)
+        } catch (_: Exception) {
+            // notifikasi tidak kritikal
+        }
+    }
+
+    /** Dedup statis 10 menit — dipakai SEMUA instance rotator. */
+    private object NotifyGate {
+        @Volatile var lastRootFailureNotifyAtMs: Long = 0L
+    }
+    // v1.17 fix: var delegasi read+write — assignment di notifyRootFailure
+    // // gagal kompilasi bila getter-only (val get()). (f2)
+    private var lastRootFailureNotifyAtMs
+        get() = NotifyGate.lastRootFailureNotifyAtMs
+        set(value) { NotifyGate.lastRootFailureNotifyAtMs = value }
+    private val ROOT_FAILURE_NOTIFY_DEDUP_MS = 10 * 60_000L
 
     private fun pushState(s: RotatorState) {
         _state.value = s.copy(airplaneNow = currentStateSafe())
@@ -613,6 +657,16 @@ class AirplaneModeRotator(
 
     /** Status root (probe nyata `su -c true`; cache). */
     suspend fun isRootAvailable(): Boolean = rootT.probe()
+
+    /**
+     * v1.17: reset cache probe root (DENIED ber-TTL 30s / AVAILABLE) —
+     * dipakai AirplanePane saat user memilih chip "Root (su)" setelah
+     * meng-grant Magisk: probe ulang SEKARANG tanpa menunggu TTL.
+     * No-op aman bila transport root bukan RootShellTransport (fake test).
+     */
+    fun resetRootProbe() {
+        (rootT as? RootShellTransport)?.resetProbe()
+    }
 
     /** Buka Settings Android > Accessibility (user mengaktifkan sendiri). */
     fun openAccessibilitySettings() {

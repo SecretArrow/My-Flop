@@ -52,6 +52,7 @@ import com.flop.airdrop.data.SpendJournal
 import com.flop.airdrop.data.Wallet
 import com.flop.airdrop.data.WalletClaimState
 import com.flop.airdrop.ui.components.BannerKind
+import com.flop.airdrop.ui.formatFlopShort
 import com.flop.airdrop.ui.components.FlopBadge
 import com.flop.airdrop.ui.components.FlopHeaderBar
 import com.flop.airdrop.ui.components.FlopListRow
@@ -241,7 +242,10 @@ fun WalletDetailScreen(address: String, onBack: () -> Unit) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             StatCard(
                                 "Saldo (cache)",
-                                balanceEntry?.flop?.let { "$it FLOP" } ?: "Belum ada",
+                                // v1.17: formatFlopShort presisi adaptif;
+                                // "Belum ada" hanya bila cache null.
+                                balanceEntry?.flop?.toDoubleOrNull()
+                                    ?.let { formatFlopShort(it) + " FLOP" } ?: "Belum ada",
                                 Modifier.weight(1f),
                                 icon = Icons.Filled.AccountBalanceWallet,
                             )
@@ -266,10 +270,29 @@ fun WalletDetailScreen(address: String, onBack: () -> Unit) {
                                     busyBalance = true
                                     scope.launch {
                                         try {
-                                            val v = engine.transfer.liveBalanceFlop(address)
+                                            // v1.17: liveBalanceFlopOrNull membedakan "gagal
+                                            // cek" (null) dari "saldo 0" — 0.0 lama dibaca
+                                            // sebagai saldo kosong padahal RPC error.
+                                            val v = engine.transfer.liveBalanceFlopOrNull(address)
                                             liveBalance = v
-                                            banner = BannerKind.SUCCESS to
-                                                "Saldo: %.4f FLOP".format(v)
+                                            if (v == null) {
+                                                banner = BannerKind.WARN to
+                                                    "cek gagal: RPC tidak mengembalikan saldo"
+                                            } else {
+                                                banner = BannerKind.SUCCESS to
+                                                    "Saldo: %.4f FLOP".format(v)
+                                                // persist merge ke balances.json (entry
+                                                // wallet lain dipertahankan) + update state
+                                                // lokal agar StatCard "Saldo (cache)" ikut.
+                                                try {
+                                                    val merged = engine.store.loadBalances().toMutableMap()
+                                                    merged[address] = BalanceEntry(
+                                                        address, null, v.toString(),
+                                                    )
+                                                    engine.store.saveBalances(merged)
+                                                    balanceEntry = merged[address]
+                                                } catch (_: Exception) { }
+                                            }
                                         } catch (e: Exception) {
                                             banner = BannerKind.ERROR to
                                                 "Cek saldo gagal: ${e.message ?: e::class.java.simpleName}"
@@ -284,7 +307,7 @@ fun WalletDetailScreen(address: String, onBack: () -> Unit) {
                         val lb = liveBalance
                         if (lb != null) {
                             MonoText(
-                                "Saldo live terakhir: %.4f FLOP".format(lb),
+                                "Saldo live terakhir: " + formatFlopShort(lb) + " FLOP",
                                 maxLines = 1,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

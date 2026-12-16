@@ -36,6 +36,17 @@ class FlopEngine(
     private val _balanceFlow = MutableStateFlow(BalanceSummary())
     val balanceFlow: StateFlow<BalanceSummary> = _balanceFlow.asStateFlow()
 
+    data class VoucherSummary(
+        val walletCount: Int = 0,
+        val totalVoucherFlop: Double = 0.0,
+        val updatedAt: Long = 0,
+    )
+
+    // v1.17: ringkasan voucher reaktif — checkAllVouchers/AgentEngine kini
+    // menulis vouchers.json, dashboard perlu melihat perubahan itu.
+    private val _voucherFlow = MutableStateFlow(VoucherSummary())
+    val voucherFlow: StateFlow<VoucherSummary> = _voucherFlow.asStateFlow()
+
     init {
         // refresh ringkasan saldo saat start + tiap kali balances.json berubah
         scope.launch {
@@ -70,6 +81,33 @@ class FlopEngine(
                 }
                 kotlinx.coroutines.delay(5000)
             }
+        }
+        // v1.17: file-watch vouchers.json — pola identik poller balances.json
+        // di atas (mtime sebagai cache key, stat murah, sumber kebenaran =
+        // file supaya menangkap semua penulis: checkAllVouchers, AgentEngine
+        // voucherFlop, cek voucher per-wallet di UI).
+        scope.launch {
+            var lastMtime = -1L
+            while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                try {
+                    val mtime = store.vouchersFile.lastModified()
+                    if (mtime != lastMtime) {
+                        lastMtime = mtime
+                        refreshVoucherSummary()
+                    }
+                } catch (_: Exception) {
+                    // stat gagal (atomic rename) — coba lagi tick berikutnya.
+                }
+                kotlinx.coroutines.delay(5000)
+            }
+        }
+    }
+
+    fun refreshVoucherSummary() {
+        scope.launch {
+            val v = store.loadVouchers()
+            val total = v.values.mapNotNull { it.voucherFlop }.sum()
+            _voucherFlow.value = VoucherSummary(v.size, total, System.currentTimeMillis())
         }
     }
 
@@ -154,6 +192,10 @@ class FlopEngine(
     // Fitur "Belanja FLOP": transfer native (transfer_keep_alive) via RPC.
     // v1.9: lease diteruskan — spend + liveBalance ikut koordinasi rotasi.
     val transfer = TransferEngine(settings, store, network, lease = networkLease)
+
+    // v1.17: engine "Kirim FLOP" massal (pane Send + aksi AI send_flop_batch)
+    // — reuse transfer untuk spend & estimasi fee, walletManager untuk pair.
+    val sendEngine = SendEngine(settings, store, network, transfer, walletManager, networkLease, scope)
     // ===== v1.4.0: RECOVERY (jurnal belanja + auto-retry + verifikasi) =====
     // spendJournal & recovery dibangun SEBELUM manualOps karena belanja
     // manual kini berjalan melalui recovery (jurnal + retry + verifikasi).
@@ -197,6 +239,7 @@ class FlopEngine(
         recovery = recovery,
         coordinator = proxyCoordinator,
         walletIndexOf = walletIndexOf,
+        airplane = airplane, // v1.17: tombol manual lama ikut rotasi per-wallet mode pesawat
     ).apply {
         // inject pair provider dari walletManager (hindari circular ctor)
         pairProvider = { w -> walletManager.pairOf(w) }
