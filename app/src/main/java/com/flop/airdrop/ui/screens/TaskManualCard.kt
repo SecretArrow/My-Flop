@@ -102,16 +102,14 @@ fun TaskManualCard() {
 
         TaskManualRow(
             icon = Icons.Filled.ShoppingCart,
-            // v1.17.5: judul dibedakan — KIRIM (transfer antar wallet) vs
-            // BELANJA (beli sesi agent dari miner). Form inline punya dua
-            // chip: "Kirim / Transfer FLOP" dan "Beli sesi agent".
-            title = "Kirim / Belanja",
+            // v1.19.1: form KIRIM/transfer dihapus dari Worker — tujuan tab
+            // ini MEMBELI KERJA MINER (sesi agent) agar dapat voucher.
+            // Kirim/transfer antar wallet tetap tersedia di halaman detail
+            // tiap wallet (WalletDetailScreen) saja.
+            title = "Belanjakan FLOP",
             subtitle = if (density.isCompact) null
-            else "Kirim FLOP ke alamat lain ATAU beli sesi agent dari miner",
-            // Baris ini mencakup dua mode formnya: transfer manual
-            // (spendFlop → busyKind "spend") dan sesi agent
-            // (buyTask → busyKind "agent_session").
-            active = manual.busyKind == "agent_session" || manual.busyKind == "spend",
+            else "Beli sesi agent dari miner — dapatkan voucher (G_n)",
+            active = manual.busyKind == "agent_session",
             enabled = !busy,
             badge = { FlopBadge(if (buyExpanded) "Tutup" else "Buka", ok = false) },
             onClick = { buyExpanded = !buyExpanded },
@@ -120,12 +118,6 @@ fun TaskManualCard() {
         if (buyExpanded) {
             TaskBuyForm(
                 busy = busy,
-                onSpend = { dest, amt ->
-                    scope.launch(Dispatchers.IO) {
-                        // address null → wallet eligible otomatis (ManualOps).
-                        engine.manualOps.spendFlop(destAddress = dest, amountFlop = amt)
-                    }
-                },
                 onSession = { scope.launch(Dispatchers.IO) { engine.orchestrator.buyTask() } },
             )
         }
@@ -222,101 +214,34 @@ private fun TaskManualRow(
 }
 
 /**
- * Form inline di bawah baris "Kirim / Belanja" (DALAM SectionCard yang
- * sama, bukan dialog). Dua chip mode yang survive config-change
- * (rememberSaveable): "spend" = transfer FLOP (alamat + jumlah +
- * validasi inline merah), "agent" = beli sesi agent. Semua field
- * disabled saat busy.
+ * Form inline di bawah baris "Belanjakan FLOP" (DALAM SectionCard yang
+ * sama, bukan dialog). v1.19.1: hanya BELI SESI AGENT — form kirim/transfer
+ * antar wallet dihapus dari Worker (kirim tetap ada di halaman detail
+ * tiap wallet). Semua field disabled saat busy.
  */
 @Composable
 private fun TaskBuyForm(
     busy: Boolean,
-    onSpend: (String, Double) -> Unit,
     onSession: () -> Unit,
 ) {
-    var mode by rememberSaveable { mutableStateOf("spend") } // "spend" | "agent"
-    var dest by rememberSaveable { mutableStateOf("") }
-    var amount by rememberSaveable { mutableStateOf("") }
-    var err by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Chip mode aktif di-disable — sekaligus indikator mode terpilih.
-            OutlinedButton(
-                onClick = { mode = "spend" },
-                enabled = !busy && mode != "spend",
-            ) { Text("Kirim / Transfer FLOP") }
-            OutlinedButton(
-                onClick = { mode = "agent" },
-                enabled = !busy && mode != "agent",
-            ) { Text("Beli sesi agent") }
-        }
-        if (mode == "spend") {
-            OutlinedTextField(
-                value = dest,
-                onValueChange = {
-                    dest = it
-                    err = null
-                },
-                label = { Text("Alamat tujuan") },
-                singleLine = true,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth(),
+        MonoText(
+            "Beli kerja miner = sesi agent → voucher G_n. " +
+                "Wallet planned pertama + offer termurah (lihat tab Agent).",
+            maxLines = 3,
+        )
+        Button(
+            onClick = onSession,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
             )
-            OutlinedTextField(
-                value = amount,
-                onValueChange = {
-                    amount = it
-                    err = null
-                },
-                label = { Text("Jumlah FLOP") },
-                singleLine = true,
-                enabled = !busy,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            // Validasi inline merah (bukan popup): alamat tidak boleh kosong;
-            // jumlah harus angka > 0 (koma desimal diterima, di-normalisasi).
-            err?.let { MonoText(it, maxLines = 2, color = MaterialTheme.colorScheme.error) }
-            Button(
-                onClick = {
-                    val d = dest.trim()
-                    val a = amount.replace(',', '.').toDoubleOrNull()
-                    err = when {
-                        d.isEmpty() -> "Alamat tujuan tidak boleh kosong"
-                        a == null || a <= 0.0 -> "Jumlah FLOP harus angka lebih dari 0"
-                        else -> null
-                    }
-                    if (err == null && a != null) onSpend(d, a)
-                },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(
-                    Icons.Filled.ShoppingCart,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("Kirim FLOP")
-            }
-        } else {
-            MonoText(
-                "Sesi agent: wallet planned pertama + offer termurah (lihat tab Agent).",
-                maxLines = 2,
-            )
-            Button(
-                onClick = onSession,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("Jalankan sesi")
-            }
+            Spacer(Modifier.width(8.dp))
+            Text("Jalankan sesi")
         }
     }
 }

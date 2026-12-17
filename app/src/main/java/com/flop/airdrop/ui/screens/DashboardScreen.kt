@@ -159,16 +159,9 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
     // dan batas "stale" jurnal dievaluasi ulang.
     var resumeTick by remember { mutableStateOf(0) }
 
-    // State dialog "Kirim / Transfer FLOP" (fitur v1.3.0 — dipertahankan;
-    // v1.17.5 judul dibedakan dari Belanja Miner = sesi agent).
-    var showSpendDialog by remember { mutableStateOf(false) }
-    var spendFrom by remember { mutableStateOf("") }
-    var spendDest by remember { mutableStateOf("") }
-    // v1.12: default dari setting agentMinFlop (samakan WalletDetailScreen),
-    // bukan hardcode "0.5" — user yang menaikkan spend minimum tetap ditawari
-    // nilai settingnya. Reset saat dialog dibuka agar perubahan setting terlihat.
-    var spendAmount by remember { mutableStateOf("0.5") }
-    var spendError by remember { mutableStateOf<String?>(null) }
+    // v1.19.1: state dialog "Kirim / Transfer FLOP" DIHAPUS — kirim antar
+    // wallet kini hanya dari halaman detail wallet (WalletDetailScreen);
+    // Dashboard fokus belanja miner (sesi agent → voucher).
 
     LaunchedEffect(Unit) {
         engine.settings.snapshotFlow.collect { cfg = it }
@@ -505,11 +498,11 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                 // Minimalis: teks penjelas cara pakai disembunyikan.
                 if (!density.isCompact) {
                     MonoText(
-                        "Klaim faucet, kirim/transfer FLOP, beli sesi agent (belanja miner), " +
+                        "Klaim faucet, belanjakan FLOP ke sesi agent miner (dapat voucher), " +
                             "refill, dan refresh saldo — target mengikuti mode akun. " +
                             "Saldo minimum wallet (${cfg.minimumSaldoWallet} FLOP) " +
-                            "tidak ikut dikirim/dibelanjakan.",
-                        maxLines = 2,
+                            "tidak ikut dibelanjakan. Kirim antar wallet: buka detail wallet.",
+                        maxLines = 3,
                     )
                 }
                 FlopListRow(
@@ -523,32 +516,21 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
                     },
                     onClick = { if (!busy) scope.launch(Dispatchers.IO) { engine.manualOps.requestFaucet() } },
                 )
-                // v1.17.5: "Belanja Manual" diganti "Kirim / Transfer FLOP" —
-                // istilah BELANJA khusus untuk membeli sesi agent dari miner
-                // (agent spend); kirim antar wallet = transfer, bukan belanja.
+                // v1.19.1: "Kirim / Transfer FLOP" DIHAPUS dari Dashboard —
+                // tujuan kartu Tugas adalah MEMBELI KERJA MINER (sesi agent)
+                // agar wallet dapat voucher G_n. Kirim/transfer antar wallet
+                // tetap tersedia di halaman detail tiap wallet saja.
                 FlopListRow(
-                    leading = Icons.Filled.Send,
-                    title = "Kirim / Transfer FLOP",
+                    leading = Icons.Filled.ShoppingCart,
+                    title = "Belanjakan FLOP",
                     subtitle = if (density.isCompact) null
-                    else "Kirim FLOP dari wallet ke alamat lain (bukan belanja miner)",
+                    else "Beli sesi agent dari miner — dapatkan voucher (G_n)",
                     trailing = {
-                        if (manual.busyKind == "spend") {
+                        if (manual.busyKind == "agent_session") {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         }
                     },
-                    onClick = {
-                        if (!busy) {
-                            spendFrom = if (AccountMode.isManual(cfg)) cfg.activeWalletAddress else ""
-                            if (wallets.none { it.address == spendFrom }) {
-                                spendFrom = wallets.firstOrNull()?.address ?: ""
-                            }
-                            // v1.12: isi dari setting (bukan hardcode 0.5).
-                            spendAmount = cfg.agentMinFlop.toString()
-                            spendDest = "" // v1.12: reset tujuan lama.
-                            spendError = null
-                            showSpendDialog = true
-                        }
-                    },
+                    onClick = { if (!busy) scope.launch(Dispatchers.IO) { engine.orchestrator.buyTask() } },
                 )
                 FlopListRow(
                     leading = Icons.Filled.Refresh,
@@ -837,142 +819,8 @@ fun DashboardScreen(onOpenPane: (String) -> Unit = {}) {
         }
     }
 
-    if (showSpendDialog) {
-        SpendFlopDialog(
-            wallets = wallets,
-            from = spendFrom,
-            onFromChange = { spendFrom = it },
-            dest = spendDest,
-            onDestChange = { spendDest = it },
-            amount = spendAmount,
-            onAmountChange = { spendAmount = it },
-            error = spendError,
-            onDismiss = { showSpendDialog = false },
-            onSend = {
-                val dest = spendDest.trim()
-                val amt = spendAmount.replace(',', '.').toDoubleOrNull()
-                spendError = when {
-                    dest.isEmpty() -> "Alamat tujuan tidak boleh kosong"
-                    amt == null || amt <= 0.0 -> "Jumlah FLOP harus berupa angka lebih dari 0"
-                    else -> null
-                }
-                if (spendError == null && amt != null) {
-                    showSpendDialog = false
-                    scope.launch(Dispatchers.IO) {
-                        engine.manualOps.spendFlop(
-                            address = spendFrom.ifBlank { null },
-                            destAddress = dest,
-                            amountFlop = amt,
-                        )
-                    }
-                }
-            },
-        )
-    }
 }
 
-/**
- * Dialog "Kirim / Transfer FLOP" (v1.17.5, sebelumnya keliru berjudul
- * "Belanja FLOP"): pilih wallet sumber, alamat tujuan, jumlah FLOP.
- * BUKAN belanja — belanja = membeli sesi agent dari miner.
- */
-@Composable
-private fun SpendFlopDialog(
-    wallets: List<Wallet>,
-    from: String,
-    onFromChange: (String) -> Unit,
-    dest: String,
-    onDestChange: (String) -> Unit,
-    amount: String,
-    onAmountChange: (String) -> Unit,
-    error: String?,
-    onDismiss: () -> Unit,
-    onSend: () -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    val selected = wallets.firstOrNull { it.address == from }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Kirim / Transfer FLOP") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                MonoText(
-                    "Kirim FLOP dari wallet ke alamat lain. " +
-                        "Untuk membelanjakan FLOP ke miner, gunakan Belanja Miner " +
-                        "(sesi agent).",
-                    maxLines = 3,
-                )
-                if (wallets.isEmpty()) {
-                    MonoText(
-                        "Tidak ada wallet — buat dulu di tab Wallets.",
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 2,
-                    )
-                } else {
-                    ExposedDropdownMenuBox(
-                        expanded = menuOpen,
-                        onExpandedChange = { menuOpen = it },
-                    ) {
-                        OutlinedTextField(
-                            value = selected?.let { "#${it.id} ${it.address}" } ?: "",
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Wallet sumber") },
-                            trailingIcon = {
-                                Icon(Icons.Filled.ArrowDropDown, contentDescription = "Pilih wallet")
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
-                        )
-                        ExposedDropdownMenu(
-                            expanded = menuOpen,
-                            onDismissRequest = { menuOpen = false },
-                        ) {
-                            wallets.forEach { w ->
-                                DropdownMenuItem(
-                                    text = { MonoText("#${w.id} ${w.address}") },
-                                    onClick = {
-                                        menuOpen = false
-                                        onFromChange(w.address)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = dest,
-                    onValueChange = onDestChange,
-                    label = { Text("Alamat tujuan") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = amount,
-                    onValueChange = onAmountChange,
-                    label = { Text("Jumlah FLOP") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (error != null) {
-                    MonoText(
-                        error,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 2,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = onSend) { Text("Kirim") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
-        },
-    )
-}
 
 /**
  * Label Indonesia untuk kind operasi manual (faucet/spend/refill/balances).
