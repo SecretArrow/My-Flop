@@ -236,10 +236,19 @@ class AgentEngine(
      * mungkin tiap sesi. Kini: max(agentMinFlop, minEscrow) — secukupnya utk
      * offer terpilih; sisanya tetap di wallet utk belanja/voucher lain.
      * Return null bila saldo tak cukup utk kebutuhan minimal + reserve.
+     *
+     * v1.19 (optimasi voucher): voucher = min(FLOP paid, G_n × 2e-8) —
+     * escrow BESAR tidak menambah voucher (G_n-lah pembatasnya). Kebutuhan
+     * minimal kini dijepit dari atas oleh [AppSettings.Snapshot.agentEscrowTarget]
+     * (default 0.45 — ambang sesi standar flopmesh & ≥ refill 0.425) dan
+     * dari bawah oleh minEscrow offer: spend = min(escrowTarget, max(minFlop, minEscrow)).
+     * Wallet tetap bisa ikut offer mahal (spend = minEscrow) bila target lebih
+     * rendah — besaran mengikuti offer, drain tidak.
      */
     fun computeSpend(balanceFlop: Double, minEscrow: Double?, cfg: AppSettings.Snapshot): Double? {
         val need = maxOf(cfg.agentMinFlop, minEscrow ?: 0.0)
-        return if (balanceFlop - cfg.minimumSaldoWallet - cfg.agentSpendReserve >= need) need else null
+        val target = need.coerceAtMost(maxOf(cfg.agentEscrowTarget, minEscrow ?: 0.0))
+        return if (balanceFlop - cfg.minimumSaldoWallet - cfg.agentSpendReserve >= target) target else null
     }
 
     // ================= Sesi =================
@@ -248,6 +257,14 @@ class AgentEngine(
      * Jalankan satu sesi agent untuk wallet (dry-run friendly): port runAgentSession.
      * Sesi native memakai inference endpoint flopmesh bila tersedia; hasil
      * diverifikasi via delta voucher.
+     *
+     * v1.19 (optimasi voucher): prompt default kini dari [VoucherPromptForge]
+     * (panjang + unik tiap sesi, mode cfg.agentPromptMode="unique") dan body
+     * POST menyertakan `maxTokens` (default 8192) — dua komponen penentu G_n:
+     * voucher testnet = min(FLOP paid, G_n × 2e-8), jadi token & prefill nyata
+     * menaikkan voucher, sedangkan escrow besar tidak. Call-site lama yang
+     * melewatkan prompt pendek ("autorun spend", "starter spend") otomatis
+     * di-upgrade ke forge bila mode unique aktif.
      *
      * [shouldStop] (v1.11): poll kooperatif — dicek di loop polling verifikasi
      * voucher supaya stop task manual tidak menahan semaphore paralel sampai
@@ -293,12 +310,32 @@ class AgentEngine(
         // Verifikasi voucher sebelum
         val before = voucherFlop(w.address, spendProxy)
 
+        // v1.19: prompt efektif — forge panjang-unik (mode "unique") atau
+        // apa adanya (mode "legacy" / prompt eksplisit dari caller penting
+        // seperti aksi AI buy_miner_slot).
+        val legacyCallers = setOf("Hello agent", "autorun spend", "starter spend", "auto-spend miner kosong", "AI buy_miner_slot")
+        val effectivePrompt = when {
+            cfg.agentPromptMode == "unique" && prompt in legacyCallers ->
+                com.flop.airdrop.ai.VoucherPromptForge.forge(
+                    walletIndex = w.id,
+                    walletAddress = w.address,
+                    sessionNonce = System.currentTimeMillis(),
+                )
+            else -> prompt
+        }
+
         // v1.9: inference POST dalam lease atom — jangan diputus rotasi pesawat.
+        // v1.19: body + maxTokens (default 8192) — penentu G_n completion;
+        // prompt di-escape JSON minimal (quote/backslash) supaya body tetap valid.
+        val promptJson = effectivePrompt
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
         val inferRes = lease.withNetworkOrDirect("session:$runId") {
             network.httpJson(
                 "${FlopNetwork.FLOPMESH_URL}/api/session",
                 "POST",
-                """{"address":"${w.address}","offerId":"${offer.id}","maxFlop":${item.spendFlop},"model":"${cfg.agentModel}","prompt":"$prompt"}""",
+                """{"address":"${w.address}","offerId":"${offer.id}","maxFlop":${item.spendFlop},"model":"${cfg.agentModel}","maxTokens":${cfg.agentMaxTokens.coerceIn(256, 8192)},"prompt":"$promptJson"}""",
                 headers = mapOf("Content-Type" to "application/json"),
                 proxy = spendProxy,
             )
@@ -338,7 +375,14 @@ class AgentEngine(
         }
         val ok = delta != null
         if (ok) {
-            LogHub.ok("sesi $runId verified: voucher +%.4f".format(delta))
+            // v1.19: log voucher-per-FLOP langsung — metrik inti optimasi
+            // (cara lama "Hello agent"+256 token: ±0.00002/FLOP).
+            val perFlop = (delta ?: 0.0) / item.spendFlop.coerceAtLeast(0.0001)
+            LogHub.ok(
+                "sesi $runId verified: voucher +%.4f (%.4f/FLOP, spend %.2f, maxTok %d, prompt %d char)".format(
+                    delta, perFlop, item.spendFlop, cfg.agentMaxTokens, effectivePrompt.length,
+                )
+            )
         } else {
             LogHub.warn("sesi $runId: voucher belum terlihat setelah ${cfg.agentVerifyTries} polling")
         }

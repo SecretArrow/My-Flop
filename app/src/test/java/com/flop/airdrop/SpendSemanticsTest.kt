@@ -36,7 +36,9 @@ class SpendSemanticsTest {
     // v1.17.3: minimumSaldoWallet=0.0 eksplisit — test ini menguji SEMANTIK
     // spend murni (secukupnya vs drain); lantai saldo minimum 2 FLOP diuji
     // terpisah di MinimumSaldoAndProxyIndicatorTest.
-    private val cfg = AppSettings.Snapshot(minimumSaldoWallet = 0.0)
+    // v1.19: escrowTarget default 0.45 (plafon spend per sesi — voucher
+    // = min(paid, G_n×2e-8), escrow besar tak menambah voucher).
+    private val cfg = AppSettings.Snapshot(minimumSaldoWallet = 0.0, agentEscrowTarget = 0.45)
 
     /**
      * Instance AgentEngine dgn seluruh kolaborator mockk relaxed —
@@ -57,9 +59,11 @@ class SpendSemanticsTest {
     @Test
     fun `spend wallet kaya = kebutuhan minimal bukan drain`() {
         // Dulu: min(9.9, 9.9-0.1)=9.8 → drain hampir semua saldo.
-        // Kini: max(0.5, null)=0.5 — secukupnya.
+        // v1.12: max(0.5, null)=0.5 — secukupnya.
+        // v1.19: dijepit plafon escrowTarget 0.45 (offer lebih murah dari
+        // target → spend = target; voucher tak bertambah dengan escrow besar).
         val spend = engine().computeSpend(9.9, null, cfg)
-        assertEquals(0.5, spend!!, 1e-9)
+        assertEquals(0.45, spend!!, 1e-9)
     }
 
     @Test
@@ -70,10 +74,10 @@ class SpendSemanticsTest {
 
     @Test
     fun `spend null saat saldo kurang dari kebutuhan + reserve`() {
-        // saldo 0.55 - reserve 0.1 = 0.45 < need 0.5 → null (dulu juga null, tetap).
-        assertNull(engine().computeSpend(0.55, null, cfg))
-        // batas tepat: 0.6 - 0.1 = 0.5 >= 0.5 → lolos.
-        assertEquals(0.5, engine().computeSpend(0.6, null, cfg)!!, 1e-9)
+        // v1.19: target 0.45. saldo 0.5 - reserve 0.1 = 0.4 < 0.45 → null.
+        assertNull(engine().computeSpend(0.5, null, cfg))
+        // batas tepat: 0.56 - 0.1 = 0.46 >= 0.45 → lolos.
+        assertEquals(0.45, engine().computeSpend(0.56, null, cfg)!!, 1e-9)
     }
 
     // ================= 2. batas penawaran =================
@@ -112,7 +116,10 @@ class SpendSemanticsTest {
         val balance = 2.0
         val best = offers.sortedBy { it.minEscrow }.firstOrNull { it.minEscrow <= balance - cfg.agentSpendReserve }
         val spend = e.computeSpend(balance, best?.minEscrow, cfg)
-        assertEquals(0.5, spend!!, 1e-9) // lantai minFlop menang atas offer termurah — bukan 1.9 (drain)
+        // v1.19: offer 0.49 sedikit di atas plafon 0.45 → spend mengikuti
+        // offer (0.49), bukan lantai 0.5 dan bukan drain 1.9. Plafon hanya
+        // memotong bila need > max(target, minEscrow).
+        assertEquals(0.49, spend!!, 1e-9)
     }
 
     @Test

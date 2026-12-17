@@ -107,6 +107,13 @@ class AppSettings(private val context: Context) {
         val agentModel = stringPreferencesKey("agent_model")
         val agentOfferMaxEscrow = doublePreferencesKey("agent_offer_max_escrow")
         val agentMinFlop = doublePreferencesKey("agent_min_flop")
+        // ===== v1.19: optimasi voucher (G_n) =====
+        /** Mode prompt sesi: "unique" (forge panjang-unik) | "legacy" (Hello agent). */
+        val agentPromptMode = stringPreferencesKey("agent_prompt_mode")
+        /** Maks completion token per sesi (default 8192 — sebelumnya 256 bawaan SDK). */
+        val agentMaxTokens = intPreferencesKey("agent_max_tokens")
+        /** Target escrow per sesi: pas min offer legal (0.45+) — bukan drain. */
+        val agentEscrowTarget = doublePreferencesKey("agent_escrow_target")
         val agentSpendReserve = doublePreferencesKey("agent_spend_reserve")
         /** v1.17.3: batas minimum saldo per wallet yang TIDAK BOLEH dipakai
          *  ( belanja/transfer/agent tidak boleh turunkan saldo di bawah ini ). */
@@ -267,6 +274,16 @@ class AppSettings(private val context: Context) {
         /** v1.5: default diturunkan 4.5 → 0.5 — wallet low-balance tetap bisa
          *  belanja bila ada miner/offer yang cocok (mis. escrow 0.5 FLOP). */
         val agentMinFlop: Double = 0.5,
+        // ===== v1.19: optimasi voucher (G_n) =====
+        /** "unique" = forge prompt panjang-unik (default) | "legacy" = Hello agent. */
+        val agentPromptMode: String = "unique",
+        /** Maks completion token per sesi. 8192 = contoh resmi flopmesh;
+         *  sebelumnya SDK default 256 → G_n (dan voucher) mini. */
+        val agentMaxTokens: Int = 8192,
+        /** Target escrow per sesi (FLOP). Voucher = min(paid, G_n×2e-8) —
+         *  escrow besar TIDAK menambah voucher; 0.45 = ambang sesi standar
+         *  flopmesh & ≥ refill 0.425. Sisa saldo utk sesi berikutnya. */
+        val agentEscrowTarget: Double = 0.45,
         val agentSpendReserve: Double = 0.1,
         /** v1.17.3: saldo minimum per wallet yang tidak boleh dipakai (dipakai
          *  oleh jalur spend manual, agent, miner-watch: wallet di bawah nilai
@@ -441,6 +458,9 @@ class AppSettings(private val context: Context) {
             agentModel = p[Keys.agentModel] ?: "qwen/qwen3-14b",
             agentOfferMaxEscrow = p[Keys.agentOfferMaxEscrow] ?: 2.0,
             agentMinFlop = p[Keys.agentMinFlop] ?: 0.5,
+            agentPromptMode = p[Keys.agentPromptMode] ?: "unique",
+            agentMaxTokens = p[Keys.agentMaxTokens] ?: 8192,
+            agentEscrowTarget = p[Keys.agentEscrowTarget] ?: 0.45,
             agentSpendReserve = p[Keys.agentSpendReserve] ?: 0.1,
             minimumSaldoWallet = p[Keys.minimumSaldoWallet] ?: 2.0,
             agentRepeatSec = p[Keys.agentRepeatSec] ?: 86400,
@@ -590,6 +610,10 @@ class AppSettings(private val context: Context) {
     suspend fun setOneSeedPerWallet(v: Boolean) = set(Keys.oneSeedPerWallet, v)
     suspend fun setAgentOfferMaxEscrow(v: Double) = set(Keys.agentOfferMaxEscrow, v)
     suspend fun setAgentMinFlop(v: Double) = set(Keys.agentMinFlop, v)
+    // ===== v1.19: optimasi voucher (G_n) =====
+    suspend fun setAgentPromptMode(v: String) = set(Keys.agentPromptMode, v)
+    suspend fun setAgentMaxTokens(v: Int) = set(Keys.agentMaxTokens, v)
+    suspend fun setAgentEscrowTarget(v: Double) = set(Keys.agentEscrowTarget, v)
     suspend fun setMinimumSaldoWallet(v: Double) = set(Keys.minimumSaldoWallet, v)
     suspend fun setRequestTimeoutSec(v: Double) = set(Keys.requestTimeoutSec, v)
     suspend fun setMinerWatchEnabled(v: Boolean) = set(Keys.minerWatchEnabled, v)

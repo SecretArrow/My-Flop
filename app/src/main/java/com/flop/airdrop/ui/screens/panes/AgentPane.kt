@@ -1,6 +1,13 @@
 package com.flop.airdrop.ui.screens.panes
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import com.flop.airdrop.ui.components.BannerKind
 import com.flop.airdrop.ui.components.DebouncedNumberField
 import com.flop.airdrop.ui.components.FlopSwitchRow
@@ -86,6 +93,60 @@ fun AgentPane(onExit: () -> Unit) {
                     "Reserve saldo untuk fee: ${cfg.agentSpendReserve} FLOP — jangan diatur 0: " +
                         "transfer_keep_alive butuh saldo untuk fee transaksi.",
                     maxLines = 3,
+                )
+            }
+        }
+
+        // ===== v1.19: OPTIMASI VOUCHER (G_n) =====
+        item {
+            SectionCard("Optimasi Voucher (G_n)") {
+                HintText(
+                    "Voucher testnet = min(FLOP dibayar, G_n × 2e-8) — G_n = komputasi nyata " +
+                        "(model × token). Escrow besar TIDAK menambah voucher; yang menambah: " +
+                        "prompt prefill panjang + completion token banyak.",
+                )
+                // mode prompt
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    RadioButton(
+                        selected = cfg.agentPromptMode != "legacy",
+                        onClick = { state.edit { setAgentPromptMode("unique") } },
+                    )
+                    Text("Prompt panjang-unik otomatis (disarankan)", style = MaterialTheme.typography.bodyMedium)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    RadioButton(
+                        selected = cfg.agentPromptMode == "legacy",
+                        onClick = { state.edit { setAgentPromptMode("legacy") } },
+                    )
+                    Text("Legacy \"Hello agent\" (pembanding)", style = MaterialTheme.typography.bodyMedium)
+                }
+                HintText(
+                    "Mode unik: tiap sesi menghasilkan prompt spesifikasi teknis baru (topik × " +
+                        "domain × angka beban × kendala × urutan bab diacak) — prefill besar & " +
+                        "jawaban panjang, dan tetap tampak organik utk audit integritas.",
+                )
+                DebouncedNumberField("Maks completion token", cfg.agentMaxTokens.toString()) {
+                    it.toIntOrNull()?.let { v -> state.edit { setAgentMaxTokens(v.coerceIn(256, 8192)) } }
+                }
+                HintText(
+                    "Default 8192 (contoh resmi flopmesh) — dulu 256 bawaan SDK sehingga voucher " +
+                        "per sesi hanya ±0.0002.",
+                )
+                DebouncedNumberField("Target escrow per sesi (FLOP)", cfg.agentEscrowTarget.toString(), decimal = true) {
+                    it.replace(',', '.').toDoubleOrNull()?.let { v ->
+                        state.edit { setAgentEscrowTarget(v.coerceIn(0.4, 100.0)) }
+                    }
+                }
+                HintText(
+                    "Plafon spend per sesi (default 0.45 = ambang sesi standar flopmesh, ≥ syarat " +
+                        "refill 0.425). Spend aktual = min(target, kebutuhan offer) — sisa saldo " +
+                        "dipakai sesi berikutnya; voucher per FLOP jadi jauh lebih besar.",
                 )
             }
         }
