@@ -1,0 +1,36 @@
+<variant
+    name="release"
+    package="com.flop.airdrop"
+    minSdkVersion="26"
+    targetSdkVersion="35"
+    mergedManifest="build-lite/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml"
+    manifestMergeReport="build-lite/outputs/logs/manifest-merger-release-report.txt"
+    proguardFiles="build-lite/intermediates/default_proguard_files/global/proguard-android-optimize.txt-8.7.3:proguard-rules.pro"
+    partialResultsDir="build-lite/intermediates/lint_vital_partial_results/release/lintVitalAnalyzeRelease/out">
+  <buildFeatures
+      namespacing="REQUIRED"/>
+  <sourceProviders>
+    <sourceProvider
+        manifests="src/main/AndroidManifest.xml"
+        javaDirectories="src/main/java:src/release/java:src/main/kotlin:src/release/kotlin"
+        resDirectories="src/main/res:src/release/res"
+        assetsDirectories="src/main/assets:src/release/assets"/>
+  </sourceProviders>
+  <testSourceProviders>
+  </testSourceProviders>
+  <testFixturesSourceProviders>
+  </testFixturesSourceProviders>
+  <manifestPlaceholders>
+    <placeholder
+        name="appLabel"
+        value="My Flop Lite" />
+  </manifestPlaceholders>
+  <artifact
+      classOutputs="build-lite/intermediates/javac/release/compileReleaseJavaWithJavac/classes:build-lite/tmp/kotlin-classes/release:build-lite/kotlinToolingMetadata:build-lite/intermediates/compile_and_runtime_not_namespaced_r_class_jar/release/processReleaseResources/R.jar"
+      type="MAIN"
+      applicationId="com.flop.airdrop.lite"
+      generatedSourceFolders="build-lite/generated/ap_generated_sources/release/out:build-lite/generated/source/buildConfig/release"
+      generatedResourceFolders="build-lite/generated/res/resValues/release"
+      desugaredMethodsFiles="/home/z/.gradle/caches/8.9/transforms/67394df75ba123a2d2739456cb3c763b/transformed/D8BackportedDesugaredMethods.txt">
+  </artifact>
+</variant>

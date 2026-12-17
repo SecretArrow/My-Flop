@@ -5,6 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+import java.io.File
+
 android {
     namespace = "com.flop.airdrop"
     compileSdk = 35
@@ -15,17 +17,40 @@ android {
     val keyAliasVal = System.getenv("FLOP_KEY_ALIAS") ?: "flop"
     val keyPw = System.getenv("FLOP_KEY_PASSWORD") ?: "flopandroid"
 
+    // v1.19.2: VARIAN LITE — build tanpa fitur root/su (`gradle -PFLOP_LITE=true`).
+    // Perbedaan vs full:
+    //  - applicationId "com.flop.airdrop.lite" → bisa terpasang BERDAMPINGAN
+    //    dengan versi full (data/DataStore terpisah karena beda appId).
+    //  - BuildConfig.ROOT_VARIANT = true → RootShellTransport tidak pernah
+    //    mengeksekusi `su` (probe selalu false); UI root (chip "Root (su)",
+    //    section Root di Diagnostics) disembunyikan.
+    //  - Label launcher "My Flop Lite" (manifestPlaceholder) + versionName
+    //    berakhiran "-lite".
+    //  - Build directory terpisah (app/build-lite) agar artifact full & lite
+    //    tidak saling menimpa saat keduanya dibangun di CI yang sama.
+    val lite = (project.findProperty("FLOP_LITE") as? String)?.toBooleanStrictOrNull() ?: false
+
+    if (lite) {
+        project.buildDir = File(rootProject.projectDir, "app/build-lite")
+    }
+
     defaultConfig {
-        applicationId = "com.flop.airdrop"
+        applicationId = if (lite) "com.flop.airdrop.lite" else "com.flop.airdrop"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "1.19.1"
+        versionCode = 36
+        versionName = if (lite) "1.19.2-lite" else "1.19.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // FLOP_AUTO_MINER_SPEND (default true): automatic miner monitoring &
         // spending aktif tanpa perlu konfigurasi; env menimpa saat build.
         buildConfigField("boolean", "AUTO_MINER_SPEND", System.getenv("FLOP_AUTO_MINER_SPEND") ?: "true")
+        // v1.19.2: true → varian lite (fitur root/su dinonaktifkan penuh).
+        buildConfigField("boolean", "ROOT_VARIANT", lite.toString())
+
+        // v1.19.2: label launcher via placeholder — "My Flop Lite" di varian
+        // lite, "My Flop" di full (manifest android:label="${appLabel}").
+        manifestPlaceholders["appLabel"] = if (lite) "My Flop Lite" else "My Flop"
     }
 
     signingConfigs {

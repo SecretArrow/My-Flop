@@ -1,0 +1,323 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.flop.airdrop.lite"
+    android:versionCode="36"
+    android:versionName="1.19.2-lite" >
+
+    <uses-sdk
+        android:minSdkVersion="26"
+        android:targetSdkVersion="35" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!--
+         v1.12.1: dataSync salah untuk worker berhari-hari — kuota 6 jam/24 jam
+         (Android 15) + larangan start dari BOOT_COMPLETED (Android 15) +
+         crash ForegroundServiceDidNotStopInTimeException tanpa onTimeout().
+         Ganti specialUse (Android 14+): tidak kenal kuota 6 jam, TIDAK termasuk
+         daftar tipe yang diblokir dari BOOT_COMPLETED (behavior-changes-15).
+         Permission FOREGROUND_SERVICE_SPECIAL_USE menggantikan DATA_SYNC
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <permission
+        android:name="com.flop.airdrop.lite.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="com.flop.airdrop.lite.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+
+    <application
+        android:name="com.flop.airdrop.FlopApp"
+        android:allowBackup="false"
+        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
+        android:extractNativeLibs="false"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="My Flop Lite"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Flop" >
+        <activity
+            android:name="com.flop.airdrop.ui.MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" >
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="com.flop.airdrop.ui.ProxyEditorActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name="com.flop.airdrop.ui.SettingsItemActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- v1.6.0: detail satu wallet (stats + aksi per wallet) dari tab Wallets. -->
+        <activity
+            android:name="com.flop.airdrop.ui.WalletDetailActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!--
+             v1.14.3: export wallet ke file (mode + penyimpanan & izin) — dibuka
+             dari kebab menu tab Wallets; juga dipakai flow backup wajib
+             (extra flow=overwrite-backup) sebelum menimpa wallet via Generate.
+        -->
+        <activity
+            android:name="com.flop.airdrop.ui.WalletExportActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!--
+             v1.14.3: import wallet dari file (SAF) / teks — dibuka dari kebab
+             menu tab Wallets; setResult(RESULT_OK) saat ada wallet baru.
+        -->
+        <activity
+            android:name="com.flop.airdrop.ui.WalletImportActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!--
+             v1.17.2: detail pesan log lengkap (tanpa dipotong) — dibuka dari
+             klik baris log di tab Log / Aktivitas Terakhir dashboard.
+        -->
+        <activity
+            android:name="com.flop.airdrop.ui.LogDetailActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!--
+             v1.12.1: specialUse (bukan dataSync) — worker dirancang jalan
+             berhari-hari; dataSync kena kuota 6 jam/24 jam di Android 15
+             (onTimeout → wajib stopSelf cepat) dan DILARANG dimulai dari
+             BOOT_COMPLETED. specialUse tidak punya kuota waktu dan tidak
+             termasuk daftar tipe yang diblokir dari BOOT_COMPLETED.
+             Runtime: promoteForeground() memakai SPECIAL_USE di API 34+,
+             fallback ke tanpa type di 26-33 (guard Build.VERSION).
+             Subtype wajib di bawah ini dilihat review Play Console.
+        -->
+        <service
+            android:name="com.flop.airdrop.service.FlopWorkerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse" >
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="continuous_airdrop_worker" />
+        </service>
+
+        <!--
+             v1.9: AccessibilityService NATIVE untuk toggle Mode Pesawat.
+             Deklarasi lengkap + benar (akar masalah lama v1.6: exported=false
+             → sistem tak bisa bind → service tak pernah muncul/aktif di
+             Settings > Accessibility):
+             - exported=true + permission BIND_ACCESSIBILITY_SERVICE → hanya
+               sistem Android yang boleh bind (aman, bukan dibuka ke app lain).
+             - intent-filter android.accessibilityservice.AccessibilityService
+               → sistem mengenali service ini sebagai accessibility service dan
+               menampilkannya di Settings → Accessibility → Downloaded apps.
+             - meta-data android.accessibilityservice + resource config XML
+               → konfigurasi capability service (gestures + window content).
+             - label "My Flop (Mode Pesawat)" → nama yang user cari di daftar
+               Accessibility; activity AndroidManifest tidak diperlukan lagi.
+             - enableOnBackInvokedCallback & package app com.flop.airdrop: ada
+               di final APK (debug suffix .debug juga tetap ter-register —
+               setiap varian build menghasilkan service ter-install sendiri).
+        -->
+        <service
+            android:name="com.flop.airdrop.service.AirplaneAccessibilityService"
+            android:exported="true"
+            android:label="My Flop (Mode Pesawat)"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" >
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/airplane_accessibility_config" />
+        </service>
+
+        <receiver
+            android:name="com.flop.airdrop.service.BootReceiver"
+            android:exported="true" >
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <!--
+                     v1.12.1: quickboot (HTC/Xiaomi/AOSP quick boot) — tanpa ini
+                     reboot cepat tidak memicu autostart (temuan P2-9).
+                -->
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+             v1.12.1: WorkManager kini benar-benar dipakai (BootAutostartWorker
+             sebagai fallback start FGS dari boot, temuan P0-2/P1-8). Blok
+             <provider> yang me-remove WorkManagerInitializer HARUS hilang
+             supaya androidx.startup meng-initialize WorkManager otomatis —
+             tidak ada pemanggil WorkManager.initialize manual di kode.
+        -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="com.flop.airdrop.lite.androidx-startup"
+            android:exported="false" >
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup" />
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                android:value="androidx.startup" />
+            <meta-data
+                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+                android:value="androidx.startup" />
+            <meta-data
+                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+                android:value="androidx.startup" />
+        </provider>
+
+        <service
+            android:name="androidx.work.impl.background.systemalarm.SystemAlarmService"
+            android:directBootAware="false"
+            android:enabled="@bool/enable_system_alarm_service_default"
+            android:exported="false" />
+        <service
+            android:name="androidx.work.impl.background.systemjob.SystemJobService"
+            android:directBootAware="false"
+            android:enabled="@bool/enable_system_job_service_default"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:directBootAware="false"
+            android:enabled="@bool/enable_system_foreground_service_default"
+            android:exported="false" />
+
+        <receiver
+            android:name="androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver"
+            android:directBootAware="false"
+            android:enabled="true"
+            android:exported="false" />
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryChargingProxy"
+            android:directBootAware="false"
+            android:enabled="false"
+            android:exported="false" >
+            <intent-filter>
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryNotLowProxy"
+            android:directBootAware="false"
+            android:enabled="false"
+            android:exported="false" >
+            <intent-filter>
+                <action android:name="android.intent.action.BATTERY_OKAY" />
+                <action android:name="android.intent.action.BATTERY_LOW" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$StorageNotLowProxy"
+            android:directBootAware="false"
+            android:enabled="false"
+            android:exported="false" >
+            <intent-filter>
+                <action android:name="android.intent.action.DEVICE_STORAGE_LOW" />
+                <action android:name="android.intent.action.DEVICE_STORAGE_OK" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$NetworkStateProxy"
+            android:directBootAware="false"
+            android:enabled="false"
+            android:exported="false" >
+            <intent-filter>
+                <action android:name="android.net.conn.CONNECTIVITY_CHANGE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.RescheduleReceiver"
+            android:directBootAware="false"
+            android:enabled="false"
+            android:exported="false" >
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.ConstraintProxyUpdateReceiver"
+            android:directBootAware="false"
+            android:enabled="@bool/enable_system_alarm_service_default"
+            android:exported="false" >
+            <intent-filter>
+                <action android:name="androidx.work.impl.background.systemalarm.UpdateProxies" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.diagnostics.DiagnosticsReceiver"
+            android:directBootAware="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.DUMP" >
+            <intent-filter>
+                <action android:name="androidx.work.diagnostics.REQUEST_DIAGNOSTICS" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name="androidx.room.MultiInstanceInvalidationService"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <receiver
+            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            android:directBootAware="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.DUMP" >
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

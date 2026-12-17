@@ -99,6 +99,12 @@ class RootShellTransport(private val appContext: Context) : AirplaneTransport {
     private enum class RootState { UNKNOWN, AVAILABLE, DENIED }
 
     override suspend fun probe(): Boolean {
+        // v1.19.2: varian LITE — tanpa fitur root/su. JANGAN eksekusi binary
+        // `su` sama sekali (probe pun tidak) — transport ini selalu unavailable.
+        if (com.flop.airdrop.BuildConfig.ROOT_VARIANT) {
+            rootState = RootState.DENIED
+            return false
+        }
         val now = System.currentTimeMillis()
         when (rootState) {
             RootState.AVAILABLE -> return true
@@ -173,6 +179,10 @@ class RootShellTransport(private val appContext: Context) : AirplaneTransport {
     }
 
     override fun describe(): String {
+        // v1.19.2: varian lite — transport root tidak tersedia by design.
+        if (com.flop.airdrop.BuildConfig.ROOT_VARIANT) {
+            return "Root: tidak tersedia (varian Lite — tanpa fitur root/su) — pesawat ${currentState().name}"
+        }
         val s = when (rootState) {
             RootState.UNKNOWN -> "belum dicek"
             RootState.AVAILABLE -> "tersedia (grant su OK)"

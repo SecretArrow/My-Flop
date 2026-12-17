@@ -1,0 +1,559 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.flop.airdrop.lite"
+4    android:versionCode="36"
+5    android:versionName="1.19.2-lite" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="35" />
+10
+11    <uses-permission android:name="android.permission.INTERNET" />
+11-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:5:5-67
+11-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:5:22-64
+12    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+12-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:6:5-79
+12-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:6:22-76
+13    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+13-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:7:5-77
+13-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:7:22-74
+14    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+14-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:8:5-77
+14-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:8:22-74
+15    <!--
+16         v1.12.1: dataSync salah untuk worker berhari-hari — kuota 6 jam/24 jam
+17         (Android 15) + larangan start dari BOOT_COMPLETED (Android 15) +
+18         crash ForegroundServiceDidNotStopInTimeException tanpa onTimeout().
+19         Ganti specialUse (Android 14+): tidak kenal kuota 6 jam, TIDAK termasuk
+20         daftar tipe yang diblokir dari BOOT_COMPLETED (behavior-changes-15).
+21         Permission FOREGROUND_SERVICE_SPECIAL_USE menggantikan DATA_SYNC
+22    -->
+23    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+23-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:15:5-89
+23-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:15:22-86
+24    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+24-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:16:5-81
+24-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:16:22-78
+25    <uses-permission android:name="android.permission.WAKE_LOCK" />
+25-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:17:5-68
+25-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:17:22-65
+26    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+26-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:18:5-95
+26-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:18:22-92
+27    <uses-permission
+27-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:19:5-20:38
+28        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+28-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:19:22-78
+29        android:maxSdkVersion="29" />
+29-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:20:9-35
+30    <uses-permission
+30-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:21:5-22:38
+31        android:name="android.permission.READ_EXTERNAL_STORAGE"
+31-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:21:22-77
+32        android:maxSdkVersion="32" />
+32-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:22:9-35
+33    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+33-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:23:5-24:40
+33-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:23:22-79
+34
+35    <permission
+35-->[androidx.core:core:1.15.0] /home/z/.gradle/caches/8.9/transforms/b49aa9e551912ea674412c2c83aab36e/transformed/core-1.15.0/AndroidManifest.xml:22:5-24:47
+36        android:name="com.flop.airdrop.lite.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+36-->[androidx.core:core:1.15.0] /home/z/.gradle/caches/8.9/transforms/b49aa9e551912ea674412c2c83aab36e/transformed/core-1.15.0/AndroidManifest.xml:23:9-81
+37        android:protectionLevel="signature" />
+37-->[androidx.core:core:1.15.0] /home/z/.gradle/caches/8.9/transforms/b49aa9e551912ea674412c2c83aab36e/transformed/core-1.15.0/AndroidManifest.xml:24:9-44
+38
+39    <uses-permission android:name="com.flop.airdrop.lite.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+39-->[androidx.core:core:1.15.0] /home/z/.gradle/caches/8.9/transforms/b49aa9e551912ea674412c2c83aab36e/transformed/core-1.15.0/AndroidManifest.xml:26:5-97
+39-->[androidx.core:core:1.15.0] /home/z/.gradle/caches/8.9/transforms/b49aa9e551912ea674412c2c83aab36e/transformed/core-1.15.0/AndroidManifest.xml:26:22-94
+40
+41    <application
+42        android:name="com.flop.airdrop.FlopApp"
+42-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:27:9-32
+43        android:allowBackup="false"
+43-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:28:9-36
+44        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+44-->[androidx.core:core:1.15.0] /home/z/.gradle/caches/8.9/transforms/b49aa9e551912ea674412c2c83aab36e/transformed/core-1.15.0/AndroidManifest.xml:28:18-86
+45        android:dataExtractionRules="@xml/data_extraction_rules"
+45-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:29:9-65
+46        android:enableOnBackInvokedCallback="true"
+46-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:35:9-51
+47        android:extractNativeLibs="false"
+48        android:fullBackupContent="false"
+48-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:30:9-42
+49        android:icon="@mipmap/ic_launcher"
+49-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:31:9-43
+50        android:label="My Flop Lite"
+50-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:32:9-36
+51        android:supportsRtl="true"
+51-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:33:9-35
+52        android:theme="@style/Theme.Flop" >
+52-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:34:9-42
+53        <activity
+53-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:37:9-47:20
+54            android:name="com.flop.airdrop.ui.MainActivity"
+54-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:38:13-44
+55            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+55-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:42:13-94
+56            android:exported="true"
+56-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:39:13-36
+57            android:launchMode="singleTop"
+57-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:40:13-43
+58            android:windowSoftInputMode="adjustResize" >
+58-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:41:13-55
+59            <intent-filter>
+59-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:43:13-46:29
+60                <action android:name="android.intent.action.MAIN" />
+60-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:44:17-69
+60-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:44:25-66
+61
+62                <category android:name="android.intent.category.LAUNCHER" />
+62-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:45:17-77
+62-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:45:27-74
+63            </intent-filter>
+64        </activity>
+65        <activity
+65-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:49:9-53:97
+66            android:name="com.flop.airdrop.ui.ProxyEditorActivity"
+66-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:50:13-51
+67            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+67-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:53:13-94
+68            android:exported="false"
+68-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:51:13-37
+69            android:windowSoftInputMode="adjustResize" />
+69-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:52:13-55
+70        <activity
+70-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:55:9-59:97
+71            android:name="com.flop.airdrop.ui.SettingsItemActivity"
+71-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:56:13-52
+72            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+72-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:59:13-94
+73            android:exported="false"
+73-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:57:13-37
+74            android:windowSoftInputMode="adjustResize" />
+74-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:58:13-55
+75
+76        <!-- v1.6.0: detail satu wallet (stats + aksi per wallet) dari tab Wallets. -->
+77        <activity
+77-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:62:9-66:97
+78            android:name="com.flop.airdrop.ui.WalletDetailActivity"
+78-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:63:13-52
+79            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+79-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:66:13-94
+80            android:exported="false"
+80-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:64:13-37
+81            android:windowSoftInputMode="adjustResize" />
+81-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:65:13-55
+82
+83        <!--
+84             v1.14.3: export wallet ke file (mode + penyimpanan & izin) — dibuka
+85             dari kebab menu tab Wallets; juga dipakai flow backup wajib
+86             (extra flow=overwrite-backup) sebelum menimpa wallet via Generate.
+87        -->
+88        <activity
+88-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:71:9-75:97
+89            android:name="com.flop.airdrop.ui.WalletExportActivity"
+89-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:72:13-52
+90            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+90-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:75:13-94
+91            android:exported="false"
+91-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:73:13-37
+92            android:windowSoftInputMode="adjustResize" />
+92-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:74:13-55
+93
+94        <!--
+95             v1.14.3: import wallet dari file (SAF) / teks — dibuka dari kebab
+96             menu tab Wallets; setResult(RESULT_OK) saat ada wallet baru.
+97        -->
+98        <activity
+98-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:79:9-83:97
+99            android:name="com.flop.airdrop.ui.WalletImportActivity"
+99-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:80:13-52
+100            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+100-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:83:13-94
+101            android:exported="false"
+101-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:81:13-37
+102            android:windowSoftInputMode="adjustResize" />
+102-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:82:13-55
+103
+104        <!--
+105             v1.17.2: detail pesan log lengkap (tanpa dipotong) — dibuka dari
+106             klik baris log di tab Log / Aktivitas Terakhir dashboard.
+107        -->
+108        <activity
+108-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:87:9-91:97
+109            android:name="com.flop.airdrop.ui.LogDetailActivity"
+109-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:88:13-49
+110            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+110-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:91:13-94
+111            android:exported="false"
+111-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:89:13-37
+112            android:windowSoftInputMode="adjustResize" />
+112-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:90:13-55
+113
+114        <!--
+115             v1.12.1: specialUse (bukan dataSync) — worker dirancang jalan
+116             berhari-hari; dataSync kena kuota 6 jam/24 jam di Android 15
+117             (onTimeout → wajib stopSelf cepat) dan DILARANG dimulai dari
+118             BOOT_COMPLETED. specialUse tidak punya kuota waktu dan tidak
+119             termasuk daftar tipe yang diblokir dari BOOT_COMPLETED.
+120             Runtime: promoteForeground() memakai SPECIAL_USE di API 34+,
+121             fallback ke tanpa type di 26-33 (guard Build.VERSION).
+122             Subtype wajib di bawah ini dilihat review Play Console.
+123        -->
+124        <service
+124-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:101:9-108:19
+125            android:name="com.flop.airdrop.service.FlopWorkerService"
+125-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:102:13-54
+126            android:exported="false"
+126-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:103:13-37
+127            android:foregroundServiceType="specialUse" >
+127-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:104:13-55
+128            <property
+128-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:105:13-107:61
+129                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+129-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:106:17-76
+130                android:value="continuous_airdrop_worker" />
+130-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:107:17-58
+131        </service>
+132
+133        <!--
+134             v1.9: AccessibilityService NATIVE untuk toggle Mode Pesawat.
+135             Deklarasi lengkap + benar (akar masalah lama v1.6: exported=false
+136             → sistem tak bisa bind → service tak pernah muncul/aktif di
+137             Settings > Accessibility):
+138             - exported=true + permission BIND_ACCESSIBILITY_SERVICE → hanya
+139               sistem Android yang boleh bind (aman, bukan dibuka ke app lain).
+140             - intent-filter android.accessibilityservice.AccessibilityService
+141               → sistem mengenali service ini sebagai accessibility service dan
+142               menampilkannya di Settings → Accessibility → Downloaded apps.
+143             - meta-data android.accessibilityservice + resource config XML
+144               → konfigurasi capability service (gestures + window content).
+145             - label "My Flop (Mode Pesawat)" → nama yang user cari di daftar
+146               Accessibility; activity AndroidManifest tidak diperlukan lagi.
+147             - enableOnBackInvokedCallback & package app com.flop.airdrop: ada
+148               di final APK (debug suffix .debug juga tetap ter-register —
+149               setiap varian build menghasilkan service ter-install sendiri).
+150        -->
+151        <service
+151-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:126:9-137:19
+152            android:name="com.flop.airdrop.service.AirplaneAccessibilityService"
+152-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:127:13-65
+153            android:exported="true"
+153-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:128:13-36
+154            android:label="My Flop (Mode Pesawat)"
+154-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:129:13-51
+155            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" >
+155-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:130:13-79
+156            <intent-filter>
+156-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:131:13-133:29
+157                <action android:name="android.accessibilityservice.AccessibilityService" />
+157-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:132:17-92
+157-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:132:25-89
+158            </intent-filter>
+159
+160            <meta-data
+160-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:134:13-136:73
+161                android:name="android.accessibilityservice"
+161-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:135:17-60
+162                android:resource="@xml/airplane_accessibility_config" />
+162-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:136:17-70
+163        </service>
+164
+165        <receiver
+165-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:139:9-150:20
+166            android:name="com.flop.airdrop.service.BootReceiver"
+166-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:140:13-49
+167            android:exported="true" >
+167-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:141:13-36
+168            <intent-filter>
+168-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:142:13-149:29
+169                <action android:name="android.intent.action.BOOT_COMPLETED" />
+169-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:143:17-79
+169-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:143:25-76
+170                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+170-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:144:17-84
+170-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:144:25-81
+171                <!--
+172                     v1.12.1: quickboot (HTC/Xiaomi/AOSP quick boot) — tanpa ini
+173                     reboot cepat tidak memicu autostart (temuan P2-9).
+174                -->
+175                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+175-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:147:17-82
+175-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:147:25-79
+176                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+176-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:148:17-82
+176-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:148:25-79
+177            </intent-filter>
+178        </receiver>
+179
+180        <!--
+181             v1.12.1: WorkManager kini benar-benar dipakai (BootAutostartWorker
+182             sebagai fallback start FGS dari boot, temuan P0-2/P1-8). Blok
+183             <provider> yang me-remove WorkManagerInitializer HARUS hilang
+184             supaya androidx.startup meng-initialize WorkManager otomatis —
+185             tidak ada pemanggil WorkManager.initialize manual di kode.
+186        -->
+187        <provider
+187-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:29:9-37:20
+188            android:name="androidx.startup.InitializationProvider"
+188-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:30:13-67
+189            android:authorities="com.flop.airdrop.lite.androidx-startup"
+189-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:31:13-68
+190            android:exported="false" >
+190-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:32:13-37
+191            <meta-data
+191-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:34:13-36:52
+192                android:name="androidx.work.WorkManagerInitializer"
+192-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:35:17-68
+193                android:value="androidx.startup" />
+193-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:36:17-49
+194            <meta-data
+194-->[androidx.emoji2:emoji2:1.3.0] /home/z/.gradle/caches/8.9/transforms/c6411e28a07ee30e5365a579d7a72671/transformed/emoji2-1.3.0/AndroidManifest.xml:29:13-31:52
+195                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+195-->[androidx.emoji2:emoji2:1.3.0] /home/z/.gradle/caches/8.9/transforms/c6411e28a07ee30e5365a579d7a72671/transformed/emoji2-1.3.0/AndroidManifest.xml:30:17-75
+196                android:value="androidx.startup" />
+196-->[androidx.emoji2:emoji2:1.3.0] /home/z/.gradle/caches/8.9/transforms/c6411e28a07ee30e5365a579d7a72671/transformed/emoji2-1.3.0/AndroidManifest.xml:31:17-49
+197            <meta-data
+197-->[androidx.lifecycle:lifecycle-process:2.8.7] /home/z/.gradle/caches/8.9/transforms/91ebb6f4cd2963d2f83ffae2513f39ad/transformed/lifecycle-process-2.8.7/AndroidManifest.xml:29:13-31:52
+198                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+198-->[androidx.lifecycle:lifecycle-process:2.8.7] /home/z/.gradle/caches/8.9/transforms/91ebb6f4cd2963d2f83ffae2513f39ad/transformed/lifecycle-process-2.8.7/AndroidManifest.xml:30:17-78
+199                android:value="androidx.startup" />
+199-->[androidx.lifecycle:lifecycle-process:2.8.7] /home/z/.gradle/caches/8.9/transforms/91ebb6f4cd2963d2f83ffae2513f39ad/transformed/lifecycle-process-2.8.7/AndroidManifest.xml:31:17-49
+200            <meta-data
+200-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:29:13-31:52
+201                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+201-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:30:17-85
+202                android:value="androidx.startup" />
+202-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:31:17-49
+203        </provider>
+204
+205        <service
+205-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:39:9-45:35
+206            android:name="androidx.work.impl.background.systemalarm.SystemAlarmService"
+206-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:40:13-88
+207            android:directBootAware="false"
+207-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:41:13-44
+208            android:enabled="@bool/enable_system_alarm_service_default"
+208-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:42:13-72
+209            android:exported="false" />
+209-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:43:13-37
+210        <service
+210-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:46:9-52:35
+211            android:name="androidx.work.impl.background.systemjob.SystemJobService"
+211-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:47:13-84
+212            android:directBootAware="false"
+212-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:48:13-44
+213            android:enabled="@bool/enable_system_job_service_default"
+213-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:49:13-70
+214            android:exported="true"
+214-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:50:13-36
+215            android:permission="android.permission.BIND_JOB_SERVICE" />
+215-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:51:13-69
+216        <service
+216-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:53:9-59:35
+217            android:name="androidx.work.impl.foreground.SystemForegroundService"
+217-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:54:13-81
+218            android:directBootAware="false"
+218-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:55:13-44
+219            android:enabled="@bool/enable_system_foreground_service_default"
+219-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:56:13-77
+220            android:exported="false" />
+220-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:57:13-37
+221
+222        <receiver
+222-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:61:9-66:35
+223            android:name="androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver"
+223-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:62:13-88
+224            android:directBootAware="false"
+224-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:63:13-44
+225            android:enabled="true"
+225-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:64:13-35
+226            android:exported="false" />
+226-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:65:13-37
+227        <receiver
+227-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:67:9-77:20
+228            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryChargingProxy"
+228-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:68:13-106
+229            android:directBootAware="false"
+229-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:69:13-44
+230            android:enabled="false"
+230-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:70:13-36
+231            android:exported="false" >
+231-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:71:13-37
+232            <intent-filter>
+232-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:73:13-76:29
+233                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+233-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:74:17-87
+233-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:74:25-84
+234                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+234-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:75:17-90
+234-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:75:25-87
+235            </intent-filter>
+236        </receiver>
+237        <receiver
+237-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:78:9-88:20
+238            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryNotLowProxy"
+238-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:79:13-104
+239            android:directBootAware="false"
+239-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:80:13-44
+240            android:enabled="false"
+240-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:81:13-36
+241            android:exported="false" >
+241-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:82:13-37
+242            <intent-filter>
+242-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:84:13-87:29
+243                <action android:name="android.intent.action.BATTERY_OKAY" />
+243-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:85:17-77
+243-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:85:25-74
+244                <action android:name="android.intent.action.BATTERY_LOW" />
+244-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:86:17-76
+244-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:86:25-73
+245            </intent-filter>
+246        </receiver>
+247        <receiver
+247-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:89:9-99:20
+248            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$StorageNotLowProxy"
+248-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:90:13-104
+249            android:directBootAware="false"
+249-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:91:13-44
+250            android:enabled="false"
+250-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:92:13-36
+251            android:exported="false" >
+251-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:93:13-37
+252            <intent-filter>
+252-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:95:13-98:29
+253                <action android:name="android.intent.action.DEVICE_STORAGE_LOW" />
+253-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:96:17-83
+253-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:96:25-80
+254                <action android:name="android.intent.action.DEVICE_STORAGE_OK" />
+254-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:97:17-82
+254-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:97:25-79
+255            </intent-filter>
+256        </receiver>
+257        <receiver
+257-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:100:9-109:20
+258            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$NetworkStateProxy"
+258-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:101:13-103
+259            android:directBootAware="false"
+259-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:102:13-44
+260            android:enabled="false"
+260-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:103:13-36
+261            android:exported="false" >
+261-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:104:13-37
+262            <intent-filter>
+262-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:106:13-108:29
+263                <action android:name="android.net.conn.CONNECTIVITY_CHANGE" />
+263-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:107:17-79
+263-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:107:25-76
+264            </intent-filter>
+265        </receiver>
+266        <receiver
+266-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:110:9-121:20
+267            android:name="androidx.work.impl.background.systemalarm.RescheduleReceiver"
+267-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:111:13-88
+268            android:directBootAware="false"
+268-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:112:13-44
+269            android:enabled="false"
+269-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:113:13-36
+270            android:exported="false" >
+270-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:114:13-37
+271            <intent-filter>
+271-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:116:13-120:29
+272                <action android:name="android.intent.action.BOOT_COMPLETED" />
+272-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:143:17-79
+272-->/home/z/my-project/My-Flop/app/src/main/AndroidManifest.xml:143:25-76
+273                <action android:name="android.intent.action.TIME_SET" />
+273-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:118:17-73
+273-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:118:25-70
+274                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+274-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:119:17-81
+274-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:119:25-78
+275            </intent-filter>
+276        </receiver>
+277        <receiver
+277-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:122:9-131:20
+278            android:name="androidx.work.impl.background.systemalarm.ConstraintProxyUpdateReceiver"
+278-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:123:13-99
+279            android:directBootAware="false"
+279-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:124:13-44
+280            android:enabled="@bool/enable_system_alarm_service_default"
+280-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:125:13-72
+281            android:exported="false" >
+281-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:126:13-37
+282            <intent-filter>
+282-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:128:13-130:29
+283                <action android:name="androidx.work.impl.background.systemalarm.UpdateProxies" />
+283-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:129:17-98
+283-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:129:25-95
+284            </intent-filter>
+285        </receiver>
+286        <receiver
+286-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:132:9-142:20
+287            android:name="androidx.work.impl.diagnostics.DiagnosticsReceiver"
+287-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:133:13-78
+288            android:directBootAware="false"
+288-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:134:13-44
+289            android:enabled="true"
+289-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:135:13-35
+290            android:exported="true"
+290-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:136:13-36
+291            android:permission="android.permission.DUMP" >
+291-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:137:13-57
+292            <intent-filter>
+292-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:139:13-141:29
+293                <action android:name="androidx.work.diagnostics.REQUEST_DIAGNOSTICS" />
+293-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:140:17-88
+293-->[androidx.work:work-runtime:2.10.0] /home/z/.gradle/caches/8.9/transforms/049c9c10571eba3edfd3cd2312ea0cf2/transformed/work-runtime-2.10.0/AndroidManifest.xml:140:25-85
+294            </intent-filter>
+295        </receiver>
+296
+297        <service
+297-->[androidx.room:room-runtime:2.6.1] /home/z/.gradle/caches/8.9/transforms/2cd4f572222b2a6e49cd11f726f1147f/transformed/room-runtime-2.6.1/AndroidManifest.xml:24:9-28:63
+298            android:name="androidx.room.MultiInstanceInvalidationService"
+298-->[androidx.room:room-runtime:2.6.1] /home/z/.gradle/caches/8.9/transforms/2cd4f572222b2a6e49cd11f726f1147f/transformed/room-runtime-2.6.1/AndroidManifest.xml:25:13-74
+299            android:directBootAware="true"
+299-->[androidx.room:room-runtime:2.6.1] /home/z/.gradle/caches/8.9/transforms/2cd4f572222b2a6e49cd11f726f1147f/transformed/room-runtime-2.6.1/AndroidManifest.xml:26:13-43
+300            android:exported="false" />
+300-->[androidx.room:room-runtime:2.6.1] /home/z/.gradle/caches/8.9/transforms/2cd4f572222b2a6e49cd11f726f1147f/transformed/room-runtime-2.6.1/AndroidManifest.xml:27:13-37
+301
+302        <receiver
+302-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:34:9-52:20
+303            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+303-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:35:13-76
+304            android:directBootAware="false"
+304-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:36:13-44
+305            android:enabled="true"
+305-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:37:13-35
+306            android:exported="true"
+306-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:38:13-36
+307            android:permission="android.permission.DUMP" >
+307-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:39:13-57
+308            <intent-filter>
+308-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:40:13-42:29
+309                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+309-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:41:17-91
+309-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:41:25-88
+310            </intent-filter>
+311            <intent-filter>
+311-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:43:13-45:29
+312                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
+312-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:44:17-85
+312-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:44:25-82
+313            </intent-filter>
+314            <intent-filter>
+314-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:46:13-48:29
+315                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+315-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:47:17-88
+315-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:47:25-85
+316            </intent-filter>
+317            <intent-filter>
+317-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:49:13-51:29
+318                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+318-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:50:17-95
+318-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/z/.gradle/caches/8.9/transforms/bc71122093c881b653a73e6418b3e448/transformed/profileinstaller-1.3.1/AndroidManifest.xml:50:25-92
+319            </intent-filter>
+320        </receiver>
+321    </application>
+322
+323</manifest>

@@ -1,4 +1,9 @@
-# Release: My Flop — build 5 APK signed (per-ABI + universal) → GitHub Release
+# Release: My Flop — build 10 APK signed (full + LITE, per-ABI + universal)
+# → GitHub Release.
+# VARIAN (v1.19.2):
+#   My-Flop-app-*.apk      = FULL  (fitur root/su untuk toggle Mode Pesawat)
+#   My-Flop-Lite-app-*.apk = LITE  (TANPA root/su — a11y/manual saja,
+#                            applicationId .lite, bisa berdampingan dgn full)
 # Trigger: tag v* (mis. v1.2.0) atau workflow_dispatch manual.
 # ATURAN PENAMAAN: semua file APK/binary yang dirilis WAJIB berawalan
 #   "My-Flop-" + nama file asli  →  My-Flop-app-arm64-v8a-release.apk, dst.
@@ -75,12 +80,23 @@ jobs:
           FLOP_KEY_PASSWORD: flopandroid
         run: gradle assembleRelease --console=plain --stacktrace
 
+      # v1.19.2: VARIAN LITE — tanpa fitur root/su (applicationId .lite,
+      # label "My Flop Lite"). Build ke app/build-lite (tidak menimpa
+      # artifact full) via -PFLOP_LITE=true.
+      - name: Build Release APK LITE (tanpa root/su)
+        env:
+          FLOP_KEYSTORE: /tmp/ksdir/flop-release.jks
+          FLOP_KEYSTORE_PASSWORD: flopandroid
+          FLOP_KEY_ALIAS: flop
+          FLOP_KEY_PASSWORD: flopandroid
+        run: gradle -PFLOP_LITE=true assembleRelease --console=plain --stacktrace
+
       - name: Verifikasi signature tiap APK
         run: |
           set -euo pipefail
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
           echo "apksigner: $APKSIGNER"
-          for apk in app/build/outputs/apk/release/*.apk; do
+          for apk in app/build/outputs/apk/release/*.apk app/build-lite/outputs/apk/release/*.apk; do
             echo "== $apk"
             "$APKSIGNER" verify --print-certs "$apk" | head -3
           done
@@ -91,6 +107,11 @@ jobs:
           mkdir -p /tmp/release-stage
           for apk in app/build/outputs/apk/release/*.apk; do
             cp "$apk" "/tmp/release-stage/My-Flop-$(basename "$apk")"
+          done
+          # v1.19.2: varian Lite — prefix My-Flop-Lite- (file output nama sama,
+          # "app-*.apk", karena buildDir terpisah bukan nama task berbeda).
+          for apk in app/build-lite/outputs/apk/release/*.apk; do
+            cp "$apk" "/tmp/release-stage/My-Flop-Lite-$(basename "$apk")"
           done
           # mapping.txt (deobfuscasi crash) ikut dirilis bila ada
           if [ -f app/build/outputs/mapping/release/mapping.txt ]; then

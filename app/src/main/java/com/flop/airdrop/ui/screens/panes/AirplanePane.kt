@@ -72,8 +72,11 @@ fun AirplanePane(onExit: () -> Unit) {
     // dulu dieksekusi tiap 2 detik oleh LaunchedEffect(refresh), mem-spawn
     // binary su berulang di perangkat non-root. Refresh eksplisit tetap
     // bisa lewat tombol "Refresh status" di bawah.
+    // v1.19.2: varian Lite TIDAK pernah mem-probe (tidak ada eksekusi `su`).
     var rootAvailable by remember { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(Unit) { rootAvailable = rotator.isRootAvailable() }
+    LaunchedEffect(Unit) {
+        rootAvailable = if (com.flop.airdrop.BuildConfig.ROOT_VARIANT) false else rotator.isRootAvailable()
+    }
 
     // Auto-refresh tiap 2s selama pane terbuka (state pesawat bisa berubah
     // oleh user/sistem kapan saja; jangan tampilkan stale).
@@ -122,9 +125,12 @@ fun AirplanePane(onExit: () -> Unit) {
                 if (cfg.airplaneEnabled) {
                     Text("Metode toggle:", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(
+                        // v1.19.2: varian LITE — chip "Root (su)" tidak ditawarkan
+                        // (transport root selalu unavailable; pilih a11y/manual).
+                        listOfNotNull(
                             "auto" to "Otomatis",
-                            "adb_root" to "Root (su)",
+                            if (com.flop.airdrop.BuildConfig.ROOT_VARIANT) null
+                            else "adb_root" to "Root (su)",
                             "accessibility" to "Accessibility",
                             "manual" to "Manual",
                         ).forEach { (value, label) ->
@@ -134,7 +140,10 @@ fun AirplanePane(onExit: () -> Unit) {
                                     state.edit { setAirplaneMethod(value) }
                                     // v1.17: feedback inline per chip (kontrak
                                     // "tanpa Toast" — banner StatusBanner).
-                                    if (value == "adb_root") {
+                                    // v1.19.2: chip Root tidak ada di varian
+                                    // Lite → branch ini tak terjangkau, tapi
+                                    // tetap di-guard dari eksekusi probe `su`.
+                                    if (value == "adb_root" && !com.flop.airdrop.BuildConfig.ROOT_VARIANT) {
                                         // v1.17: DENIED ber-TTL — grant Magisk
                                         // belakangan tidak menunggu TTL: RESET
                                         // probe lalu probe ulang SEKARANG.
@@ -164,8 +173,14 @@ fun AirplanePane(onExit: () -> Unit) {
                         }
                     }
                     HintText(
-                        "Otomatis: root bila tersedia → accessibility bila aktif → manual. " +
-                            "Metode eksplisit gagal jujur (tidak diam-diam pindah metode).",
+                        if (com.flop.airdrop.BuildConfig.ROOT_VARIANT) {
+                            // v1.19.2: varian Lite — tanpa root.
+                            "Otomatis: accessibility bila aktif → manual. " +
+                                "Varian Lite tidak memakai root/su (varian Full punya opsi Root)."
+                        } else {
+                            "Otomatis: root bila tersedia → accessibility bila aktif → manual. " +
+                                "Metode eksplisit gagal jujur (tidak diam-diam pindah metode)."
+                        },
                     )
                 }
             }
@@ -187,22 +202,32 @@ fun AirplanePane(onExit: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 Text("Fase rotator: ${rotatorState.phase.name}", style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    "Root: ${when (rootAvailable) { null -> "memeriksa…"; true -> "tersedia"; false -> "tidak" }}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (rootAvailable) {
-                        true -> MaterialTheme.colorScheme.primary
-                        false -> MaterialTheme.colorScheme.error
-                        null -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-                // v1.17: root belum grant → WARN + petunjuk (bukan diam).
-                if (rootAvailable == false) {
-                    StatusBanner(
-                        BannerKind.WARN,
-                        "Root belum di-grant — metode Root (su) tidak akan bekerja sampai " +
-                            "Magisk/superuser mengizinkan app. Setelah grant, ketuk Refresh status " +
-                            "(probe cache di-reset otomatis) atau pilih ulang chip Root (su).",
+                // v1.19.2: status Root hanya di varian Full — di Lite transport
+                // root tidak pernah di-probe (tidak ada eksekusi `su` sama sekali).
+                if (!com.flop.airdrop.BuildConfig.ROOT_VARIANT) {
+                    Text(
+                        "Root: ${when (rootAvailable) { null -> "memeriksa…"; true -> "tersedia"; false -> "tidak" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (rootAvailable) {
+                            true -> MaterialTheme.colorScheme.primary
+                            false -> MaterialTheme.colorScheme.error
+                            null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    // v1.17: root belum grant → WARN + petunjuk (bukan diam).
+                    if (rootAvailable == false) {
+                        StatusBanner(
+                            BannerKind.WARN,
+                            "Root belum di-grant — metode Root (su) tidak akan bekerja sampai " +
+                                "Magisk/superuser mengizinkan app. Setelah grant, ketuk Refresh status " +
+                                "(probe cache di-reset otomatis) atau pilih ulang chip Root (su).",
+                        )
+                    }
+                } else {
+                    Text(
+                        "Root: tidak tersedia (varian Lite)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Text(
@@ -261,9 +286,14 @@ fun AirplanePane(onExit: () -> Unit) {
                         // v1.17: RESET probe cache dulu supaya DENIED
                         // berumur tidak menahan hasil (grant Magisk baru
                         // langsung terlihat tanpa menunggu TTL 30s).
+                        // v1.19.2: varian Lite — jangan sentuh probe root.
                         scope.launch {
-                            rotator.resetRootProbe()
-                            rootAvailable = rotator.isRootAvailable()
+                            if (com.flop.airdrop.BuildConfig.ROOT_VARIANT) {
+                                rootAvailable = false
+                            } else {
+                                rotator.resetRootProbe()
+                                rootAvailable = rotator.isRootAvailable()
+                            }
                         }
                         refresh++
                     }) { Text("Refresh status") }

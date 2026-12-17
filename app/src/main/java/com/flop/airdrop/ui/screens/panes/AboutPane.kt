@@ -25,7 +25,12 @@ fun AboutPane(onExit: () -> Unit) {
             SectionCard("Versi & Build") {
                 FlopBadge("v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", ok = true)
                 Spacer(Modifier.height(6.dp))
-                MonoText("applicationId: com.flop.airdrop", maxLines = 1)
+                // v1.19.2: badge varian — Lite (tanpa root/su) vs Full.
+                if (BuildConfig.ROOT_VARIANT) {
+                    FlopBadge("VARIAN LITE — tanpa fitur root/su", ok = true)
+                    Spacer(Modifier.height(6.dp))
+                }
+                MonoText("applicationId: ${BuildConfig.APPLICATION_ID}", maxLines = 1)
                 MonoText("minSdk 26 • targetSdk 35 • Kotlin + Jetpack Compose Material3", maxLines = 2)
                 MonoText("AUTO_MINER_SPEND build flag: ${BuildConfig.AUTO_MINER_SPEND}", maxLines = 1)
             }

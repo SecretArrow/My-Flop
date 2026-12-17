@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.12.1 (temuan P2-16): small icon notifikasi sendiri (sebelumnya
+     android.R.drawable.stat_notify_* — render monochrome aneh di Android 12+
+     dan beda antar ROM). Flat putih (template status-bar Android): glyph "F"
+     My Flop, tanpa latar — sistem mewarnai sesuai tema status bar.
+     Path F sama dengan ic_launcher_foreground (konsistensi branding). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,28 L72,28 L72,38 L48,38 L48,50 L66,50 L66,60 L48,60 L48,80 L36,80 Z"/>
+</vector>

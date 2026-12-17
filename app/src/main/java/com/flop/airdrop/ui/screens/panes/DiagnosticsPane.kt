@@ -116,12 +116,22 @@ fun DiagnosticsPane(onExit: () -> Unit) {
 
         item {
             SectionCard("2. Root") {
-                val rootState = rotatorState.available[AirplaneMethodSafe()] ?: false
-                RowCheck("Root tersedia (grant su nyata)", rootState)
-                HintText(
-                    "Probe menjalankan `su -c true` — exit 0 berarti grant root nyata, bukan sekadar binary su ada. " +
-                        "Bila merah: perangkat tidak root ATAU daemon su menolak — gunakan Accessibility/Manual.",
-                )
+                // v1.19.2: varian Lite — section info (tidak ada probe `su`);
+                // varian Full tetap menampilkan hasil probe grant nyata.
+                if (com.flop.airdrop.BuildConfig.ROOT_VARIANT) {
+                    HintText(
+                        "Varian Lite tidak menyertakan fitur root/su — metode toggle Mode " +
+                            "Pesawat: Accessibility atau Manual. (Varian Full tersedia terpisah " +
+                            "bila perangkat di-root.)",
+                    )
+                } else {
+                    val rootState = rotatorState.available[AirplaneMethodSafe()] ?: false
+                    RowCheck("Root tersedia (grant su nyata)", rootState)
+                    HintText(
+                        "Probe menjalankan `su -c true` — exit 0 berarti grant root nyata, bukan sekadar binary su ada. " +
+                            "Bila merah: perangkat tidak root ATAU daemon su menolak — gunakan Accessibility/Manual.",
+                    )
+                }
             }
         }
 

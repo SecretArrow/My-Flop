@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Konfigurasi AccessibilityService "My Flop (Mode Pesawat)" v1.9.
+     AKAR MASALAH v1.7-1.8 yang diperbaiki di sini:
+     1. canRetrieveWindowContent=false membuat service TIDAK BISA mencari
+        node tile "Airplane mode" di Quick Settings → tap hanya koordinat
+        buta (rapuh: bahasa/layar/versi). Kini TRUE; service membaca layout
+        HANYA saat rotasi sedang berjalan dan tidak pernah menyimpan isi
+        layar. Diungkap jujur di deskripsi (airplane_a11y_desc).
+     2. isAccessibilityTool=true (atribut baru Android 13+): tanpa ini,
+        service sideload kena "Restricted setting" — user tidak bisa
+        mengaktifkannya dari Settings. Play policy: accessibility service
+        harus berfungsi sebagai accessibility tool; isAccessibilityTool
+        adalah deklarasi resmi untuk itu.
+     3. settingsActivity dihapus: nilai lama "com.flop.airdrop.ui.SettingsItemActivity"
+        salah format (ComponentName butuh "paket/kelas") → parse null →
+        gear shortcut tidak pernah muncul. Panduan kini dibuka dari app.
+     4. label service di AndroidManifest kini "My Flop (Mode Pesawat)". -->
+<accessibility-service
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/airplane_a11y_desc"
+    android:isAccessibilityTool="true"
+    android:notificationTimeout="100"
+    android:summary="@string/airplane_a11y_summary" />
