@@ -173,6 +173,241 @@ fun AiPane(onExit: () -> Unit) {
             }
         }
 
+        // ===== v1.18: MULTI API KEY OPENROUTER =====
+        if (cfg.aiProvider == "openrouter") {
+            item {
+                SectionCard("API Keys OpenRouter (multi)") {
+                    val ring = FlopApp.instance.aiKeyRing
+                    val ringState by ring.state.collectAsState()
+                    HintText(
+                        "Simpan beberapa key — saat satu kehabisan kuota harian (429), saldo (402), " +
+                            "atau mati (401), permintaan OTOMATIS pindah ke key lain. Key disimpan terenkripsi (enc:v2).",
+                    )
+                    // daftar key + status
+                    val entries = remember(cfg.aiOpenRouterKeys, cfg.aiOpenRouterKey) {
+                        ring.usableEntries(cfg)
+                    }
+                    LaunchedEffect(entries) {
+                        ring.syncFrom(cfg); ring.syncEntries(cfg)
+                    }
+                    entries.forEachIndexed { i, e ->
+                        val ks = ringState.states.getOrNull(i)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        ) {
+                            Text(
+                                "${e.label} (${ring.mask(e.key)})",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                when (ks?.status?.name) {
+                                    "ACTIVE" -> "● aktif"
+                                    "COOLDOWN" -> "◌ cooldown"
+                                    "DEAD" -> "✕ mati"
+                                    else -> "…"
+                                } + (ks?.let { " gratis ${it.freeUsedToday}/${it.freeDailyLimit}" } ?: ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when (ks?.status?.name) {
+                                    "ACTIVE" -> MaterialTheme.colorScheme.primary
+                                    "COOLDOWN" -> MaterialTheme.colorScheme.tertiary
+                                    "DEAD" -> MaterialTheme.colorScheme.error
+                                    else -> Color.Unspecified
+                                },
+                            )
+                            IconButton(onClick = {
+                                state.edit {
+                                    setAiOpenRouterKeys(cfg.aiOpenRouterKeys.filterIndexed { idx, _ -> idx != i })
+                                }
+                            }) { Icon(Icons.Filled.Close, "Hapus key", modifier = Modifier.size(16.dp)) }
+                        }
+                    }
+                    // form tambah key
+                    var newLabel by remember { mutableStateOf("") }
+                    var newKey by remember { mutableStateOf("") }
+                    OutlinedTextField(
+                        value = newLabel, onValueChange = { newLabel = it },
+                        label = { Text("Label key baru (mis. Key-2)") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = newKey, onValueChange = { newKey = it },
+                        label = { Text("sk-or-v1-…") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (newKey.isNotBlank()) {
+                                    val label = newLabel.ifBlank { "Key ${cfg.aiOpenRouterKeys.size + 2}" }
+                                    state.edit {
+                                        setAiOpenRouterKeys(
+                                            cfg.aiOpenRouterKeys +
+                                                com.flop.airdrop.data.AppSettings.OpenRouterKeyEntry(
+                                                    label = label, key = newKey.trim(),
+                                                )
+                                        )
+                                    }
+                                    newLabel = ""; newKey = ""
+                                }
+                            },
+                            enabled = newKey.isNotBlank(),
+                        ) { Text("Tambah key") }
+                        // refresh kuota semua key
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                val entriesNow = ring.usableEntries(FlopApp.instance.engine.settings.snapshot())
+                                entriesNow.forEachIndexed { idx, e ->
+                                    ring.refreshKeyInfo(idx, e.key)
+                                }
+                                banner = BannerKind.SUCCESS to "Kuota key diperbarui dari openrouter.ai"
+                            }
+                        }) { Text("Cek kuota") }
+                    }
+                    FlopSwitchRow(
+                        title = "Auto-switch key",
+                        subtitle = "Pindah key otomatis saat kuota/saldo habis atau key mati.",
+                        checked = cfg.aiKeyAutoSwitch,
+                    ) { state.edit { setAiKeyAutoSwitch(it) } }
+                }
+            }
+
+            // ===== v1.18: MODEL POLICY =====
+            item {
+                SectionCard("Kebijakan Model") {
+                    HintText(
+                        "Manual: pakai model pilihan di atas. Selalu gratis: otomatis pakai model :free " +
+                            "hanya. Favorit: pakai daftar model yang Anda tandai (urutan = prioritas, " +
+                            "jatuh ke model lain bila sibuk).",
+                    )
+                    listOf(
+                        "manual" to "Manual (model pilihan di atas)",
+                        "always_free" to "Selalu pakai model gratis",
+                        "favorites" to "Favorit saya (multi, berurutan)",
+                    ).forEach { (value, label) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            RadioButton(
+                                selected = cfg.aiModelPolicy == value,
+                                onClick = { state.edit { setAiModelPolicy(value) } },
+                            )
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    // tandai favorit dari katalog
+                    if (cfg.aiModelPolicy == "favorites" || cfg.aiModelPolicy == "always_free") {
+                        HintText("Tandai favorit (bisa beberapa):")
+                        catalogState.filtered.take(30).forEach { m ->
+                            val isFav = cfg.aiFavoriteModels.contains(m.id)
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = isFav,
+                                    onCheckedChange = { checked ->
+                                        state.edit {
+                                            setAiFavoriteModels(
+                                                if (checked) cfg.aiFavoriteModels + m.id
+                                                else cfg.aiFavoriteModels - m.id
+                                            )
+                                        }
+                                    },
+                                )
+                                Text(
+                                    "${m.id}${if (m.isFree) " 🆓" else ""}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===== v1.18: ASISTEN REALTIME (SCHEDULER + WATCHDOG) =====
+        item {
+            SectionCard("Asisten Realtime") {
+                FlopSwitchRow(
+                    title = "Tugas terjadwal AI (paralel)",
+                    subtitle = "Jalankan prompt AI berkala tanpa membuka tab AI — tiap tugas paralel, hasil via notifikasi.",
+                    checked = cfg.aiSchedulerEnabled,
+                ) { state.edit { setAiSchedulerEnabled(it) } }
+
+                // daftar tugas
+                cfg.aiScheduledTasks.forEach { t ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(t.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "tiap ${t.intervalMin} mnt — ${t.prompt.take(60)}…",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(onClick = { FlopApp.instance.aiScheduler.runOnce(t.id) }) { Text("▶") }
+                        TextButton(onClick = {
+                            state.edit { setAiScheduledTasks(cfg.aiScheduledTasks.filter { it.id != t.id }) }
+                        }) { Text("✕") }
+                    }
+                }
+                // form tugas baru
+                var tName by remember { mutableStateOf("") }
+                var tPrompt by remember { mutableStateOf("") }
+                var tInterval by remember { mutableStateOf("360") }
+                OutlinedTextField(value = tName, onValueChange = { tName = it },
+                    label = { Text("Nama tugas (mis. Laporan saldo)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = tPrompt, onValueChange = { tPrompt = it },
+                    label = { Text("Prompt (mis. Cek saldo semua wallet & ringkas)") },
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = tInterval, onValueChange = { tInterval = it },
+                    label = { Text("Interval (menit)") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedButton(
+                    onClick = {
+                        val iv = tInterval.toIntOrNull()?.coerceIn(1, 10080) ?: return@OutlinedButton
+                        if (tPrompt.isNotBlank()) {
+                            state.edit {
+                                setAiScheduledTasks(
+                                    cfg.aiScheduledTasks + com.flop.airdrop.data.AppSettings.AiScheduledTask(
+                                        id = "task-${System.currentTimeMillis()}",
+                                        name = tName.ifBlank { "Tugas ${cfg.aiScheduledTasks.size + 1}" },
+                                        prompt = tPrompt.trim(),
+                                        intervalMin = iv,
+                                    )
+                                )
+                            }
+                            tName = ""; tPrompt = ""; tInterval = "360"
+                        }
+                    },
+                    enabled = tPrompt.isNotBlank(),
+                ) { Text("Tambah tugas") }
+
+                Spacer(Modifier.height(8.dp))
+                FlopSwitchRow(
+                    title = "Watchdog ekosistem Flop Labs",
+                    subtitle = "Pantau SDK/CLI baru (npm), upgrade runtime chain, perubahan genesis — notifikasi + AI menganalisa dampak.",
+                    checked = cfg.aiWatchdogEnabled,
+                ) { state.edit { setAiWatchdogEnabled(it) } }
+                if (cfg.aiWatchdogEnabled) {
+                    DebouncedNumberField("Interval watchdog (menit)", cfg.aiWatchdogIntervalMin.toString()) {
+                        it.toIntOrNull()?.let { v -> state.edit { setAiWatchdogIntervalMin(v.coerceIn(30, 10080)) } }
+                    }
+                    val wState by FlopApp.instance.flopWatchdog.state.collectAsState()
+                    TextButton(onClick = {
+                        scope.launch { FlopApp.instance.flopWatchdog.checkOnce(FlopApp.instance.engine.settings.snapshot()) }
+                    }) { Text("Cek sekarang") }
+                    if (wState.lastReport.isNotBlank()) {
+                        Text(wState.lastReport, style = MaterialTheme.typography.labelSmall,
+                            maxLines = 6, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
         item {
             SectionCard("Pilih Model") {
                 AiModelPicker(

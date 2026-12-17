@@ -45,6 +45,12 @@ class AiOrchestrator(
     private val engine: FlopEngine,
     private val registry: AiActionRegistry,
     private val scope: CoroutineScope,
+    /** v1.18: ring multi-key OpenRouter (null = perilaku lama single-key). */
+    private val keyRing: OpenRouterKeyRing? = null,
+    /** v1.18: policy model + fallback (null = model tunggal manual). */
+    private val modelPolicy: AiModelPolicy? = null,
+    /** v1.18: laporan watchdog ekosistem terakhir (disisipkan ke system prompt). */
+    private val watchdogReport: (() -> String)? = null,
 ) : AiChatSession {
 
     private val _state = MutableStateFlow(AiUiState())
@@ -119,7 +125,12 @@ class AiOrchestrator(
                     return
                 }
 
-                val provider = AiProviderFactory.providerOf(cfg)
+                val provider = AiProviderFactory.providerOf(cfg, null, keyRing, modelPolicy)
+                // v1.18: sinkronkan ring/policy dengan snapshot terbaru.
+                keyRing?.let { ring ->
+                    ring.syncFrom(cfg)
+                    ring.syncEntries(cfg)
+                }
                 val system = buildSystemPrompt(cfg)
                 val actions = ArrayList<String>()
 
@@ -289,6 +300,14 @@ class AiOrchestrator(
             append("- Autorun: ${if (cfg.autorun) "ON" else "OFF"}\n\n")
             append("AKSI APP YANG TERSEDIA:\n$actionList\n")
             append(openCodeHint)
+            // v1.18: konteks multi-key + policy + watchdog ekosistem.
+            keyRing?.let { ring ->
+                append("\nKONTEKS API OPENROUTER:\n- Status key: ${ring.statusSummary()}\n")
+                append("- Mode model: ${cfg.aiModelPolicy} (favorit: ${cfg.aiFavoriteModels.joinToString(", ").ifBlank { "-" }})\n")
+            }
+            watchdogReport?.invoke()?.takeIf { it.isNotBlank() }?.let { report ->
+                append("\nLAPORAN WATCHDOG EKOSISTEM FLOP (terbaru):\n$report\n")
+            }
             append("\nATURAN PERILAKU:\n")
             append("- Jangan minta konfirmasi untuk aksi aman (cek saldo, klaim faucet, refresh, setelan); ")
             append("TANYAKAN dulu bila aksi berpotensi merusak (menghapus wallet).\n")

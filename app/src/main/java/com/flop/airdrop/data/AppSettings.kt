@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.put
 
 private val Context.dataStore by preferencesDataStore(name = "flop_settings")
 
@@ -147,6 +148,23 @@ class AppSettings(private val context: Context) {
         val aiOpenRouterKey = stringPreferencesKey("ai_openrouter_key")
         val aiOpenRouterModel = stringPreferencesKey("ai_openrouter_model")
         val aiMaxToolSteps = intPreferencesKey("ai_max_tool_steps")
+        // ===== v1.18: multi-key OpenRouter + model policy + scheduler + watchdog =====
+        /** JSON array of {label, key} — SEALED (enc:v2) sebagai satu string. */
+        val aiOpenRouterKeys = stringPreferencesKey("ai_openrouter_keys")
+        /** "manual" | "always_free" | "favorites" — cara memilih model chat. */
+        val aiModelPolicy = stringPreferencesKey("ai_model_policy")
+        /** JSON array of model id favorit (urutan = prioritas fallback). */
+        val aiFavoriteModels = stringPreferencesKey("ai_favorite_models")
+        /** Auto-switch ke key lain saat 401/402/429/kuota habis. */
+        val aiKeyAutoSwitch = booleanPreferencesKey("ai_key_auto_switch")
+        /** Asisten realtime: proses tugas terjadwal tanpa dibuka user. */
+        val aiSchedulerEnabled = booleanPreferencesKey("ai_scheduler_enabled")
+        /** JSON daftar tugas terjadwal [{id,name,prompt,intervalMin,enabled}]. */
+        val aiScheduledTasks = stringPreferencesKey("ai_scheduled_tasks")
+        /** Watchdog: pantau npm SDK/CLI baru + runtime chain + lapor ke AI. */
+        val aiWatchdogEnabled = booleanPreferencesKey("ai_watchdog_enabled")
+        /** Interval watchdog (menit). */
+        val aiWatchdogIntervalMin = intPreferencesKey("ai_watchdog_interval_min")
         val notificationsEnabled = booleanPreferencesKey("notifications_enabled")
         val notifyBatchSummary = booleanPreferencesKey("notify_batch_summary")
         val notifyCritical = booleanPreferencesKey("notify_critical")
@@ -301,6 +319,22 @@ class AppSettings(private val context: Context) {
         val aiOpenRouterKey: String = "",
         val aiOpenRouterModel: String = "",
         val aiMaxToolSteps: Int = 12,
+        // ===== v1.18: multi-key + model policy + scheduler + watchdog =====
+        /** Daftar key OpenRouter (label+key); key tunggal lama tetap dipakai
+         *  bila daftar kosong (kompatibilitas mundur). */
+        val aiOpenRouterKeys: List<OpenRouterKeyEntry> = emptyList(),
+        /** "manual" | "always_free" | "favorites". */
+        val aiModelPolicy: String = "manual",
+        /** Model favorit (urutan = prioritas fallback saat chat). */
+        val aiFavoriteModels: List<String> = emptyList(),
+        /** Rotasi otomatis key saat 401/402/429/kuota-habis. */
+        val aiKeyAutoSwitch: Boolean = true,
+        /** Asisten realtime — jalankan tugas terjadwal paralel. */
+        val aiSchedulerEnabled: Boolean = false,
+        val aiScheduledTasks: List<AiScheduledTask> = emptyList(),
+        /** Watchdog SDK/CLI/runtime Flop Labs. */
+        val aiWatchdogEnabled: Boolean = false,
+        val aiWatchdogIntervalMin: Int = 360,
         val notificationsEnabled: Boolean = true,
         val notifyBatchSummary: Boolean = true,
         val notifyCritical: Boolean = true,
@@ -442,6 +476,14 @@ class AppSettings(private val context: Context) {
             aiOpenRouterKey = unseal(p[Keys.aiOpenRouterKey]),
             aiOpenRouterModel = p[Keys.aiOpenRouterModel] ?: "",
             aiMaxToolSteps = p[Keys.aiMaxToolSteps] ?: 12,
+            aiOpenRouterKeys = parseOpenRouterKeys(unseal(p[Keys.aiOpenRouterKeys])),
+            aiModelPolicy = p[Keys.aiModelPolicy] ?: "manual",
+            aiFavoriteModels = parseStringArray(p[Keys.aiFavoriteModels]),
+            aiKeyAutoSwitch = p[Keys.aiKeyAutoSwitch] ?: true,
+            aiSchedulerEnabled = p[Keys.aiSchedulerEnabled] ?: false,
+            aiScheduledTasks = parseScheduledTasks(p[Keys.aiScheduledTasks]),
+            aiWatchdogEnabled = p[Keys.aiWatchdogEnabled] ?: false,
+            aiWatchdogIntervalMin = p[Keys.aiWatchdogIntervalMin] ?: 360,
             notificationsEnabled = p[Keys.notificationsEnabled] ?: true,
             notifyBatchSummary = p[Keys.notifyBatchSummary] ?: true,
             notifyCritical = p[Keys.notifyCritical] ?: true,
@@ -577,6 +619,18 @@ class AppSettings(private val context: Context) {
     suspend fun setAiOpenRouterKey(v: String) = set(Keys.aiOpenRouterKey, seal(v))
     suspend fun setAiOpenRouterModel(v: String) = set(Keys.aiOpenRouterModel, v)
     suspend fun setAiMaxToolSteps(v: Int) = set(Keys.aiMaxToolSteps, v)
+    // ===== v1.18 setter =====
+    suspend fun setAiOpenRouterKeys(v: List<OpenRouterKeyEntry>) =
+        set(Keys.aiOpenRouterKeys, seal(encodeOpenRouterKeys(v)))
+    suspend fun setAiModelPolicy(v: String) = set(Keys.aiModelPolicy, v)
+    suspend fun setAiFavoriteModels(v: List<String>) =
+        set(Keys.aiFavoriteModels, encodeStringArray(v))
+    suspend fun setAiKeyAutoSwitch(v: Boolean) = set(Keys.aiKeyAutoSwitch, v)
+    suspend fun setAiSchedulerEnabled(v: Boolean) = set(Keys.aiSchedulerEnabled, v)
+    suspend fun setAiScheduledTasks(v: List<AiScheduledTask>) =
+        set(Keys.aiScheduledTasks, encodeScheduledTasks(v))
+    suspend fun setAiWatchdogEnabled(v: Boolean) = set(Keys.aiWatchdogEnabled, v)
+    suspend fun setAiWatchdogIntervalMin(v: Int) = set(Keys.aiWatchdogIntervalMin, v)
     suspend fun setIpGuardEnabled(v: Boolean) = set(Keys.ipGuardEnabled, v)
     suspend fun setAirplaneEnabled(v: Boolean) = set(Keys.airplaneEnabled, v)
     suspend fun setAirplaneMethod(v: String) = set(Keys.airplaneMethod, v)
@@ -643,4 +697,104 @@ class AppSettings(private val context: Context) {
     suspend fun setUiDensity(v: String) = set(Keys.uiDensity, v)
     /** Versi @flop-labs/sdk yang profil chain app mirror-kan. */
     suspend fun setSdkVersion(v: String) = set(Keys.sdkVersion, v)
+
+    // ================================================================
+    // v1.18: tipe & codec multi-key OpenRouter / tugas AI terjadwal
+    // ================================================================
+
+    /** Satu key OpenRouter milik pengguna (label bebas untuk ditampilkan). */
+    data class OpenRouterKeyEntry(
+        val label: String,
+        val key: String,
+    )
+
+    /** Satu tugas terjadwal untuk asisten realtime. */
+    data class AiScheduledTask(
+        val id: String,
+        val name: String,
+        val prompt: String,
+        /** Interval eksekusi dalam menit (>= 1). */
+        val intervalMin: Int,
+        val enabled: Boolean = true,
+    )
+
+    private val codecJson = kotlinx.serialization.json.Json {
+        ignoreUnknownKeys = true; isLenient = true
+    }
+
+    private fun encodeOpenRouterKeys(v: List<OpenRouterKeyEntry>): String =
+        kotlinx.serialization.json.JsonArray(
+            v.map { e ->
+                kotlinx.serialization.json.buildJsonObject {
+                    put("label", e.label)
+                    put("key", e.key)
+                }
+            }
+        ).toString()
+
+    private fun parseOpenRouterKeys(raw: String?): List<OpenRouterKeyEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = codecJson.parseToJsonElement(raw)
+            (arr as? kotlinx.serialization.json.JsonArray)?.mapNotNull { el ->
+                val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                val k = (o["key"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+                OpenRouterKeyEntry(
+                    label = (o["label"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "Key",
+                    key = k,
+                )
+            } ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun encodeStringArray(v: List<String>): String =
+        kotlinx.serialization.json.JsonArray(v.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString()
+
+    private fun parseStringArray(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = codecJson.parseToJsonElement(raw)
+            (arr as? kotlinx.serialization.json.JsonArray)?.mapNotNull {
+                (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { c -> c.isNotBlank() }
+            } ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun encodeScheduledTasks(v: List<AiScheduledTask>): String =
+        kotlinx.serialization.json.JsonArray(
+            v.map { t ->
+                kotlinx.serialization.json.buildJsonObject {
+                    put("id", t.id)
+                    put("name", t.name)
+                    put("prompt", t.prompt)
+                    put("intervalMin", t.intervalMin)
+                    put("enabled", t.enabled)
+                }
+            }
+        ).toString()
+
+    private fun parseScheduledTasks(raw: String?): List<AiScheduledTask> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = codecJson.parseToJsonElement(raw)
+            (arr as? kotlinx.serialization.json.JsonArray)?.mapNotNull { el ->
+                val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                val id = (o["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+                val prompt = (o["prompt"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+                AiScheduledTask(
+                    id = id,
+                    name = (o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: id,
+                    prompt = prompt,
+                    intervalMin = (o["intervalMin"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()?.coerceAtLeast(1) ?: 60,
+                    enabled = (o["enabled"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBoolean() ?: true,
+                )
+            } ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
 }

@@ -98,10 +98,17 @@ object AiProviderFactory {
      * @param cfg snapshot settings (aiProvider, aiOpenCodeUrl, dsb).
      * @param context tidak dipakai (disimpan demi kompatibilitas pemanggil UI);
      *        provider dibangun murni dari cfg sehingga mudah diuji.
+     * @param keyRing v1.18: ring multi-key OpenRouter (null = single-key lama).
+     * @param modelPolicy v1.18: policy model + fallback (null = model tunggal).
      */
-    fun providerOf(cfg: AppSettings.Snapshot, context: android.content.Context? = null): AiProvider =
+    fun providerOf(
+        cfg: AppSettings.Snapshot,
+        context: android.content.Context? = null,
+        keyRing: OpenRouterKeyRing? = null,
+        modelPolicy: AiModelPolicy? = null,
+    ): AiProvider =
         when (cfg.aiProvider.lowercase().trim()) {
-            "openrouter" -> OpenRouterProvider(cfg)
+            "openrouter" -> OpenRouterProvider(cfg, null, keyRing, modelPolicy)
             // "opencode" (default, pilihan teratas) & nilai tak dikenal lainnya
             else -> OpenCodeServeProvider(cfg)
         }

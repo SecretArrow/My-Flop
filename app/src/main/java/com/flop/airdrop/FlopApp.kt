@@ -8,6 +8,7 @@ import com.flop.airdrop.data.AppSettings
 import com.flop.airdrop.data.JsonStore
 import com.flop.airdrop.engine.AutorunEngine
 import com.flop.airdrop.engine.FlopEngine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class FlopApp : Application() {
@@ -53,6 +54,9 @@ class FlopApp : Application() {
             engine = e,
             registry = com.flop.airdrop.ai.AiActionRegistry(e, e.settings),
             scope = e.scope,
+            keyRing = aiKeyRing,
+            modelPolicy = aiModelPolicy,
+            watchdogReport = { flopWatchdog.state.value.lastReport },
         )
     }
 
@@ -74,8 +78,127 @@ class FlopApp : Application() {
                 engine = e,
                 registry = com.flop.airdrop.ai.AiActionRegistry(e, e.settings),
                 scope = sessionScope,
+                keyRing = aiKeyRing,
+                modelPolicy = aiModelPolicy,
+                watchdogReport = { flopWatchdog.state.value.lastReport },
             )
         })
+    }
+
+    // ===== v1.18: MULTI-KEY OPENROUTER + MODEL POLICY =====
+
+    /** Ring multi-key OpenRouter — satu instance app-level (state rotasi). */
+    val aiKeyRing: com.flop.airdrop.ai.OpenRouterKeyRing by lazy {
+        com.flop.airdrop.ai.OpenRouterKeyRing(settings = engine.settings)
+    }
+
+    /** Policy model (manual/always_free/favorites) + fallback berantai. */
+    val aiModelPolicy: com.flop.airdrop.ai.AiModelPolicy by lazy {
+        com.flop.airdrop.ai.AiModelPolicy()
+    }
+
+    /**
+     * AiScheduler (v1.18, ASISTEN REALTIME): tugas AI terjadwal berjalan
+     * paralel tanpa menunggu user membuka tab AI. Runner: kirim prompt ke
+     * sesi AI khusus bertitik "⏰ <nama>" lalu tunggu hasil ringkas.
+     */
+    val aiScheduler: com.flop.airdrop.ai.AiScheduler by lazy {
+        val e = engine
+        com.flop.airdrop.ai.AiScheduler(
+            settings = e.settings,
+            scope = e.scope,
+            runner = { task ->
+                runScheduledTask(task)
+            },
+            onTaskResult = { task, result ->
+                // Notifikasi ringkas (channel status) supaya user tahu
+                // asisten bekerja di latar belakang.
+                try {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE)
+                        as android.app.NotificationManager
+                    nm.notify(
+                        4101,
+                        com.flop.airdrop.service.Notifications.statusNotification(
+                            this,
+                            "⏰ ${task.name}",
+                            result.lineSequence().firstOrNull()?.take(120) ?: "selesai",
+                        ),
+                    )
+                } catch (err: Exception) {
+                    com.flop.airdrop.engine.LogHub.warn("AiScheduler notif gagal: ${err.message}")
+                }
+            },
+        )
+    }
+
+    /**
+     * FlopWatchdog (v1.18): pantau SDK/CLI/runtime Flop Labs. Temuan →
+     * notifikasi kritis + (bila AI aktif) dikirim ke sesi AI khusus agar
+     * asisten menganalisa dampaknya secara mandiri (improvisasi).
+     */
+    val flopWatchdog: com.flop.airdrop.ai.FlopWatchdog by lazy {
+        val e = engine
+        com.flop.airdrop.ai.FlopWatchdog(
+            settings = e.settings,
+            scope = e.scope,
+            onAlert = { report ->
+                try {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE)
+                        as android.app.NotificationManager
+                    nm.notify(
+                        4102,
+                        com.flop.airdrop.service.Notifications.criticalNotification(
+                            this,
+                            "FLOP ekosistem berubah",
+                            report.lineSequence().firstOrNull()?.take(140) ?: "cek detail di app",
+                        ),
+                    )
+                } catch (err: Exception) {
+                    com.flop.airdrop.engine.LogHub.warn("Watchdog notif gagal: ${err.message}")
+                }
+                // Delegasikan analisa ke AI bila aktif (asisten realtime).
+                val cfg = e.settings.snapshot()
+                if (cfg.aiEnabled) {
+                    runScheduledTask(
+                        com.flop.airdrop.data.AppSettings.AiScheduledTask(
+                            id = "watchdog-${System.currentTimeMillis()}",
+                            name = "🔔 Watchdog analisa",
+                            prompt = "FlopWatchdog mendeteksi perubahan ekosistem FLOP berikut:\n$report\n\n" +
+                                "Analisa dampaknya bagi operasi app (klaim/belanja/transfer), cek status app via tool, " +
+                                "dan sarankan tindakan konkret. JANGAN melakukan aksi berisiko (transfer besar, delete wallet) " +
+                                "tanpa instruksi eksplisit user.",
+                            intervalMin = 60,
+                        ),
+                    )
+                }
+            },
+        )
+    }
+
+    /**
+     * Eksekusi satu "tugas AI" (scheduler/watchdog): buat sesi khusus di
+     * aiSessions, kirim prompt, tunggu selesai (poll busy max 10 menit),
+     * kembalikan pesan terakhir asisten.
+     */
+    private suspend fun runScheduledTask(
+        task: com.flop.airdrop.data.AppSettings.AiScheduledTask,
+    ): String {
+        val meta = aiSessions.createSession(title = "⏰ ${task.name}")
+        val session = aiSessions.orchestrator(meta.id) ?: return "ERROR: sesi tak bisa dibuat"
+        session.send(task.prompt)
+        // tunggu selesai (busy=false) — maks 10 menit utk tool-loop panjang
+        val deadline = System.currentTimeMillis() + 10 * 60_000L
+        while (System.currentTimeMillis() < deadline) {
+            delay(3_000)
+            val st = session.state.value
+            if (!st.busy) {
+                val lastAssistant = st.messages.lastOrNull { it.role == "assistant" }
+                return lastAssistant?.text ?: "(asisten tidak menjawab)"
+            }
+            if (st.error != null) return "ERROR: ${st.error}"
+        }
+        session.cancelCurrent()
+        return "TIMEOUT: tugas melebihi 10 menit — dibatalkan"
     }
 
     override fun onCreate() {
@@ -127,6 +250,17 @@ class FlopApp : Application() {
                 engine.participants.start()
             } catch (e: Exception) {
                 com.flop.airdrop.engine.LogHub.fail("startup participant: ${e.message}")
+            }
+
+            // ===== v1.18: asisten realtime =====
+            // Scheduler tugas AI + watchdog ekosistem Flop Labs — loop
+            // internal membaca settings tiap iterasi; start() di sini aman
+            // meski user belum mengaktifkan apa pun.
+            try {
+                aiScheduler.start()
+                flopWatchdog.start()
+            } catch (e: Exception) {
+                com.flop.airdrop.engine.LogHub.fail("startup ai realtime: ${e.message}")
             }
         }
     }
