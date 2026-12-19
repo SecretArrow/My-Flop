@@ -101,18 +101,16 @@ jobs:
             "$APKSIGNER" verify --print-certs "$apk" | head -3
           done
 
-      - name: Stage artifacts dengan prefix My-Flop-
+      - name: Stage artifacts (nama file sudah berisi prefix+versi dari gradle)
         run: |
           set -euo pipefail
           mkdir -p /tmp/release-stage
-          for apk in app/build/outputs/apk/release/*.apk; do
-            cp "$apk" "/tmp/release-stage/My-Flop-$(basename "$apk")"
-          done
-          # v1.19.2: varian Lite — prefix My-Flop-Lite- (file output nama sama,
-          # "app-*.apk", karena buildDir terpisah bukan nama task berbeda).
-          for apk in app/build-lite/outputs/apk/release/*.apk; do
-            cp "$apk" "/tmp/release-stage/My-Flop-Lite-$(basename "$apk")"
-          done
+          # v1.21: gradle archivesName sudah menghasilkan nama final:
+          #   My-Flop-v1.21.0-app-<abi>-release.apk      (full)
+          #   My-Flop-Lite-v1.21.0-app-<abi>-release.apk (lite)
+          # jadi stage = salin apa adanya (tanpa prefix ganda).
+          cp app/build/outputs/apk/release/*.apk /tmp/release-stage/
+          cp app/build-lite/outputs/apk/release/*.apk /tmp/release-stage/
           # mapping.txt (deobfuscasi crash) ikut dirilis bila ada
           if [ -f app/build/outputs/mapping/release/mapping.txt ]; then
             cp app/build/outputs/mapping/release/mapping.txt \

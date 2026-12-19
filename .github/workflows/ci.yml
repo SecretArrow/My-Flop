@@ -48,15 +48,14 @@ jobs:
       - name: Lint + Unit Test (296) + Build Debug — 1 invokasi
         run: gradle lintDebug testDebugUnitTest assembleDebug --console=plain --stacktrace
 
-      # Aturan penamaan: file APK/binary berawalan "My-Flop-" + nama asli
-      - name: Stage APK debug dengan prefix My-Flop-
+      # v1.21: nama APK debug dari gradle sudah berisi prefix+versi
+      # (My-Flop-v1.21.0-app-<abi>-debug.apk) — salin apa adanya.
+      - name: Stage APK debug (nama dari gradle)
         if: success()
         run: |
           set -euo pipefail
           mkdir -p /tmp/apk-stage
-          for apk in app/build/outputs/apk/debug/*.apk; do
-            cp "$apk" "/tmp/apk-stage/My-Flop-$(basename "$apk")"
-          done
+          cp app/build/outputs/apk/debug/*.apk /tmp/apk-stage/
           ls -l /tmp/apk-stage
 
       - name: Upload APK artifact

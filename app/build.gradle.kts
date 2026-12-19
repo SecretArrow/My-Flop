@@ -38,8 +38,8 @@ android {
         applicationId = if (lite) "com.flop.airdrop.lite" else "com.flop.airdrop"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = if (lite) "1.20.0-lite" else "1.20.0"
+        versionCode = 38
+        versionName = if (lite) "1.21.0-lite" else "1.21.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // FLOP_AUTO_MINER_SPEND (default true): automatic miner monitoring &
@@ -51,6 +51,13 @@ android {
         // v1.19.2: label launcher via placeholder — "My Flop Lite" di varian
         // lite, "My Flop" di full (manifest android:label="${appLabel}").
         manifestPlaceholders["appLabel"] = if (lite) "My Flop Lite" else "My Flop"
+        // v1.21: nama file APK memuat versi — My-Flop-v1.21.0-app-*.apk /
+        // My-Flop-Lite-v1.21.0-app-*.apk (dulu "app-*.apk" tanpa versi).
+        // archivesBaseName = properti AGP untuk nama artifact (menggantikan
+        // project.archivesBaseName lama). Varian lite memakai versionName
+        // TANPA suffix "-lite" (suffix hanya utk badging dalam APK).
+        val fileVersion = if (lite) "1.21.0" else "1.21.0"
+        setProperty("archivesBaseName", if (lite) "My-Flop-Lite-v$fileVersion" else "My-Flop-v$fileVersion")
     }
 
     signingConfigs {
@@ -89,6 +96,7 @@ android {
             isUniversalApk = true
         }
     }
+
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

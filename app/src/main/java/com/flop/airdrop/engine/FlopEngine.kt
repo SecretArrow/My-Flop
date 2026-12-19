@@ -264,6 +264,35 @@ class FlopEngine(
         // v1.20: pair provider sesi 4-turn — sign extrinsic openChannelWithProfiledOffer
         // dengan keypair wallet (sama provider TransferEngine/SendEngine).
         fourTurnPairProvider = { w -> walletManager.pairOf(w) }
+
+        // v1.21: engine keunikan prompt — SHA-256 + minhash Jaccard dgn
+        // riwayat persist (filesDir/prompt_history.jsonl); regenerasi
+        // otomatis bila prompt mirip (>0.55) atau hash sama.
+        uniqueness = com.flop.airdrop.ai.UniquenessEngine.fromContext(app)
+
+        // v1.21: verifikasi prompt oleh asisten AI saat aktif (async, tanpa
+        // veto — cek lokal otoritatif). Provider dibangun per-verifikasi
+        // dari snapshot settings terbaru; ring/policy lokal (instance state
+        // rotasi key milik closure ini).
+        aiVerifyScope = scope
+        val verifyKeyRing = com.flop.airdrop.ai.OpenRouterKeyRing(settings = settings)
+        val verifyPolicy = com.flop.airdrop.ai.AiModelPolicy()
+        aiVerifyProvider = { verifyPrompt ->
+            val cfgNow = settings.snapshot()
+            if (!cfgNow.aiEnabled) null
+            else {
+                val provider = com.flop.airdrop.ai.AiProviderFactory.providerOf(
+                    cfgNow, app, verifyKeyRing, verifyPolicy)
+                provider.chat(
+                    listOf(
+                        com.flop.airdrop.ai.AiChatMessage("system",
+                            "Kamu pemeriksa keunikan dokumen teknis. Jawab hanya JSON yang diminta."),
+                        com.flop.airdrop.ai.AiChatMessage("user", verifyPrompt),
+                    ),
+                    emptyList(),
+                ).getOrNull()?.text
+            }
+        }
     }
     val minerWatch = MinerWatchEngine(app, settings, store, network, agent, lease = networkLease)
 

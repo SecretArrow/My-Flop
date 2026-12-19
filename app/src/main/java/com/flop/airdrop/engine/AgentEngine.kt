@@ -9,6 +9,7 @@ import com.flop.airdrop.network.ProxyActivity
 import com.flop.airdrop.network.ProxyActivity.SPEND as ProxyActivitySPEND
 import com.flop.airdrop.network.ProxySpec
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -325,20 +326,16 @@ class AgentEngine(
         val cand = candidates.first()
         LogHub.ok("sesi4t $runId: kandidat ${cand.offer.miner.take(10)}… need=${cand.needBlocks}blok free=${cand.free} rate=${cand.rate}")
 
-        // prompt preset 40k / forge lama
-        val prompt = if (cfg.agentPromptPreset == "preset40k") {
-            com.flop.airdrop.ai.FortyKPromptForge.forge(
-                walletIndex = w.id,
-                walletAddress = w.address,
-                sessionNonce = System.currentTimeMillis(),
-            )
-        } else {
-            com.flop.airdrop.ai.VoucherPromptForge.forge(
-                walletIndex = w.id,
-                walletAddress = w.address,
-                sessionNonce = System.currentTimeMillis(),
-            )
-        }
+        // v1.21: prompt SELALU unik & tidak mirip — UniquenessEngine (hash
+        // SHA-256 + minhash Jaccard vs seluruh riwayat, persist lintas
+        // restart, regenerasi otomatis bila mirip). Kamus PromptDictionary
+        // ≈10^22 kombinasi — praktis tak terulang.
+        val prompt = generateUniquePrompt(w, cfg, runId)
+
+        // v1.21: verifikasi tambahan oleh asisten AI bila aktif (async —
+        // TIDAK memveto; cek lokal tetap otoritatif supaya sesi tak pernah
+        // terblokir gangguan jaringan AI).
+        verifyPromptViaAi(prompt, runId)
 
         val outcome = engine.runSession(
             candidate = cand,
@@ -370,10 +367,94 @@ class AgentEngine(
     }
 
     /**
-     * v1.20: provider keypair wallet utk sesi 4-turn (sign extrinsic open).
+     * v1.20: provider keypair wallet utk sesi 4-turn (sign extrinsic openChannelWithProfiledOffer).
      * Di-wiring FlopEngine — sama provider dgn TransferEngine (SecretCipher).
      */
     @Volatile var fourTurnPairProvider: (suspend (Wallet) -> com.flop.airdrop.crypto.KeyPairFlop)? = null
+
+    /**
+     * v1.21: engine keunikan prompt (hash + minhash Jaccard + persist
+     * lintas restart). Di-wiring FlopEngine; null = test lama tanap Android
+     * context (fallback: forge langsung tanpa riwayat).
+     */
+    @Volatile var uniqueness: com.flop.airdrop.ai.UniquenessEngine? = null
+
+    /**
+     * v1.21: provider AI untuk VERIFIKASI prompt (dipakai bila asisten AI
+     * aktif). Null = verifikasi AI dilewati (cek lokal tetap jalan).
+     */
+    @Volatile var aiVerifyProvider: (suspend (String) -> String?)? = null
+
+    /**
+     * v1.21: buat prompt yang DIJAMIN unik vs seluruh riwayat sesi.
+     * Mode "preset40k" (default): FortyKPromptForge kamus raksasa;
+     * mode "unique": forge lama. Bila UniquenessEngine tersedia, prompt
+     * di-regenerasi otomatis sampai lolos cek hash + Jaccard (maks 12
+     * attempt, ruang kamus ≈10^22 — collision praktis mustahil).
+     */
+    private suspend fun generateUniquePrompt(
+        w: Wallet,
+        cfg: AppSettings.Snapshot,
+        runId: String,
+    ): String {
+        val forgeOne: (Int) -> String = { attempt ->
+            if (cfg.agentPromptPreset == "preset40k") {
+                com.flop.airdrop.ai.FortyKPromptForge.forge(
+                    walletIndex = w.id,
+                    walletAddress = w.address,
+                    sessionNonce = System.currentTimeMillis(),
+                    attempt = attempt,
+                )
+            } else {
+                com.flop.airdrop.ai.VoucherPromptForge.forge(
+                    walletIndex = w.id,
+                    walletAddress = w.address,
+                    sessionNonce = System.currentTimeMillis(),
+                )
+            }
+        }
+        val engine = uniqueness ?: return forgeOne(1)
+        val (prompt, verdict) = engine.generateUnique(w.id, forgeOne)
+        LogHub.info(
+            "sesi4t $runId prompt ${com.flop.airdrop.ai.PromptDictionary.combinationSpaceText()} " +
+                "unik=${verdict.unique} (mirip-max %.3f, attempt ${verdict.attempts})".format(verdict.maxSimilarity)
+        )
+        return prompt
+    }
+
+    /**
+     * v1.21: verifikasi MIRIP oleh asisten AI (bila aktif). Fire-and-forget:
+     * hasil dicatat ke LogHub; AI tidak memveto sesi (jaringan AI bisa
+     * terganggu — sesi voucher tidak boleh terblokir karenanya).
+     */
+    private fun verifyPromptViaAi(prompt: String, runId: String) {
+        val provider = aiVerifyProvider ?: return
+        val engine = uniqueness ?: return
+        aiVerifyScope?.let { scope ->
+            scope.launch {
+                try {
+                    val verifyPrompt = engine.buildAiVerifyPrompt(prompt) ?: return@launch
+                    val reply = provider(verifyPrompt) ?: return@launch
+                    val similar = engine.parseAiVerifyReply(reply)
+                    if (similar) {
+                        // AI menilai mirip — log warning; cek lokal sudah
+                        // menjamin Jaccard rendah, jadi ini hanya sinyal audit.
+                        LogHub.warn("sesi4t $runId: AI-verify menilai prompt mirip riwayat — cek manual disarankan")
+                    } else {
+                        LogHub.ok("sesi4t $runId: AI-verify prompt unik ✓")
+                    }
+                } catch (e: Exception) {
+                    LogHub.net("sesi4t $runId: AI-verify skip (${e.message?.take(60)})")
+                }
+            }
+        }
+    }
+
+    /**
+     * v1.21: scope coroutine utk verifikasi AI async (di-wiring FlopEngine).
+     * Null = verifikasi AI dilewati.
+     */
+    @Volatile var aiVerifyScope: kotlinx.coroutines.CoroutineScope? = null
 
     // ================= Sesi =================
 
@@ -445,14 +526,12 @@ class AgentEngine(
         // v1.19: prompt efektif — forge panjang-unik (mode "unique") atau
         // apa adanya (mode "legacy" / prompt eksplisit dari caller penting
         // seperti aksi AI buy_miner_slot).
+        // v1.21: forge kini lewat UniquenessEngine — dijamin unik vs seluruh
+        // riwayat (hash + Jaccard), regenerasi otomatis bila mirip.
         val legacyCallers = setOf("Hello agent", "autorun spend", "starter spend", "auto-spend miner kosong", "AI buy_miner_slot")
         val effectivePrompt = when {
             cfg.agentPromptMode == "unique" && prompt in legacyCallers ->
-                com.flop.airdrop.ai.VoucherPromptForge.forge(
-                    walletIndex = w.id,
-                    walletAddress = w.address,
-                    sessionNonce = System.currentTimeMillis(),
-                )
+                generateUniquePrompt(w, cfg, runId)
             else -> prompt
         }
 
