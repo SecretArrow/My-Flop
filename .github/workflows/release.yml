@@ -126,6 +126,27 @@ jobs:
           files: /tmp/release-stage/*
           fail_on_unmatched_files: true
 
+      # v1.21.1: MIRROR PUBLIK — APK saja (TANPA mapping.txt) direplikasi ke
+      # repo publik SecretArrow/My-Flop-Releases supaya bisa diunduh tanpa
+      # login. Repo source tetap PRIVATE; hanya rilisan yang publik.
+      # Non-fatal: kalau mirror gagal (mis. token expired), release private
+      # tetap sukses — jangan blokir rilis.
+      - name: Mirror APK ke repo publik (My-Flop-Releases)
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_MIRROR_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          echo "Mirroring APK v$TAG ke SecretArrow/My-Flop-Releases ..."
+          gh release create "$TAG" \
+            --repo SecretArrow/My-Flop-Releases \
+            --title "My Flop $TAG" \
+            --generate-notes \
+            /tmp/release-stage/*.apk
+          echo "Mirror OK: https://github.com/SecretArrow/My-Flop-Releases/releases/tag/$TAG"
+
       - name: Hapus keystore sementara
         if: always()
         run: rm -rf /tmp/ksdir
