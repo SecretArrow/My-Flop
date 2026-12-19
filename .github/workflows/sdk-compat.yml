@@ -55,7 +55,7 @@ jobs:
 
       - name: Buat issue otomatis (SDK baru tersedia)
         if: steps.cmp.outputs.newer == 'yes'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           LATEST: ${{ steps.ver.outputs.latest }}
           PINNED: ${{ steps.ver.outputs.pinned }}
