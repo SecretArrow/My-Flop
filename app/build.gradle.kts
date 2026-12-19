@@ -51,13 +51,6 @@ android {
         // v1.19.2: label launcher via placeholder — "My Flop Lite" di varian
         // lite, "My Flop" di full (manifest android:label="${appLabel}").
         manifestPlaceholders["appLabel"] = if (lite) "My Flop Lite" else "My Flop"
-        // v1.21: nama file APK memuat versi — My-Flop-v1.21.0-app-*.apk /
-        // My-Flop-Lite-v1.21.0-app-*.apk (dulu "app-*.apk" tanpa versi).
-        // archivesBaseName = properti AGP untuk nama artifact (menggantikan
-        // project.archivesBaseName lama). Varian lite memakai versionName
-        // TANPA suffix "-lite" (suffix hanya utk badging dalam APK).
-        val fileVersion = if (lite) "1.21.0" else "1.21.0"
-        setProperty("archivesBaseName", if (lite) "My-Flop-Lite-v$fileVersion" else "My-Flop-v$fileVersion")
     }
 
     signingConfigs {
@@ -94,6 +87,27 @@ android {
             reset()
             include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
             isUniversalApk = true
+        }
+    }
+
+    // v1.21: NAMA FILE APK MEMUAT VERSI — API resmi AGP (outputFileName),
+    // bekerja lintas versi Gradle (setProperty("archivesBaseName") ditolak
+    // Gradle 9). Hasil:
+    //   My-Flop-v1.21.0-arm64-v8a-release.apk        (full)
+    //   My-Flop-Lite-v1.21.0-arm64-v8a-release.apk   (lite)
+    // (dulu "app-arm64-v8a-release-unsigned.apk" — versi tidak terlihat
+    //  sampai APK dibuka installer; sekarang jelas sejak unduhan.)
+    applicationVariants.all {
+        outputs.all {
+            val out = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            val abi = out.filters.firstOrNull()?.identifier ?: "universal"
+            // Nama file memakai versi TANPA suffix "-lite" (suffix versionName
+            // hanya utk badging dalam APK) supaya tidak dobel: nama sudah
+            // diawali "My-Flop-Lite-".
+            val fileVersion = if (lite) versionName.removeSuffix("-lite") else versionName
+            val prefix = if (lite) "My-Flop-Lite" else "My-Flop"
+            out.outputFileName = "${prefix}-v$fileVersion-$abi-release.apk"
+            true
         }
     }
 
