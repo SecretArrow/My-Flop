@@ -251,6 +251,130 @@ class AgentEngine(
         return if (balanceFlop - cfg.minimumSaldoWallet - cfg.agentSpendReserve >= target) target else null
     }
 
+    // ================= Sesi direct 4-turn (v1.20) =================
+
+    /**
+     * Sesi belanja mode "fourturn" (preset offer-4turn-parallel PROVEN):
+     * gate kandidat mailbox → wallet sign → FourTurnEngine.runSession.
+     *
+     * Perbedaan vs gateway lama:
+     *  - TIDAK perlu PlanItem.offer (kandidat dicari sendiri dari mailbox live).
+     *  - Escrow = cfg.agentDirectEscrow (0.5) + fee tx; budget shot wallet =
+     *    floor((saldo − reserve − minimumSaldo) / 3.2) — 1 sesi per panggilan;
+     *    orchestrator/autorun memanggil berulang utk multi-shot.
+     *  - Prompt = FortyKPromptForge (40.367 token) mode "preset40k".
+     *  - Verifikasi voucher TIDAK via delta flopmesh (sesi direct tidak lewat
+     *    gateway) melainkan hasil settle flopscan dari engine (aggregateGn,
+     *    minerPaid, voucher).
+     */
+    private suspend fun runFourTurnSession(
+        item: PlanItem,
+        cfg: AppSettings.Snapshot,
+        shouldStop: (() -> Boolean)? = null,
+    ): SessionResult {
+        val w = item.wallet
+        val runId = UUID.randomUUID().toString().take(8)
+
+        // proxy SPEND wallet ini (egress konsisten utk sesi penuh)
+        val spendProxy: com.flop.airdrop.network.ProxySpec? = try {
+            coordinator?.specOrNull(ProxyActivitySPEND, walletIndexOf(w))
+        } catch (e: com.flop.airdrop.network.ProxyUnavailableException) {
+            return SessionResult(false, "proxy_unavailable", null, e.message)
+        }
+
+        // budget: 1 sesi = escrow 0.5 + fee ~2.6 ≈ 3.1-3.2 FLOP (§6 dokumen)
+        val sessionCost = 3.2
+        val balance = liveBalanceFlop(w.address, spendProxy)
+        if (balance - cfg.minimumSaldoWallet - cfg.agentSpendReserve < sessionCost) {
+            return SessionResult(false, "low_balance", null,
+                "saldo %.2f FLOP kurang utk sesi 4-turn (butuh ~%.1f + reserve)".format(balance, sessionCost))
+        }
+
+        // wallet pair provider di-inject dari luar (menghindari import secret di sini)
+        val pairProvider = fourTurnPairProvider
+            ?: return SessionResult(false, "internal", null, "pair provider 4-turn tidak ter-wiring")
+
+        LogHub.info("sesi4t #$${w.id} ${faucetEngine.short(w.address)} saldo=%.2f mode=4turn×${cfg.agentTurns} runId=$runId".format(balance))
+
+        val engine = FourTurnEngine(
+            network = network,
+            walletSign = { m -> pairProvider(w).sign(m) },
+            walletPub = pairProvider(w).publicKey,
+            walletAddress = w.address,
+        )
+
+        // gate kandidat: mailbox qwen3-14b, escrow plafon = direct escrow, durasi min
+        val escrowWei = java.math.BigDecimal(cfg.agentDirectEscrow)
+            .multiply(java.math.BigDecimal.TEN.pow(18)).toBigInteger()
+        val candidates = try {
+            engine.buildCandidates(
+                modelHash = FourTurnEngine.MODEL_HASH_QWEN3_14B,
+                maxEscrowWei = escrowWei,
+                minDurationBlocks = cfg.agentDirectDuration.toLong(),
+                turns = cfg.agentTurns,
+                proxy = spendProxy,
+            )
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (candidates.isEmpty()) {
+            LogHub.warn("sesi4t $runId: tidak ada kandidat fit (offer/capacity) — coba lagi nanti")
+            return SessionResult(false, "no_offer", null,
+                "tidak ada kandidat 4-turn yang fit (mailbox kosong / capacity penuh)")
+        }
+        val cand = candidates.first()
+        LogHub.ok("sesi4t $runId: kandidat ${cand.offer.miner.take(10)}… need=${cand.needBlocks}blok free=${cand.free} rate=${cand.rate}")
+
+        // prompt preset 40k / forge lama
+        val prompt = if (cfg.agentPromptPreset == "preset40k") {
+            com.flop.airdrop.ai.FortyKPromptForge.forge(
+                walletIndex = w.id,
+                walletAddress = w.address,
+                sessionNonce = System.currentTimeMillis(),
+            )
+        } else {
+            com.flop.airdrop.ai.VoucherPromptForge.forge(
+                walletIndex = w.id,
+                walletAddress = w.address,
+                sessionNonce = System.currentTimeMillis(),
+            )
+        }
+
+        val outcome = engine.runSession(
+            candidate = cand,
+            prompt = prompt,
+            escrowWei = escrowWei,
+            turns = cfg.agentTurns,
+            maxTokens = 256, // resep PROVEN: N = 40.367 + 256 ≤ 40.960 max_model_len
+            model = cfg.agentModel.ifEmpty { FourTurnEngine.MODEL_QWEN3_14B },
+            proxy = spendProxy,
+            shouldStop = { shouldStop?.invoke() == true },
+        )
+
+        if (outcome.ok) {
+            LogHub.ok(
+                "sesi4t $runId SETTLED: ${outcome.channelIdHex?.take(14)}… G_n=${outcome.aggregateGn} " +
+                    "voucher=%.4f minerPaid=%.3f turns=${outcome.turnsCompleted} tx=${outcome.settleTx?.take(12) ?: "?"}".format(
+                        outcome.voucherFlop ?: 0.0, outcome.minerPaidFlop ?: 0.0)
+            )
+        } else {
+            LogHub.fail("sesi4t $runId gagal: ${outcome.error}")
+        }
+        notifySessionBought(w.id, w.address, outcome.ok)
+        return SessionResult(
+            ok = outcome.ok,
+            status = if (outcome.ok) "verified" else "fail",
+            voucherDelta = outcome.voucherFlop,
+            error = outcome.error,
+        )
+    }
+
+    /**
+     * v1.20: provider keypair wallet utk sesi 4-turn (sign extrinsic open).
+     * Di-wiring FlopEngine — sama provider dgn TransferEngine (SecretCipher).
+     */
+    @Volatile var fourTurnPairProvider: (suspend (Wallet) -> com.flop.airdrop.crypto.KeyPairFlop)? = null
+
     // ================= Sesi =================
 
     /**
@@ -289,8 +413,16 @@ class AgentEngine(
             )
         }
         val w = item.wallet
-        val offer = item.offer ?: return SessionResult(false, "no_offer", null, "tidak ada offer")
         val cfg = settings.snapshot()
+
+        // v1.20: mode sesi DIRECT 4-TURN (preset offer-4turn-parallel PROVEN) —
+        // sesi spot via signed offer langsung ke endpoint miner, TANPA gateway
+        // flopmesh /api/session. Voucher 0.15/sesi (vs ~0.0002 gateway lama).
+        if (cfg.agentSessionMode == "fourturn") {
+            return runFourTurnSession(item, cfg, shouldStop)
+        }
+
+        val offer = item.offer ?: return SessionResult(false, "no_offer", null, "tidak ada offer")
         val runId = UUID.randomUUID().toString().take(8)
 
         // v1.10: proxy aktivitas SPEND untuk sesi ini (belanja sesi = spend).

@@ -317,6 +317,25 @@ class FlopNetwork(
         val res = httpJson(IP_CHECK_URL, proxy = proxy, timeoutSec = timeoutSec)
         return if (res.code == 200) res.body.trim().takeIf { it.isNotEmpty() } else null
     }
+
+    /**
+     * v1.20: GET headers-only (tanpa body) — dipakai probe challenge auth
+     * miner /session/info (401 + header x-flop-session-challenge). Return map
+     * header lowercase→nilai, atau null saat gagal jaringan.
+     */
+    suspend fun httpJsonHead(url: String, proxy: ProxySpec? = null, timeoutSec: Long = 15): Map<String, String>? =
+        withContext(Dispatchers.IO) {
+            try {
+                val req = Request.Builder().url(url).head().build()
+                client(proxy, timeoutSec).newCall(req).execute().use { r ->
+                    val out = HashMap<String, String>()
+                    for ((k, v) in r.headers) out[k.lowercase()] = v
+                    out
+                }
+            } catch (e: Exception) {
+                null
+            }
+        }
 }
 
 data class HttpResult(

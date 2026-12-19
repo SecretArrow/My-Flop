@@ -259,7 +259,12 @@ class FlopEngine(
         ipGuard = ipGuard, lease = networkLease,
         coordinator = proxyCoordinator, walletIndexOf = walletIndexOf)
     val agent = AgentEngine(app, settings, store, walletManager, network, faucet,
-        lease = networkLease, coordinator = proxyCoordinator, walletIndexOf = walletIndexOf)
+        lease = networkLease, coordinator = proxyCoordinator, walletIndexOf = walletIndexOf
+    ).apply {
+        // v1.20: pair provider sesi 4-turn — sign extrinsic openChannelWithProfiledOffer
+        // dengan keypair wallet (sama provider TransferEngine/SendEngine).
+        fourTurnPairProvider = { w -> walletManager.pairOf(w) }
+    }
     val minerWatch = MinerWatchEngine(app, settings, store, network, agent, lease = networkLease)
 
     init {

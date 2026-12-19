@@ -125,6 +125,19 @@ class AppSettings(private val context: Context) {
         val agentRefillBeforeSession = booleanPreferencesKey("agent_refill_before_session")
         val agentFaucetMinIntervalSec = intPreferencesKey("agent_faucet_min_interval_sec")
         val agentFaucetRetries = intPreferencesKey("agent_faucet_retries")
+        // ===== v1.20: preset 4-turn (offer-4turn-parallel PROVEN) =====
+        /** Sesi mode "gateway" (lama, flopmesh /api/session) | "fourturn" (direct offer). */
+        val agentSessionMode = stringPreferencesKey("agent_session_mode")
+        /** Turn per sesi direct (default 4 — sweet spot PROVEN; 3 paling cepat settle). */
+        val agentTurns = intPreferencesKey("agent_turns")
+        /** Escrow sesi direct dalam FLOP (default 0.5 — resep PROVEN). */
+        val agentDirectEscrow = doublePreferencesKey("agent_direct_escrow")
+        /** maxDuration channel blok (default 1200 bitscale / ≥1200 flopmesh). */
+        val agentDirectDuration = intPreferencesKey("agent_direct_duration")
+        /** Fee multiplier ceiling (default 120x — mult pasar ~94x). */
+        val agentFeeCeiling = intPreferencesKey("agent_fee_ceiling")
+        /** Prompt mode "preset40k" (generator 40.367 token preset) | "unique" (forge lama). */
+        val agentPromptPreset = stringPreferencesKey("agent_prompt_preset")
         /** v1.11: refill 2 klaim bertingkat (klaim kedua hanya bila pertama OK). */
         val refillDoubleClaim = booleanPreferencesKey("refill_double_claim")
         val minerWatchEnabled = booleanPreferencesKey("miner_watch_enabled")
@@ -297,6 +310,24 @@ class AppSettings(private val context: Context) {
         val agentRefillBeforeSession: Boolean = true,
         val agentFaucetMinIntervalSec: Int = 12,
         val agentFaucetRetries: Int = 10,
+        // ===== v1.20: preset 4-turn (offer-4turn-parallel PROVEN) =====
+        /** Mode sesi belanja: "gateway" (flopmesh /api/session lama) |
+         *  "fourturn" (direct signed-offer ke endpoint miner, voucher 0.15/sesi).
+         *  Default "fourturn" sejak v1.20. */
+        val agentSessionMode: String = "fourturn",
+        /** Turn per sesi direct (4 = sweet spot PROVEN: 7.503.124 G_n, voucher
+         *  0.1501; 3 paling cepat settle 391 blok). */
+        val agentTurns: Int = 4,
+        /** Escrow sesi direct FLOP (0.5 resep PROVEN; minerPaid 0.425 = syarat
+         *  refill faucet ≥ 0.425). */
+        val agentDirectEscrow: Double = 0.5,
+        /** maxDuration channel dalam blok (1200 bitscale; offer flopmesh 1200-3600). */
+        val agentDirectDuration: Int = 1200,
+        /** Ceiling fee multiplier (pasar ~90-100x; 120 memberi ruang). */
+        val agentFeeCeiling: Int = 120,
+        /** Generator prompt sesi direct: "preset40k" (40.367 token — G_n
+         *  1.875.781/turn PROVEN) | "unique" (forge lama, lebih pendek). */
+        val agentPromptPreset: String = "preset40k",
         /** v1.11: refill 2 klaim bertingkat (mirror refill.js) — klaim kedua
          *  wallet sama tanpa rotasi, hanya bila klaim pertama sukses.
          *  Default false: perilaku lama (1 klaim per wallet) tidak berubah. */
@@ -470,6 +501,13 @@ class AppSettings(private val context: Context) {
             agentRefillBeforeSession = p[Keys.agentRefillBeforeSession] ?: true,
             agentFaucetMinIntervalSec = p[Keys.agentFaucetMinIntervalSec] ?: 12,
             agentFaucetRetries = p[Keys.agentFaucetRetries] ?: 10,
+            // v1.20: preset 4-turn
+            agentSessionMode = p[Keys.agentSessionMode] ?: "fourturn",
+            agentTurns = p[Keys.agentTurns] ?: 4,
+            agentDirectEscrow = p[Keys.agentDirectEscrow] ?: 0.5,
+            agentDirectDuration = p[Keys.agentDirectDuration] ?: 1200,
+            agentFeeCeiling = p[Keys.agentFeeCeiling] ?: 120,
+            agentPromptPreset = p[Keys.agentPromptPreset] ?: "preset40k",
             refillDoubleClaim = p[Keys.refillDoubleClaim] ?: false,
             minerWatchEnabled = p[Keys.minerWatchEnabled] ?: true,
             minerWatchIntervalSec = p[Keys.minerWatchIntervalSec] ?: 15,
@@ -691,6 +729,14 @@ class AppSettings(private val context: Context) {
     suspend fun setAgentFaucetMinIntervalSec(v: Int) = set(Keys.agentFaucetMinIntervalSec, v)
     /** Retry klaim faucet refill. */
     suspend fun setAgentFaucetRetries(v: Int) = set(Keys.agentFaucetRetries, v)
+
+    // v1.20: setter preset 4-turn
+    suspend fun setAgentSessionMode(v: String) = set(Keys.agentSessionMode, v)
+    suspend fun setAgentTurns(v: Int) = set(Keys.agentTurns, v.coerceIn(1, 6))
+    suspend fun setAgentDirectEscrow(v: Double) = set(Keys.agentDirectEscrow, v.coerceIn(0.1, 2.0))
+    suspend fun setAgentDirectDuration(v: Int) = set(Keys.agentDirectDuration, v.coerceIn(600, 3600))
+    suspend fun setAgentFeeCeiling(v: Int) = set(Keys.agentFeeCeiling, v.coerceIn(10, 1000))
+    suspend fun setAgentPromptPreset(v: String) = set(Keys.agentPromptPreset, v)
     /** v1.11: refill 2 klaim bertingkat (klaim kedua hanya bila pertama OK). */
     suspend fun setRefillDoubleClaim(v: Boolean) = set(Keys.refillDoubleClaim, v)
     /** Flag URL RPC diedit user — AutoGateway tidak boleh menimpa. */

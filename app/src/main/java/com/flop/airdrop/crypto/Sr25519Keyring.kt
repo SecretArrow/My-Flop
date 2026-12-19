@@ -130,4 +130,18 @@ class KeyPairFlop(val raw: dev.sublab.sr25519.KeyPair) {
     } catch (e: Exception) {
         false
     }
+
+    companion object {
+        /**
+         * v1.20: verify sr25519 tanpa instance keypair — dipakai verifikasi
+         * enclave signature receipt sesi compute-channel (pubkey miner).
+         */
+        fun verifyStatic(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean = try {
+            val pub = dev.sublab.sr25519.PublicKey.fromByteArray(publicKey)
+            val ctx = dev.sublab.sr25519.SigningContext.fromContext("substrate".toByteArray())
+            pub.verify(ctx.bytes(message), dev.sublab.sr25519.Signature.fromByteArray(signature))
+        } catch (e: Exception) {
+            false
+        }
+    }
 }

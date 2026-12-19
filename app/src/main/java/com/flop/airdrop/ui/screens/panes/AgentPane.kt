@@ -151,6 +151,92 @@ fun AgentPane(onExit: () -> Unit) {
             }
         }
 
+        // ===== v1.20: PRESET 4-TURN (offer-4turn-parallel PROVEN) =====
+        item {
+            SectionCard("Preset Sesi 4-Turn (PROVEN)") {
+                HintText(
+                    "Mode sesi belanja miner. \"4-Turn Direct\" (v1.20, default): buka channel " +
+                        "spot via SIGNED OFFER langsung ke endpoint miner — prompt 40.367 token, " +
+                        "4 turn × 256 token → 7.503.124 G_n → voucher ±0.1501/sesi (minerPaid 0.425 " +
+                        "= syarat refill faucet). \"Gateway\" (lama): flopmesh /api/session satu-turn.",
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    RadioButton(
+                        selected = cfg.agentSessionMode != "gateway",
+                        onClick = { state.edit { setAgentSessionMode("fourturn") } },
+                    )
+                    Text("4-Turn Direct (disarankan — voucher ~0.15/sesi)", style = MaterialTheme.typography.bodyMedium)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    RadioButton(
+                        selected = cfg.agentSessionMode == "gateway",
+                        onClick = { state.edit { setAgentSessionMode("gateway") } },
+                    )
+                    Text("Gateway flopmesh (lama, satu turn)", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (cfg.agentSessionMode != "gateway") {
+                    DebouncedNumberField("Turn per sesi (1-6, default 4)", cfg.agentTurns.toString()) {
+                        it.toIntOrNull()?.let { v -> state.edit { setAgentTurns(v.coerceIn(1, 6)) } }
+                    }
+                    HintText(
+                        "4 turn = sweet spot PROVEN (settle 583-917 blok). 3 turn paling cepat settle " +
+                            "(need 391 blok, voucher 0.1125). 5+ belum terbukti — risiko maxDuration.",
+                    )
+                    DebouncedNumberField("Escrow sesi (FLOP, default 0.5)", cfg.agentDirectEscrow.toString(), decimal = true) {
+                        it.replace(',', '.').toDoubleOrNull()?.let { v ->
+                            state.edit { setAgentDirectEscrow(v.coerceIn(0.1, 2.0)) }
+                        }
+                    }
+                    DebouncedNumberField("minDuration offer (blok, default 1200)", cfg.agentDirectDuration.toString()) {
+                        it.toIntOrNull()?.let { v -> state.edit { setAgentDirectDuration(v.coerceIn(600, 3600)) } }
+                    }
+                    HintText(
+                        "Offer harus maxDuration ≥ nilai ini. Bitscale 1200; flopmesh 1200-3600. " +
+                            "Gate kandidat: need ≤ 0.6 × maxdur + free ≥ rate (kapasitas on-chain).",
+                    )
+                    DebouncedNumberField("Fee multiplier ceiling (x, default 120)", cfg.agentFeeCeiling.toString()) {
+                        it.toIntOrNull()?.let { v -> state.edit { setAgentFeeCeiling(v.coerceIn(10, 1000)) } }
+                    }
+                    HintText(
+                        "Mult pasar berubah (19,9 → 100 → 94×) — sesi dibatalkan bila fee melebihi " +
+                            "ceiling. Biaya nyata per sesi ≈ escrow 0.5 + fee ~2.6 ≈ 3.1-3.2 FLOP; " +
+                            "budget shot = floor(saldo / 3.2).",
+                    )
+                    // prompt preset
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        RadioButton(
+                            selected = cfg.agentPromptPreset != "unique",
+                            onClick = { state.edit { setAgentPromptPreset("preset40k") } },
+                        )
+                        Text("Prompt preset 40.367 token (PROVEN)", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        RadioButton(
+                            selected = cfg.agentPromptPreset == "unique",
+                            onClick = { state.edit { setAgentPromptPreset("unique") } },
+                        )
+                        Text("Forge lama (lebih pendek — G_n lebih kecil)", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    HintText(
+                        "Prompt 40.367 token + 256 output = 40.623 dari batas 40.960 max_model_len " +
+                            "Qwen3-14B — ukuran optimal; tiap turn 1.875.781 G_n, ±110 detik.",
+                    )
+                }
+            }
+        }
+
         item {
             SectionCard("Faucet & Verifikasi") {
                 HintText(
