@@ -38,8 +38,8 @@ android {
         applicationId = if (lite) "com.flop.airdrop.lite" else "com.flop.airdrop"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = if (lite) "1.21.0-lite" else "1.21.0"
+        versionCode = 39
+        versionName = if (lite) "1.22.0-lite" else "1.22.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // FLOP_AUTO_MINER_SPEND (default true): automatic miner monitoring &

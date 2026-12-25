@@ -459,12 +459,15 @@ class AutorunEngine(
             // v1.6.0: keputusan klaim MURNI via WorkerPlanner — faucet
             // state-driven: wallet yang belum punya FLOP terus dicoba
             // (backoff per address), terminal hari ini dihormati.
+            // v1.22.0: mode agresif refill (tidak pernah skip karena saldo/
+            // claimed-today) — setiap siklus tetap mencoba klaim.
             val decision = WorkerPlanner.claimDecision(
                 balanceFlop = balance,
                 minFlop = cfg.agentMinFlop,
                 claimedToday = faucetClaimedToday(w, state),
                 status = w.faucetStatus,
                 backoffElapsed = claimBackoffElapsed(cfg, w.address),
+                aggressive = true,
             )
             when (decision) {
                 WorkerPlanner.ClaimDecision.SKIP_BALANCE_OK -> {
@@ -641,12 +644,18 @@ class AutorunEngine(
             // (backoff per address); wallet yang baru diklaim faucet di
             // siklus ini dihitung "sudah klaim" supaya tidak langsung
             // dihantam ulang.
+            // v1.22.0: mode agresif — refill TIDAK PERNAH skip karena saldo
+            // atau sudah-klaim-hari-ini; hanya backoff mikro + daily_cap
+            // server yang dihormati. spend_required tetap di-attempt karena
+            // begitu spend compute-channel finalisasi, klaim langsung bisa
+            // sukses lagi.
             val decision = WorkerPlanner.claimDecision(
                 balanceFlop = balance,
                 minFlop = cfg.agentMinFlop,
                 claimedToday = faucetClaimedToday(w, state) || w.address in claimedThisCycle,
                 status = w.faucetStatus,
                 backoffElapsed = claimBackoffElapsed(cfg, w.address),
+                aggressive = true,
             )
             when (decision) {
                 WorkerPlanner.ClaimDecision.SKIP_BALANCE_OK -> {

@@ -27,19 +27,31 @@ object WorkerPlanner {
     fun isTerminalStatus(status: String?): Boolean =
         status != null && status.trim().lowercase() in TERMINAL_STATUSES
 
-    /** Urutan evaluasi: saldo≥min → SKIP_BALANCE_OK; claimedToday → SKIP_CLAIMED_TODAY;
-     *  terminal hari ini → SKIP_TERMINAL; backoff belum lewat → SKIP_BACKOFF; selain itu CLAIM. */
+    /**
+     * Urutan evaluasi: saldo≥min → SKIP_BALANCE_OK; claimedToday → SKIP_CLAIMED_TODAY;
+     * terminal hari ini → SKIP_TERMINAL; backoff belum lewat → SKIP_BACKOFF; selain itu CLAIM.
+     *
+     * v1.22.0 MODE AGRESIF (permintaan user: "refill jangan pernah skip, paksa terus
+     * refill dan belanja"): [aggressive]=true menghapus gate saldo & claimed-today —
+     * klaim/refill SELALU dicoba tiap siklus (backoff tetap dihormati agar tidak
+     * spam server). Status spend_required BUKAN skip di mode ini: begitu spend
+     * compute-channel terfinalisasi, klaim berikutnya berpeluang sukses, jadi
+     * tetap di-attempt (403 murah). daily_cap tetap terminal (batas keras server).
+     */
     fun claimDecision(
         balanceFlop: Double,
         minFlop: Double,
         claimedToday: Boolean,
         status: String?,
         backoffElapsed: Boolean,
+        aggressive: Boolean = false,
     ): ClaimDecision = when {
+        isTerminalStatus(status) && !(aggressive && status?.trim()?.lowercase() == "spend_required") ->
+            ClaimDecision.SKIP_TERMINAL
+        !backoffElapsed -> ClaimDecision.SKIP_BACKOFF
+        aggressive -> ClaimDecision.CLAIM
         balanceFlop >= minFlop -> ClaimDecision.SKIP_BALANCE_OK
         claimedToday -> ClaimDecision.SKIP_CLAIMED_TODAY
-        isTerminalStatus(status) -> ClaimDecision.SKIP_TERMINAL
-        !backoffElapsed -> ClaimDecision.SKIP_BACKOFF
         else -> ClaimDecision.CLAIM
     }
 
